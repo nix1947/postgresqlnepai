@@ -94,10 +94,14 @@ jobs:
           git push origin HEAD:main
 
       - name: Incremental Sync to Production PostgreSQL
-        if: ${{ secrets.DATABASE_URL != '' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
         run: |
+          if [ -z "${DATABASE_URL:-}" ] && [ -z "${DIRECT_URL:-}" ]; then
+            echo "DATABASE_URL is not configured; skipping PostgreSQL sync."
+            exit 0
+          fi
           npx prisma generate
           npx prisma migrate deploy
           npx tsx scripts/sync-sqlite-to-postgres.ts --require-db --tables=symbols,daily_prices,daily_market_aggregates,daily_symbol_indicators || npx tsx scripts/sync-sqlite-to-postgres.ts --resume --require-db

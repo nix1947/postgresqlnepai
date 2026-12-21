@@ -171,10 +171,14 @@ jobs:
           git push origin HEAD:main
 
       - name: Refresh Macro Indicators & Sync Regulatory Intelligence to PostgreSQL
-        if: ${{ secrets.DATABASE_URL != '' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
         run: |
+          if [ -z "${DATABASE_URL:-}" ] && [ -z "${DIRECT_URL:-}" ]; then
+            echo "DATABASE_URL is not configured; skipping PostgreSQL sync."
+            exit 0
+          fi
           npx tsx scripts/pull-macro-and-research.ts
           npx prisma generate
           npx prisma migrate deploy

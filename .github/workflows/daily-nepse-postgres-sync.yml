@@ -81,11 +81,14 @@ jobs:
           npx tsx scripts/pull-macro-and-research.ts | tee macro_collect_summary.json
 
       - name: Validate & Sync SQLite to Production PostgreSQL (with automatic resume on transient error)
-        if: ${{ secrets.DATABASE_URL != '' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
         run: |
+          if [ -z "${DATABASE_URL:-}" ] && [ -z "${DIRECT_URL:-}" ]; then
+            echo "DATABASE_URL is not configured; skipping PostgreSQL sync."
+            exit 0
+          fi
           MODE="${{ github.event.inputs.sync_mode || 'incremental' }}"
           FLAG="--${MODE}"
           if [ "$MODE" = "incremental" ]; then
@@ -99,10 +102,14 @@ jobs:
           fi
 
       - name: Verify PostgreSQL Row Counts & Sample Financial Values
-        if: ${{ secrets.DATABASE_URL != '' }}
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
         run: |
+          if [ -z "${DATABASE_URL:-}" ] && [ -z "${DIRECT_URL:-}" ]; then
+            echo "DATABASE_URL is not configured; skipping PostgreSQL verification."
+            exit 0
+          fi
           npx tsx scripts/sync-sqlite-to-postgres.ts --verify-only --require-db | tee pg_verify_summary.json
 
       - name: Write Workflow Step Summary
