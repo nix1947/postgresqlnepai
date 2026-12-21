@@ -18,8 +18,8 @@ import type {
 } from '../../src/types/proAlpha';
 import type { FloorSheetStore } from '../floorSheet/floorSheetStore';
 import type { MarketStore } from '../marketStore';
-import { getNepseSector } from '../sectors';
-import { runConcentrationWalkForward } from './concentrationBacktester';
+import { getNepseSector } from '../sectors.ts';
+import { runConcentrationWalkForward } from './concentrationBacktester.ts';
 
 const NEPSE_ROUND_TRIP_FEE = 0.0085; // ~0.85% round-trip commission + SEBON + DP
 

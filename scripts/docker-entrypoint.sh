@@ -25,4 +25,4 @@ if [[ -n "${DATABASE_URL:-}" ]]; then
 fi
 
 echo "    Launching server on port ${PORT:-3000}..."
-exec node server.ts
+exec ./node_modules/.bin/tsx server.ts

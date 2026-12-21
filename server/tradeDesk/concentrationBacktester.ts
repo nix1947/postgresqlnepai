@@ -3,7 +3,7 @@ import type {
   WalkForwardStrategyMetrics,
 } from '../../src/types/proAlpha';
 import type { MarketStore } from '../marketStore';
-import { getNepseSector } from '../sectors';
+import { getNepseSector } from '../sectors.ts';
 
 interface BacktestBar {
   trading_date: string;
