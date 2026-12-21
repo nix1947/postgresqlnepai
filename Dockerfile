@@ -16,7 +16,7 @@ WORKDIR /app
 # Install dependencies first for Docker layer caching
 COPY package.json package-lock.json* ./
 COPY prisma ./prisma
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+RUN if [ -f package-lock.json ]; then npm ci --legacy-peer-deps; else npm install --legacy-peer-deps; fi
 
 # Copy app source and build frontend + generate Prisma client
 COPY . .

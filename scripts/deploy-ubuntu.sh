@@ -178,9 +178,9 @@ set +a
 
 echo "==> [5/7] Installing dependencies, running Prisma migrations, and building..."
 if [[ -f package-lock.json ]]; then
-  npm ci
+  npm ci --legacy-peer-deps
 else
-  npm install
+  npm install --legacy-peer-deps
 fi
 
 npx prisma generate

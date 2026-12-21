@@ -149,12 +149,16 @@ git pull
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.docker up -d --build
 ```
 
-Useful Docker commands:
+Useful Docker commands (or use the helper script `./scripts/docker-ctl.sh`):
 
 ```bash
-docker compose ps            # Check container status
-docker compose logs -f       # Follow logs
-docker compose down          # Stop containers (data stays safe)
+./scripts/docker-ctl.sh start     # Start all containers
+./scripts/docker-ctl.sh stop      # Stop containers (data stays safe)
+./scripts/docker-ctl.sh restart   # Restart containers
+./scripts/docker-ctl.sh update    # git pull + rebuild & restart
+./scripts/docker-ctl.sh status    # Status + access URLs
+./scripts/docker-ctl.sh logs      # Follow live logs
+./scripts/docker-ctl.sh health    # Check /healthz
 ```
 
 ---
