@@ -48,11 +48,20 @@ jobs:
   crawl-regulatory-kb:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout data-archive branch
+      - name: Checkout repository (data-archive if present, else main)
         uses: actions/checkout@v4
         with:
-          ref: data-archive
           fetch-depth: 0
+
+      - name: Switch to data-archive branch if it exists
+        run: |
+          if git ls-remote --exit-code --heads origin data-archive >/dev/null 2>&1; then
+            git fetch origin data-archive:data-archive
+            git checkout data-archive
+            echo "Checked out existing data-archive branch."
+          else
+            echo "data-archive branch not found on origin; staying on $(git rev-parse --abbrev-ref HEAD) (data-archive will be created on first data push)."
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -61,6 +70,22 @@ jobs:
 
       - name: Install dependencies
         run: npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
+
+      - name: Detect PostgreSQL Direct Sync Mode
+        id: pg_mode
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: |
+          if [ -n "${DATABASE_URL:-}" ] || [ -n "${DIRECT_URL:-}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "DB_ONLY_MODE=true" >> "$GITHUB_ENV"
+            echo "PostgreSQL direct mode ACTIVE — skipping flat CSV/JSON Git commits and enabling post-sync cleanup."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "No DATABASE_URL configured — keeping data-archive Git fallback active."
+          fi
+
 
       - name: Check & collect due Quarterly/Annual ShareSansar reports
         env:
@@ -102,6 +127,7 @@ jobs:
 
       - name: Commit and push updated Knowledge Base & Financial Vault to data-archive
         id: archive_push
+        if: steps.pg_mode.outputs.enabled != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -117,8 +143,7 @@ jobs:
                 exit 0
               fi
               git rebase --abort 2>/dev/null || true
-              git fetch origin data-archive
-              git rebase -X ours origin/data-archive
+              git fetch origin data-archive 2>/dev/null && git rebase -X ours origin/data-archive || true
             done
             git push origin HEAD:data-archive
           else
@@ -128,7 +153,8 @@ jobs:
           fi
 
       - name: Build & sync unified nepse.sqlite.gz bundle to main
-        if: steps.archive_push.outputs.changed == 'true'
+                if: steps.pg_mode.outputs.enabled != 'true'
+if: steps.archive_push.outputs.changed == 'true'
         run: |
           npx tsx scripts/sync-sqlite-bundle.ts
           TMP_WT=$(mktemp -d)
@@ -154,3 +180,14 @@ jobs:
             git commit -m "chore(db): sync unified nepse.sqlite.gz from KB crawl" || true
           done
           git push origin HEAD:main
+
+      - name: Direct Sync to Production PostgreSQL & Cleanup Temp Files
+        if: steps.pg_mode.outputs.enabled == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: |
+          npx prisma generate
+          npx prisma migrate deploy
+          npx tsx scripts/sync-sqlite-to-postgres.ts --require-db --tables=financial_snapshots,fundamental_ledgers,fundamental_statements,financial_statement_lines,fundamental_monitor_state,regulatory_notices,regulatory_company_kb,corporate_actions,lock_in_events,knowledge_archive_manifest,knowledge_archive_misc,company_intel_snapshots || npx tsx scripts/sync-sqlite-to-postgres.ts --resume --require-db
+          npx tsx scripts/cleanup-synced-data.ts --apply --verify-pg --include-bundle

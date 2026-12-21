@@ -12,6 +12,7 @@ import type { SchedulerLogEntry } from '../../src/types/market.ts';
 import { countTableRows, getAppDb } from '../db/bootstrap.ts';
 import type { SqliteDatabase } from '../db/sqliteAdapter.ts';
 import { FloorSheetRepository } from '../db/repositories/floorSheetRepository.ts';
+import { isDbOnlyMode } from '../db/storagePolicy.ts';
 
 const VALID_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_SYMBOL_RE = /^[A-Z0-9._-]{1,20}$/;
@@ -665,18 +666,20 @@ export class FloorSheetStore {
       );
     }
 
-    const serialized = JSON.stringify(session);
-    const jsonPath = this.safeResolve(`${dateStr}.json`);
-    const gzPath = this.safeResolve(`${dateStr}.json.gz`);
-    if (options?.gzipArchive) {
-      this.atomicWriteBinary(gzPath, zlib.gzipSync(Buffer.from(serialized, 'utf8'), { level: 9 }));
-      if (fs.existsSync(jsonPath)) {
-        fs.unlinkSync(jsonPath);
-      }
-    } else {
-      this.atomicWrite(jsonPath, serialized);
-      if (fs.existsSync(gzPath)) {
-        fs.unlinkSync(gzPath);
+    if (!isDbOnlyMode()) {
+      const serialized = JSON.stringify(session);
+      const jsonPath = this.safeResolve(`${dateStr}.json`);
+      const gzPath = this.safeResolve(`${dateStr}.json.gz`);
+      if (options?.gzipArchive) {
+        this.atomicWriteBinary(gzPath, zlib.gzipSync(Buffer.from(serialized, 'utf8'), { level: 9 }));
+        if (fs.existsSync(jsonPath)) {
+          fs.unlinkSync(jsonPath);
+        }
+      } else {
+        this.atomicWrite(jsonPath, serialized);
+        if (fs.existsSync(gzPath)) {
+          fs.unlinkSync(gzPath);
+        }
       }
     }
     this.repo.upsertSession(session);
@@ -727,7 +730,7 @@ export class FloorSheetStore {
 
   public rebuildIndex(): FloorSheetSessionValidation[] {
     const summaries = this.repo.getAllSessionValidations();
-    if (fs.existsSync(this.floorSheetDir)) {
+    if (!isDbOnlyMode() && fs.existsSync(this.floorSheetDir)) {
       this.atomicWrite(this.safeResolve('_index.json'), JSON.stringify(summaries, null, 2));
     }
     return summaries;

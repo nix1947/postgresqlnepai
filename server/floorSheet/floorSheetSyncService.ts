@@ -10,6 +10,7 @@ import { ensureSessionComputedSummaries } from './floorSheetAnalytics.ts';
 import type { FloorSheetStore } from './floorSheetStore.ts';
 import type { MarketMemoryEngine } from './phase2PatternDnaAndMemory.ts';
 import type { Phase2AlertsEngine } from './phase2SignalsAndAlerts.ts';
+import { shouldSaveFloorsheetRaw } from '../db/storagePolicy.ts';
 
 export interface FloorSheetArchiveSyncResult {
   synced: boolean;
@@ -197,7 +198,7 @@ export async function syncFloorSheetArchiveFirst(params: {
   }
 
   const saveOut = floorSheetStore.saveSession(fsRes.session, {
-    rawPayload: fsRes.rawRecords,
+    rawPayload: shouldSaveFloorsheetRaw() ? fsRes.rawRecords : undefined,
     skipIfCompleteWithSameOrMore: !force,
     gzipArchive,
   });

@@ -36,6 +36,7 @@ import { getAppDb, countTableRows } from './db/bootstrap.ts';
 import type { SqliteDatabase } from './db/sqliteAdapter.ts';
 import { MarketRepository, type DailySymbolIndicatorRow } from './db/repositories/marketRepository.ts';
 import { writeTextFileAtomic } from './db/backupCsv.ts';
+import { isDbOnlyMode } from './db/storagePolicy.ts';
 import { getNepseSector } from './sectors.ts';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -322,10 +323,6 @@ export class MarketStore {
     }
   ): string {
     const targetPath = this.safeTodayPricePath(dateStr);
-    const dir = path.dirname(targetPath);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
     const fetchedAt = new Date().toISOString();
     const normalizedRows = rows.map((r) => ({ ...r, date: dateStr }));
     const payload = {
@@ -338,10 +335,16 @@ export class MarketStore {
       rowCount: normalizedRows.length,
       rows: normalizedRows,
     };
-    const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 9 });
-    const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmpPath, compressed);
-    fs.renameSync(tmpPath, targetPath);
+    if (!isDbOnlyMode()) {
+      const dir = path.dirname(targetPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'), { level: 9 });
+      const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, compressed);
+      fs.renameSync(tmpPath, targetPath);
+    }
 
     this.repo.saveTodayPriceSnapshot(payload);
     return targetPath;
@@ -503,41 +506,43 @@ export class MarketStore {
       throw new Error(`Invalid trading date: ${dateStr}`);
     }
     const normalized = rows.map((r) => ({ ...r, date: dateStr }));
-    const filePath = this.safeFilePath(dateStr);
-    const lines = [CSV_HEADERS.join(',')];
-    for (const r of normalized) {
-      lines.push(
-        [
-          r.symbol,
-          r.name,
-          r.conf,
-          r.open,
-          r.high,
-          r.low,
-          r.close,
-          r.ltp,
-          r.close_ltp,
-          r.close_ltp_pct,
-          r.vwap,
-          r.volume,
-          r.prev_close,
-          r.turnover,
-          r.trans,
-          r.diff,
-          r.price_range,
-          r.diff_pct,
-          r.range_pct,
-          r.vwap_pct,
-          r.d120,
-          r.d180,
-          r.w52_high,
-          r.w52_low,
-        ]
-          .map(escapeCsvField)
-          .join(',')
-      );
+    if (!isDbOnlyMode()) {
+      const filePath = this.safeFilePath(dateStr);
+      const lines = [CSV_HEADERS.join(',')];
+      for (const r of normalized) {
+        lines.push(
+          [
+            r.symbol,
+            r.name,
+            r.conf,
+            r.open,
+            r.high,
+            r.low,
+            r.close,
+            r.ltp,
+            r.close_ltp,
+            r.close_ltp_pct,
+            r.vwap,
+            r.volume,
+            r.prev_close,
+            r.turnover,
+            r.trans,
+            r.diff,
+            r.price_range,
+            r.diff_pct,
+            r.range_pct,
+            r.vwap_pct,
+            r.d120,
+            r.d180,
+            r.w52_high,
+            r.w52_low,
+          ]
+            .map(escapeCsvField)
+            .join(',')
+        );
+      }
+      writeTextFileAtomic(this.dataDir, filePath, lines.join('\n') + '\n');
     }
-    writeTextFileAtomic(this.dataDir, filePath, lines.join('\n') + '\n');
     const count = this.repo.upsertDayPrices(dateStr, normalized);
     this.invalidateCaches();
     return count;

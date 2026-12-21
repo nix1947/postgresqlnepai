@@ -21,8 +21,11 @@ RUN if [ -f package-lock.json ]; then npm ci --legacy-peer-deps; else npm instal
 # Copy app source and build frontend + generate Prisma client
 COPY . .
 RUN chmod +x scripts/docker-entrypoint.sh scripts/docker-git-data-sync.sh && \
+    npx prisma generate && \
     npm run build && \
-    mkdir -p /app/data
+    mkdir -p /app/data /app/seed && \
+    if [ -f /app/data/nepse.sqlite.gz ]; then cp /app/data/nepse.sqlite.gz /app/seed/nepse.sqlite.gz; fi && \
+    if [ -f /app/data/nepse.sqlite.gz.sha256 ]; then cp /app/data/nepse.sqlite.gz.sha256 /app/seed/nepse.sqlite.gz.sha256; fi
 
 ENV NODE_ENV=production
 ENV PORT=3000

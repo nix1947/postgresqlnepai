@@ -1846,6 +1846,32 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                             <span className="mx-1.5 text-slate-400">·</span>
                             <span className="font-mono">{rec.expectedHoldingPeriod ?? '3–8 Weeks'}</span>
                           </div>
+                          {matchedPat && matchedPat.category === 'downtrend_reversal' && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-blue-700 dark:text-blue-300">
+                              <span>
+                                Vol Cluster {matchedPat.recentVolExpansionRatio.toFixed(1)}x
+                              </span>
+                              <span className="text-slate-400">·</span>
+                              <span>
+                                Up/Down Vol {matchedPat.upDownVolRatio.toFixed(2)}x
+                              </span>
+                              {matchedPat.drawdownFromPeakPct !== null && (
+                                <>
+                                  <span className="text-slate-400">·</span>
+                                  <span>
+                                    DD -{matchedPat.drawdownFromPeakPct.toFixed(1)}%
+                                  </span>
+                                </>
+                              )}
+                              <span className="text-slate-400">·</span>
+                              <span className="font-sans font-semibold">{matchedPat.stage}</span>
+                            </div>
+                          )}
+                          {rec.riskNotes?.some((n) => n.startsWith('Risk Flag:') || n.startsWith('Chart Reversal Caution:')) && (
+                            <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400 leading-snug">
+                              {rec.riskNotes.find((n) => n.startsWith('Risk Flag:') || n.startsWith('Chart Reversal Caution:'))}
+                            </div>
+                          )}
                         </div>
 
                         <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-2 text-xs font-mono tabular-nums">

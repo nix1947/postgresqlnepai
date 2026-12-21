@@ -66,11 +66,11 @@ export type DailyMarginTradesHandler = (opts: {
 
 const DEFAULT_CONFIG: SchedulerConfig = {
   enabled: true,
-  time: '15:40', // After 3:30 PM NPT close
+  time: '15:07', // 7 min after 3:00 PM NPT market close (within 10-min window)
   timezone: 'Asia/Kathmandu',
-  days: [1, 2, 3, 4, 5], // Monday - Friday (NEPSE trading week)
+  days: [0, 1, 2, 3, 4, 5], // Sunday - Friday (covers full NEPSE trading week)
   retryIfNotUpdated: true,
-  retryDelayMinutes: 20,
+  retryDelayMinutes: 8,
   sourceMode: 'both',
   githubRepo: 'nix1947/nepai',
   githubBranch: 'data-archive',
@@ -174,6 +174,8 @@ export class DailyScheduler {
   private afternoonIntelTask: ScheduledTask | null = null;
   private marginEveningTask: ScheduledTask | null = null;
   private marginMorningTask: ScheduledTask | null = null;
+  private postCloseCatchupTask: ScheduledTask | null = null;
+  private postCloseLateCatchupTask: ScheduledTask | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private backfill: BackfillStatus = {
@@ -528,6 +530,14 @@ export class DailyScheduler {
       this.marginMorningTask.stop();
       this.marginMorningTask = null;
     }
+    if (this.postCloseCatchupTask) {
+      this.postCloseCatchupTask.stop();
+      this.postCloseCatchupTask = null;
+    }
+    if (this.postCloseLateCatchupTask) {
+      this.postCloseLateCatchupTask.stop();
+      this.postCloseLateCatchupTask = null;
+    }
     if (this.retryTimer) {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
@@ -629,6 +639,23 @@ export class DailyScheduler {
       () => {
         void runMarginSlot('07:45 NPT');
       },
+      { timezone: 'Asia/Kathmandu' }
+    );
+
+    // Post-close EOD & Floorsheet safety catch-up sweeps (15:25 & 15:45 NPT Sun–Fri)
+    // Ensures both EOD & Floorsheet land even if official NEPSE finalizes slightly after 15:07.
+    const runPostCloseCatchup = () => {
+      if (this.running) return;
+      void this.pullLatest('scheduled', true);
+    };
+    this.postCloseCatchupTask = cron.schedule(
+      '25 15 * * 0-5',
+      runPostCloseCatchup,
+      { timezone: 'Asia/Kathmandu' }
+    );
+    this.postCloseLateCatchupTask = cron.schedule(
+      '45 15 * * 0-5',
+      runPostCloseCatchup,
       { timezone: 'Asia/Kathmandu' }
     );
   }

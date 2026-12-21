@@ -21,11 +21,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - name: Checkout data-archive branch
+      - name: Checkout repository (data-archive if present, else main)
         uses: actions/checkout@v4
         with:
-          ref: data-archive
           fetch-depth: 0
+
+      - name: Switch to data-archive branch if it exists
+        run: |
+          if git ls-remote --exit-code --heads origin data-archive >/dev/null 2>&1; then
+            git fetch origin data-archive:data-archive
+            git checkout data-archive
+            echo "Checked out existing data-archive branch."
+          else
+            echo "data-archive branch not found on origin; staying on $(git rev-parse --abbrev-ref HEAD) (data-archive will be created on first data push)."
+          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -35,11 +44,28 @@ jobs:
       - name: Install dependencies
         run: npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
 
+      - name: Detect PostgreSQL Direct Sync Mode
+        id: pg_mode
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: |
+          if [ -n "${DATABASE_URL:-}" ] || [ -n "${DIRECT_URL:-}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "DB_ONLY_MODE=true" >> "$GITHUB_ENV"
+            echo "PostgreSQL direct mode ACTIVE — skipping flat CSV/JSON Git commits and enabling post-sync cleanup."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "No DATABASE_URL configured — keeping data-archive Git fallback active."
+          fi
+
+
       - name: Rebuild & compress unified nepse.sqlite.gz bundle
         run: npx tsx scripts/sync-sqlite-bundle.ts
 
       - name: Push updated data/nepse.sqlite.gz bundle to main
-        run: |
+                if: steps.pg_mode.outputs.enabled != 'true'
+run: |
           TMP_WT=$(mktemp -d)
           git fetch origin main
           git worktree add "$TMP_WT/main" origin/main
@@ -76,3 +102,10 @@ jobs:
           npx prisma generate
           npx prisma migrate deploy
           npx tsx scripts/sync-sqlite-to-postgres.ts --require-db || npx tsx scripts/sync-sqlite-to-postgres.ts --resume --require-db
+
+      - name: Cleanup Downloaded Flat Files After Verified PostgreSQL Sync
+        if: steps.pg_mode.outputs.enabled == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: npx tsx scripts/cleanup-synced-data.ts --apply --verify-pg --include-bundle

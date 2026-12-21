@@ -15,6 +15,7 @@ import {
   failDistributedJobLease,
   resolveWorkerOwnerId,
 } from '../server/db/postgresJobCoordinator.ts';
+import { shouldSaveFloorsheetRaw } from '../server/db/storagePolicy.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -298,7 +299,7 @@ async function main() {
             );
           } else {
             const saveOut = floorSheetStore.saveSession(fsRes.session, {
-              rawPayload: args.skipRaw ? undefined : fsRes.rawRecords,
+              rawPayload: !args.skipRaw && shouldSaveFloorsheetRaw() ? fsRes.rawRecords : undefined,
               skipIfCompleteWithSameOrMore: !args.force,
               gzipArchive: args.gzipArchive,
             });
