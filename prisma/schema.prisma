@@ -1,0 +1,1406 @@
+// Unified PostgreSQL Schema for NEPSE Market Intelligence Platform
+// Mirrors and consolidates SQLite migrations 001 through 004 for production PostgreSQL (Prisma.io / PostgreSQL)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model AppKvMeta {
+  key       String  @id
+  valueJson String? @map("value_json")
+  version   Int     @default(1)
+  updatedAt String  @map("updated_at")
+
+  @@map("app_kv_meta")
+}
+
+model Symbol {
+  symbol    String   @id
+  name      String   @default("")
+  sector    String   @default("Other")
+  isEquity  Int      @default(1) @map("is_equity")
+  lastDate  String?  @map("last_date")
+  updatedAt String   @map("updated_at")
+
+  dailyPrices     DailyPrice[]
+  dailyIndicators DailySymbolIndicator[]
+
+  @@map("symbols")
+}
+
+model CompanyProfile {
+  symbol             String  @id
+  companyName        String  @map("company_name")
+  sector             String  @default("Other")
+  sectorGroup        String  @default("Other") @map("sector_group")
+  industry           String?
+  businessOverview   String? @map("business_overview")
+  companyId          String? @map("company_id")
+  paidUpCapitalNpr   Float?  @map("paid_up_capital_npr")
+  listedShares       BigInt? @map("listed_shares")
+  faceValue          Float?  @map("face_value")
+  promoterPct        Float?  @map("promoter_pct")
+  publicPct          Float?  @map("public_pct")
+  promoterShares     BigInt? @map("promoter_shares")
+  publicShares       BigInt? @map("public_shares")
+  registrar          String?
+  website            String?
+  email              String?
+  phone              String?
+  address            String?
+  listingDate        String? @map("listing_date")
+  sourceWebsite      String  @default("sharesansar.com") @map("source_website")
+  sourceUrl          String? @map("source_url")
+  collectedAt        String  @map("collected_at")
+  updatedAt          String  @map("updated_at")
+  validationStatus   String  @default("Verified") @map("validation_status")
+  sourcePriority     Int     @default(40) @map("source_priority")
+  profileJson        String  @default("{}") @map("profile_json")
+
+  @@index([sector])
+  @@map("company_profiles")
+}
+
+model DailyPrice {
+  tradingDate  String @map("trading_date")
+  symbol       String
+  name         String @default("")
+  conf         Float?
+  open         Float
+  high         Float
+  low          Float
+  close        Float
+  ltp          Float
+  closeLtp     Float? @map("close_ltp")
+  closeLtpPct  Float? @map("close_ltp_pct")
+  vwap         Float?
+  volume       BigInt @default(0)
+  prevClose    Float  @map("prev_close")
+  turnover     Float  @default(0)
+  trans        Int    @default(0)
+  diff         Float  @default(0)
+  priceRange   Float? @map("price_range")
+  diffPct      Float  @default(0) @map("diff_pct")
+  rangePct     Float? @map("range_pct")
+  vwapPct      Float? @map("vwap_pct")
+  d120         Float?
+  d180         Float?
+  w52High      Float? @map("w52_high")
+  w52Low       Float? @map("w52_low")
+
+  symbolRef Symbol @relation(fields: [symbol], references: [symbol], onDelete: Cascade)
+
+  @@id([tradingDate, symbol])
+  @@index([symbol, tradingDate])
+  @@index([tradingDate, turnover(sort: Desc)])
+  @@index([tradingDate, diffPct(sort: Desc)])
+  @@map("daily_prices")
+}
+
+model DailyMarketAggregate {
+  tradingDate String @id @map("trading_date")
+  turnover    Float
+  volume      BigInt
+  companies   Int
+  advancers   Int
+  decliners   Int
+  unchanged   Int
+  updatedAt   String @map("updated_at")
+
+  @@map("daily_market_aggregates")
+}
+
+model DailySymbolIndicator {
+  tradingDate      String @map("trading_date")
+  symbol           String
+  avgVol20         Float? @map("avg_vol_20")
+  avgTurn20        Float? @map("avg_turn_20")
+  sma20            Float?
+  sma50            Float?
+  rsi14            Float?
+  atr14            Float?
+  ret5d            Float? @map("ret_5d")
+  ret20d           Float? @map("ret_20d")
+  upDownVolRatio20 Float? @map("up_down_vol_ratio_20")
+  closePosPct      Float? @map("close_pos_pct")
+  updatedAt        String @map("updated_at")
+
+  symbolRef Symbol @relation(fields: [symbol], references: [symbol], onDelete: Cascade)
+
+  @@id([tradingDate, symbol])
+  @@index([symbol, tradingDate])
+  @@map("daily_symbol_indicators")
+}
+
+model TodayPriceSnapshot {
+  tradingDate       String  @id @map("trading_date")
+  fetchedAt         String  @map("fetched_at")
+  source            String
+  sourceUrl         String? @map("source_url")
+  marketStatus      String  @map("market_status")
+  totalMarketCapNpr Float?  @map("total_market_cap_npr")
+  rowCount          Int     @map("row_count")
+  rowsJson          String  @map("rows_json")
+
+  @@map("today_price_snapshots")
+}
+
+model FloorsheetSession {
+  tradingDate            String @id @map("trading_date")
+  collectedAt            String @map("collected_at")
+  source                 String
+  sourceUrl              String? @map("source_url")
+  rawRowCount            Int    @map("raw_row_count")
+  validRowCount          Int    @map("valid_row_count")
+  duplicateContractCount Int    @map("duplicate_contract_count")
+  rejectedRowCount       Int    @map("rejected_row_count")
+  missingFieldsCount     Int    @map("missing_fields_count")
+  missingFieldsNotesJson String @map("missing_fields_notes_json")
+  status                 String
+  totalVolume            BigInt @map("total_volume")
+  totalTurnover          Float  @map("total_turnover")
+  totalTransactions      Int    @map("total_transactions")
+  uniqueSymbols          Int    @map("unique_symbols")
+  uniqueBuyBrokers       Int    @map("unique_buy_brokers")
+  uniqueSellBrokers      Int    @map("unique_sell_brokers")
+  updatedAt              String @map("updated_at")
+
+  contracts       FloorsheetContract[]
+  stockSummaries  FloorsheetStockSummary[]
+  brokerSummaries FloorsheetBrokerSummary[]
+
+  @@map("floorsheet_sessions")
+}
+
+model FloorsheetContract {
+  tradingDate    String  @map("trading_date")
+  contractId     String  @map("contract_id")
+  symbol         String
+  buyerBrokerId  String  @map("buyer_broker_id")
+  sellerBrokerId String  @map("seller_broker_id")
+  quantity       BigInt
+  rate           Float
+  amount         Float
+  tradedAt       String? @map("traded_at")
+
+  session FloorsheetSession @relation(fields: [tradingDate], references: [tradingDate], onDelete: Cascade)
+
+  @@id([tradingDate, contractId])
+  @@index([tradingDate, symbol, amount(sort: Desc)])
+  @@index([tradingDate, buyerBrokerId])
+  @@index([tradingDate, sellerBrokerId])
+  @@index([symbol, tradingDate])
+  @@map("floorsheet_contracts")
+}
+
+model FloorsheetStockSummary {
+  tradingDate         String @map("trading_date")
+  symbol              String
+  companyName         String @map("company_name")
+  sector              String
+  ltp                 Float
+  changePct           Float? @map("change_pct")
+  totalQty            BigInt @map("total_qty")
+  totalValue          Float  @map("total_value")
+  txCount             Int    @map("tx_count")
+  activeBuyBrokers    Int    @map("active_buy_brokers")
+  activeSellBrokers   Int    @map("active_sell_brokers")
+  netTop5FlowValue    Float  @map("net_top5_flow_value")
+  bnfNorm             Float  @map("bnf_norm")
+  nas                 Float
+  bsi                 Float
+  bci                 Float
+  smap                Float
+  vwbf                Float
+  uas                 Float
+  drs                 Float
+  pvbc                Float
+  top3BuyerPct        Float  @map("top3_buyer_pct")
+  top5BuyerPct        Float  @map("top5_buyer_pct")
+  top10BuyerPct       Float  @map("top10_buyer_pct")
+  top3SellerPct       Float  @map("top3_seller_pct")
+  top5SellerPct       Float  @map("top5_seller_pct")
+  top10SellerPct      Float  @map("top10_seller_pct")
+  buyerHhi            Int    @map("buyer_hhi")
+  sellerHhi           Int    @map("seller_hhi")
+  selfMatchTxCount    Int    @map("self_match_tx_count")
+  selfMatchQty        BigInt @map("self_match_qty")
+  selfMatchValue      Float  @map("self_match_value")
+  largeBlockValuePct  Float  @map("large_block_value_pct")
+  payloadJson         String @map("payload_json")
+  largeContractsJson  String @map("large_contracts_json")
+  repeatedBrokersJson String @map("repeated_brokers_json")
+
+  session FloorsheetSession @relation(fields: [tradingDate], references: [tradingDate], onDelete: Cascade)
+
+  @@id([tradingDate, symbol])
+  @@index([tradingDate, totalValue(sort: Desc)])
+  @@index([tradingDate, nas(sort: Desc)])
+  @@index([tradingDate, drs(sort: Desc)])
+  @@index([symbol, tradingDate])
+  @@map("floorsheet_stock_summaries")
+}
+
+model FloorsheetBrokerSummary {
+  tradingDate           String @map("trading_date")
+  brokerId              String @map("broker_id")
+  buyQty                BigInt @map("buy_qty")
+  buyValue              Float  @map("buy_value")
+  sellQty               BigInt @map("sell_qty")
+  sellValue             Float  @map("sell_value")
+  netQty                BigInt @map("net_qty")
+  netValue              Float  @map("net_value")
+  totalTurnover         Float  @map("total_turnover")
+  txCount               Int    @map("tx_count")
+  securitiesTradedCount Int    @map("securities_traded_count")
+  selfMatchTxCount      Int    @map("self_match_tx_count")
+  selfMatchQty          BigInt @map("self_match_qty")
+  selfMatchValue        Float  @map("self_match_value")
+  matchedTurnoverPct    Float  @map("matched_turnover_pct")
+  positionsJson         String @map("positions_json")
+  topBoughtJson         String @map("top_bought_json")
+  topSoldJson           String @map("top_sold_json")
+
+  session FloorsheetSession @relation(fields: [tradingDate], references: [tradingDate], onDelete: Cascade)
+
+  @@id([tradingDate, brokerId])
+  @@index([tradingDate, netValue(sort: Desc)])
+  @@index([brokerId, tradingDate])
+  @@map("floorsheet_broker_summaries")
+}
+
+model FloorsheetCollectionLog {
+  id          String  @id
+  timestamp   String
+  trigger     String
+  status      String
+  tradingDate String? @map("trading_date")
+  rowsSaved   Int     @map("rows_saved")
+  durationMs  Int     @map("duration_ms")
+  message     String
+
+  @@index([timestamp(sort: Desc)])
+  @@map("floorsheet_collection_logs")
+}
+
+model FloorsheetAlert {
+  id          String  @id
+  alertType   String  @map("alert_type")
+  tradingDate String  @map("trading_date")
+  symbol      String?
+  payloadJson String  @map("payload_json")
+  createdAt   String  @map("created_at")
+
+  @@index([alertType, tradingDate(sort: Desc)])
+  @@map("floorsheet_alerts")
+}
+
+model Phase2MarketMemory {
+  memoryKey   String @id @map("memory_key")
+  payloadJson String @map("payload_json")
+  updatedAt   String @map("updated_at")
+
+  @@map("phase2_market_memory")
+}
+
+model FinancialSnapshot {
+  symbol      String @id
+  companyName String @map("company_name")
+  sector      String
+  companyId   String @map("company_id")
+  scrapedAt   String @map("scraped_at")
+  sourceUrl   String @map("source_url")
+  periodsJson String @map("periods_json")
+  tabsJson    String @map("tabs_json")
+  updatedAt   String @map("updated_at")
+
+  @@map("financial_snapshots")
+}
+
+model FundamentalLedger {
+  symbol              String @id
+  companyName         String @map("company_name")
+  sector              String
+  sectorGroup         String @map("sector_group")
+  updatedAt           String @map("updated_at")
+  officialSourcesJson String @map("official_sources_json")
+
+  statements FundamentalStatement[]
+
+  @@map("fundamental_ledgers")
+}
+
+model FundamentalStatement {
+  id               String  @id
+  symbol           String
+  fiscalYear       String  @map("fiscal_year")
+  quarter          String
+  periodLabel      String  @map("period_label")
+  sortKey          Int     @map("sort_key")
+  publicationDate  String? @map("publication_date")
+  collectionDate   String  @map("collection_date")
+  dataSource       String  @map("data_source")
+  sourceUrl        String? @map("source_url")
+  validationStatus String  @map("validation_status")
+  eps              Float?
+  netProfit        Float?  @map("net_profit")
+  revenue          Float?
+  operatingProfit  Float?  @map("operating_profit")
+  roePct           Float?  @map("roe_pct")
+  roaPct           Float?  @map("roa_pct")
+  bvps             Float?
+  netWorth         Float?  @map("net_worth")
+  totalAssets      Float?  @map("total_assets")
+  debtToEquity     Float?  @map("debt_to_equity")
+  nplPct           Float?  @map("npl_pct")
+  carPct           Float?  @map("car_pct")
+  payloadJson      String  @map("payload_json")
+
+  ledger FundamentalLedger @relation(fields: [symbol], references: [symbol], onDelete: Cascade)
+
+  @@unique([symbol, fiscalYear, quarter])
+  @@index([symbol, sortKey(sort: Desc)])
+  @@index([fiscalYear, quarter])
+  @@map("fundamental_statements")
+}
+
+model FinancialStatementLine {
+  id               String  @id
+  symbol           String
+  statementType    String  @map("statement_type")
+  section          String
+  particulars      String
+  fiscalYear       String  @map("fiscal_year")
+  quarter          String
+  periodLabel      String  @map("period_label")
+  sortKey          Int     @map("sort_key")
+  rawValue         String? @map("raw_value")
+  numericValue     Float?  @map("numeric_value")
+  unit             String?
+  sourceWebsite    String  @map("source_website")
+  sourceUrl        String? @map("source_url")
+  sourcePriority   Int     @default(40) @map("source_priority")
+  reportingDate    String? @map("reporting_date")
+  collectedAt      String  @map("collected_at")
+  updatedAt        String  @map("updated_at")
+  validationStatus String  @default("Verified") @map("validation_status")
+
+  @@unique([symbol, statementType, section, particulars, fiscalYear, quarter])
+  @@index([symbol, sortKey(sort: Desc)])
+  @@index([symbol, statementType])
+  @@map("financial_statement_lines")
+}
+
+model FundamentalMonitorState {
+  stateKey    String @id @map("state_key")
+  payloadJson String @map("payload_json")
+  updatedAt   String @map("updated_at")
+
+  @@map("fundamental_monitor_state")
+}
+
+model RegulatoryNotice {
+  id            String  @id
+  agency        String
+  title         String
+  publishedDate String? @map("published_date")
+  summary       String
+  url           String?
+  symbolsJson   String  @map("symbols_json")
+  impact        String
+  retrievedAt   String  @map("retrieved_at")
+  payloadJson   String  @map("payload_json")
+
+  @@index([agency, publishedDate(sort: Desc)])
+  @@map("regulatory_notices")
+}
+
+model RegulatoryCompanyKb {
+  symbol             String  @id
+  companyName        String  @map("company_name")
+  sector             String
+  sectorGroup        String  @map("sector_group")
+  ratingGrade        String? @map("rating_grade")
+  regulatoryStanding String  @map("regulatory_standing")
+  updatedAt          String  @map("updated_at")
+  payloadJson        String  @map("payload_json")
+
+  @@map("regulatory_company_kb")
+}
+
+model CorporateAnnouncement {
+  id                 String  @id
+  symbol             String
+  category           String
+  title              String
+  slug               String?
+  publishedDate      String? @map("published_date")
+  bodyText           String? @map("body_text")
+  attachmentUrlsJson String  @default("[]") @map("attachment_urls_json")
+  sourceWebsite      String  @default("sharesansar.com") @map("source_website")
+  sourceUrl          String? @map("source_url")
+  sourcePriority     Int     @default(40) @map("source_priority")
+  collectedAt        String  @map("collected_at")
+  updatedAt          String  @map("updated_at")
+  validationStatus   String  @default("Verified") @map("validation_status")
+
+  @@index([symbol, publishedDate(sort: Desc)])
+  @@index([category, publishedDate(sort: Desc)])
+  @@map("corporate_announcements")
+}
+
+model DividendHistory {
+  id               String  @id
+  symbol           String
+  fiscalYear       String  @map("fiscal_year")
+  bonusPct         Float?  @map("bonus_pct")
+  cashPct          Float?  @map("cash_pct")
+  totalPct         Float?  @map("total_pct")
+  announcementDate String? @map("announcement_date")
+  bookClosureDate  String? @map("book_closure_date")
+  distributionDate String? @map("distribution_date")
+  bonusListingDate String? @map("bonus_listing_date")
+  sourceWebsite    String  @default("sharesansar.com") @map("source_website")
+  sourceUrl        String? @map("source_url")
+  sourcePriority   Int     @default(40) @map("source_priority")
+  collectedAt      String  @map("collected_at")
+  updatedAt        String  @map("updated_at")
+  validationStatus String  @default("Verified") @map("validation_status")
+
+  @@index([symbol, fiscalYear(sort: Desc)])
+  @@map("dividend_history")
+}
+
+model AgmHistory {
+  id               String  @id
+  symbol           String
+  agmLabel         String  @map("agm_label")
+  fiscalYear       String? @map("fiscal_year")
+  meetingDate      String? @map("meeting_date")
+  bookClosureDate  String? @map("book_closure_date")
+  venueTime        String? @map("venue_time")
+  agenda           String?
+  resolutions      String?
+  noticeUrl        String? @map("notice_url")
+  sourceWebsite    String  @default("sharesansar.com") @map("source_website")
+  sourceUrl        String? @map("source_url")
+  sourcePriority   Int     @default(40) @map("source_priority")
+  collectedAt      String  @map("collected_at")
+  updatedAt        String  @map("updated_at")
+  validationStatus String  @default("Verified") @map("validation_status")
+
+  @@index([symbol, meetingDate(sort: Desc)])
+  @@map("agm_history")
+}
+
+model RightShareHistory {
+  id               String  @id
+  symbol           String
+  ratioValue       String  @map("ratio_value")
+  ratioPct         Float?  @map("ratio_pct")
+  totalUnits       Float?  @map("total_units")
+  issuePrice       Float?  @map("issue_price")
+  openingDate      String? @map("opening_date")
+  closingDate      String? @map("closing_date")
+  bookClosureDate  String? @map("book_closure_date")
+  listingDate      String? @map("listing_date")
+  approvalStatus   String? @map("approval_status")
+  allotmentDetails String? @map("allotment_details")
+  issueManager     String? @map("issue_manager")
+  announcementUrl  String? @map("announcement_url")
+  sourceWebsite    String  @default("sharesansar.com") @map("source_website")
+  sourceUrl        String? @map("source_url")
+  sourcePriority   Int     @default(40) @map("source_priority")
+  collectedAt      String  @map("collected_at")
+  updatedAt        String  @map("updated_at")
+  validationStatus String  @default("Verified") @map("validation_status")
+
+  @@index([symbol, bookClosureDate(sort: Desc)])
+  @@map("right_share_history")
+}
+
+model AuctionHistory {
+  id                String  @id
+  symbol            String
+  shareType         String  @map("share_type")
+  totalAuctionUnits Float?  @map("total_auction_units")
+  totalAllotted     Float?  @map("total_allotted")
+  cutOffPrice       Float?  @map("cut_off_price")
+  bidOpeningDate    String? @map("bid_opening_date")
+  openingDate       String? @map("opening_date")
+  closingDate       String? @map("closing_date")
+  issueManager      String? @map("issue_manager")
+  announcementUrl   String? @map("announcement_url")
+  sourceWebsite     String  @default("sharesansar.com") @map("source_website")
+  sourceUrl         String? @map("source_url")
+  sourcePriority    Int     @default(40) @map("source_priority")
+  collectedAt       String  @map("collected_at")
+  updatedAt         String  @map("updated_at")
+  validationStatus  String  @default("Verified") @map("validation_status")
+
+  @@index([symbol, openingDate(sort: Desc)])
+  @@map("auction_history")
+}
+
+model CorporateAction {
+  id               String  @id
+  symbol           String
+  companyName      String  @map("company_name")
+  fiscalYear       String? @map("fiscal_year")
+  actionType       String  @map("action_type")
+  bookClosureDate  String? @map("book_closure_date")
+  announcementDate String? @map("announcement_date")
+  headline         String
+  payloadJson      String  @map("payload_json")
+
+  @@index([symbol, bookClosureDate(sort: Desc)])
+  @@map("corporate_actions")
+}
+
+model LockInEvent {
+  id          String @id
+  symbol      String
+  companyName String @map("company_name")
+  unlockDate  String @map("unlock_date")
+  category    String
+  headline    String
+  payloadJson String @map("payload_json")
+
+  @@index([symbol, unlockDate])
+  @@map("lock_in_events")
+}
+
+model CompanyIntelSnapshot {
+  symbol            String  @id
+  shareSansarJson   String? @map("share_sansar_json")
+  articlesCacheJson String? @map("articles_cache_json")
+  nepseAlphaJson    String? @map("nepse_alpha_json")
+  distilledJson     String? @map("distilled_json")
+  updatedAt         String  @map("updated_at")
+
+  @@map("company_intel_snapshots")
+}
+
+model KnowledgeArchiveManifest {
+  docId       String  @id @map("doc_id")
+  symbol      String
+  docType     String  @map("doc_type")
+  title       String
+  sourceUrl   String? @map("source_url")
+  sha256      String?
+  archivedAt  String  @map("archived_at")
+  payloadJson String  @map("payload_json")
+
+  @@index([symbol, docType])
+  @@map("knowledge_archive_manifest")
+}
+
+model KnowledgeArchiveMisc {
+  storeKey    String @id @map("store_key")
+  payloadJson String @map("payload_json")
+  updatedAt   String @map("updated_at")
+
+  @@map("knowledge_archive_misc")
+}
+
+model AnnualReport {
+  id                         String  @id
+  symbol                     String
+  fiscalYear                 String  @map("fiscal_year")
+  publicationYear            Int?    @map("publication_year")
+  title                      String
+  documentUrl                String  @map("document_url")
+  localArchivePath           String? @map("local_archive_path")
+  sha256                     String?
+  sourceType                 String  @default("company_official") @map("source_type")
+  sourcePriority             Int     @default(100) @map("source_priority")
+  annualFinancialsJson       String? @map("annual_financials_json")
+  mdaSummary                 String? @map("mda_summary")
+  auditorReportSummary       String? @map("auditor_report_summary")
+  corporateGovernanceSummary String? @map("corporate_governance_summary")
+  businessPerformanceSummary String? @map("business_performance_summary")
+  riskDisclosuresJson        String? @map("risk_disclosures_json")
+  futureOutlookSummary       String? @map("future_outlook_summary")
+  extractionStatus           String  @default("indexed") @map("extraction_status")
+  validationStatus           String  @default("Verified") @map("validation_status")
+  collectedAt                String  @map("collected_at")
+  updatedAt                  String  @map("updated_at")
+
+  @@unique([symbol, fiscalYear, documentUrl])
+  @@index([symbol, fiscalYear(sort: Desc)])
+  @@map("annual_reports")
+}
+
+model ValuationCompanyMetadata {
+  symbol            String  @id
+  companyName       String  @map("company_name")
+  sector            String
+  sectorGroup       String  @map("sector_group")
+  latestAvailableFy String? @map("latest_available_fy")
+  updatedAt         String  @map("updated_at")
+  payloadJson       String  @map("payload_json")
+
+  @@map("valuation_company_metadata")
+}
+
+model ValuationFyRecord {
+  symbol           String  @map("symbol")
+  fiscalYear       String  @map("fiscal_year")
+  fySlug           String  @map("fy_slug")
+  summaryJson      String? @map("summary_json")
+  valuationJson    String? @map("valuation_json")
+  statementsJson   String? @map("statements_json")
+  intelligenceJson String? @map("intelligence_json")
+  sourcesJson      String? @map("sources_json")
+  markdownNote     String? @map("markdown_note")
+  updatedAt        String  @map("updated_at")
+
+  @@id([symbol, fiscalYear])
+  @@index([symbol, fySlug])
+  @@map("valuation_fy_records")
+}
+
+model ValuationHistory {
+  symbol      String
+  snapshotId  String @map("snapshot_id")
+  recordedAt  String @map("recorded_at")
+  payloadJson String @map("payload_json")
+
+  @@id([symbol, snapshotId])
+  @@map("valuation_history")
+}
+
+model ValuationRegistryState {
+  stateKey    String @id @map("state_key")
+  payloadJson String @map("payload_json")
+  updatedAt   String @map("updated_at")
+
+  @@map("valuation_registry_state")
+}
+
+model RegulatoryArchiveDoc {
+  docId             String  @id @map("doc_id")
+  agencyCode        String  @map("agency_code")
+  publishedDateAd   String? @map("published_date_ad")
+  marketImpactScore Float?  @map("market_impact_score")
+  title             String
+  payloadJson       String  @map("payload_json")
+  updatedAt         String  @map("updated_at")
+
+  @@index([publishedDateAd(sort: Desc), agencyCode])
+  @@map("regulatory_archive_docs")
+}
+
+model RegulatoryDailyReport {
+  reportDate      String  @id @map("report_date")
+  generatedAt     String  @map("generated_at")
+  headline        String?
+  markdownContent String? @map("markdown_content")
+  payloadJson     String  @map("payload_json")
+
+  @@map("regulatory_daily_reports")
+}
+
+model RegulatoryRunHistory {
+  runId       String @id @map("run_id")
+  reportDate  String @map("report_date")
+  startedAt   String @map("started_at")
+  payloadJson String @map("payload_json")
+
+  @@index([reportDate(sort: Desc), startedAt(sort: Desc)])
+  @@map("regulatory_run_history")
+}
+
+model MacroIndicator {
+  id               String  @id
+  indicatorKey     String  @map("indicator_key")
+  category         String
+  label            String
+  valueNumeric     Float?  @map("value_numeric")
+  valueText        String? @map("value_text")
+  unit             String?
+  periodLabel      String? @map("period_label")
+  publishedDate    String? @map("published_date")
+  sourceAgency     String  @map("source_agency")
+  sourceWebsite    String  @map("source_website")
+  sourceUrl        String? @map("source_url")
+  isOfficial       Int     @default(1) @map("is_official")
+  sourcePriority   Int     @default(90) @map("source_priority")
+  collectedAt      String  @map("collected_at")
+  updatedAt        String  @map("updated_at")
+  validationStatus String  @default("Verified") @map("validation_status")
+  payloadJson      String  @default("{}") @map("payload_json")
+
+  @@unique([indicatorKey, periodLabel, sourceAgency])
+  @@index([category, publishedDate(sort: Desc)])
+  @@map("macro_indicators")
+}
+
+model MacroSnapshot {
+  snapshotKey String @id @map("snapshot_key")
+  payloadJson String @map("payload_json")
+  updatedAt   String @map("updated_at")
+
+  @@map("macro_snapshots")
+}
+
+model ResearchAnalytic {
+  id               String  @id
+  symbol           String?
+  sector           String?
+  analyticsType    String  @map("analytics_type")
+  title            String
+  summary          String
+  publishedDate    String? @map("published_date")
+  reportingPeriod  String? @map("reporting_period")
+  sourceWebsite    String  @map("source_website")
+  sourceUrl        String? @map("source_url")
+  isOfficial       Int     @default(0) @map("is_official")
+  sourcePriority   Int     @default(25) @map("source_priority")
+  collectedAt      String  @map("collected_at")
+  updatedAt        String  @map("updated_at")
+  validationStatus String  @default("CrossChecked") @map("validation_status")
+  payloadJson      String  @default("{}") @map("payload_json")
+
+  @@index([symbol, analyticsType])
+  @@map("research_analytics")
+}
+
+model IntradayTick {
+  tradingDate       String @map("trading_date")
+  timestamp         String
+  nepseIndex        Float? @map("nepse_index")
+  totalTurnover     Float  @map("total_turnover")
+  totalVolume       BigInt @map("total_volume")
+  totalTransactions Int    @map("total_transactions")
+  advancers         Int
+  decliners         Int
+  unchanged         Int
+  stocksJson        String @map("stocks_json")
+
+  @@id([tradingDate, timestamp])
+  @@index([tradingDate, timestamp])
+  @@map("intraday_ticks")
+}
+
+model IntradayKvState {
+  stateKey    String @id @map("state_key")
+  payloadJson String @map("payload_json")
+  updatedAt   String @map("updated_at")
+
+  @@map("intraday_kv_state")
+}
+
+model PaperTradingAccount {
+  accountId          String @id @map("account_id")
+  startingCapitalNpr Float  @map("starting_capital_npr")
+  cashBalanceNpr     Float  @map("cash_balance_npr")
+  riskConfigJson     String @map("risk_config_json")
+  updatedAt          String @map("updated_at")
+
+  openPositions PaperOpenPosition[]
+  closedTrades  PaperClosedTrade[]
+  equityHistory PaperEquityHistory[]
+
+  @@map("paper_trading_accounts")
+}
+
+model PaperOpenPosition {
+  id          String @id
+  accountId   String @map("account_id")
+  symbol      String
+  shares      Int
+  entryPrice  Float  @map("entry_price")
+  openedAt    String @map("opened_at")
+  payloadJson String @map("payload_json")
+
+  account PaperTradingAccount @relation(fields: [accountId], references: [accountId], onDelete: Cascade)
+
+  @@index([accountId, symbol])
+  @@map("paper_open_positions")
+}
+
+model PaperClosedTrade {
+  id          String @id
+  accountId   String @map("account_id")
+  symbol      String
+  shares      Int
+  entryPrice  Float  @map("entry_price")
+  exitPrice   Float  @map("exit_price")
+  netPnlNpr   Float  @map("net_pnl_npr")
+  closedAt    String @map("closed_at")
+  payloadJson String @map("payload_json")
+
+  account PaperTradingAccount @relation(fields: [accountId], references: [accountId], onDelete: Cascade)
+
+  @@index([accountId, closedAt(sort: Desc)])
+  @@map("paper_closed_trades")
+}
+
+model PaperEquityHistory {
+  id        Int    @id @default(autoincrement())
+  accountId String @map("account_id")
+  timestamp String
+  equityNpr Float  @map("equity_npr")
+
+  account PaperTradingAccount @relation(fields: [accountId], references: [accountId], onDelete: Cascade)
+
+  @@index([accountId, id(sort: Desc)])
+  @@map("paper_equity_history")
+}
+
+model PaperPortfolioProfile {
+  accountId       String @id @map("account_id")
+  displayName     String @map("display_name")
+  strategyFocus   String @map("strategy_focus")
+  description     String
+  autoExecute     Int    @default(0) @map("auto_execute")
+  requireApproval Int    @default(1) @map("require_approval")
+  targetTabsJson  String @default("[]") @map("target_tabs_json")
+  createdAt       String @map("created_at")
+  updatedAt       String @map("updated_at")
+
+  @@map("paper_portfolio_profiles")
+}
+
+model RecommendationSignalSnapshot {
+  id                 String  @id
+  tradingDate        String  @map("trading_date")
+  observedAt         String  @map("observed_at")
+  dataFreshness      String  @map("data_freshness")
+  tabId              String  @map("tab_id")
+  symbol             String
+  sector             String
+  entryPrice         Float   @map("entry_price")
+  stopLoss           Float   @map("stop_loss")
+  target1            Float   @map("target_1")
+  target2            Float   @map("target_2")
+  consolidatedScore  Float   @map("consolidated_score")
+  breakoutStage      String  @map("breakout_stage")
+  actionStatus       String  @default("PENDING") @map("action_status")
+  portfolioAccountId String? @map("portfolio_account_id")
+  resolvedAt         String? @map("resolved_at")
+  resolvedPrice      Float?  @map("resolved_price")
+  outcomeStatus      String  @default("OPEN") @map("outcome_status")
+  netReturnPct       Float?  @map("net_return_pct")
+  payloadJson        String  @map("payload_json")
+
+  @@unique([tradingDate, tabId, symbol])
+  @@index([tradingDate(sort: Desc), tabId])
+  @@index([symbol, tradingDate(sort: Desc)])
+  @@index([outcomeStatus, actionStatus])
+  @@map("recommendation_signal_snapshots")
+}
+
+model PaperApprovalQueue {
+  id                String  @id
+  accountId         String  @map("account_id")
+  symbol            String
+  companyName       String  @map("company_name")
+  sector            String
+  tabId             String  @map("tab_id")
+  signalSnapshotId  String? @map("signal_snapshot_id")
+  shares            Int
+  entryPrice        Float   @map("entry_price")
+  stopLoss          Float   @map("stop_loss")
+  target1           Float   @map("target_1")
+  target2           Float   @map("target_2")
+  consolidatedScore Float   @map("consolidated_score")
+  rationale         String
+  status            String  @default("PENDING")
+  createdAt         String  @map("created_at")
+  decidedAt         String? @map("decided_at")
+  decisionNote      String? @map("decision_note")
+
+  @@index([accountId, status, createdAt(sort: Desc)])
+  @@map("paper_approval_queue")
+}
+
+model PortfolioAuditLog {
+  id          String  @id
+  accountId   String  @map("account_id")
+  eventType   String  @map("event_type")
+  symbol      String?
+  summary     String
+  payloadJson String? @map("payload_json")
+  createdAt   String  @map("created_at")
+
+  @@index([accountId, createdAt(sort: Desc)])
+  @@map("portfolio_audit_logs")
+}
+
+model DailyAiMarketBrief {
+  id          String @id
+  tradingDate String @map("trading_date")
+  observedAt  String @map("observed_at")
+  dataMode    String @map("data_mode")
+  model       String
+  headline    String
+  payloadJson String @map("payload_json")
+  createdAt   String @map("created_at")
+
+  @@index([tradingDate(sort: Desc), createdAt(sort: Desc)])
+  @@map("daily_ai_market_briefs")
+}
+
+model LiveSignalLedger {
+  id          String @id
+  tradingDate String @map("trading_date")
+  symbol      String
+  category    String
+  entryPrice  Float  @map("entry_price")
+  score       Float
+  timestamp   String
+
+  @@unique([tradingDate, symbol, category])
+  @@index([tradingDate(sort: Desc), timestamp(sort: Desc)])
+  @@map("live_signal_ledger")
+}
+
+model FundamentalAudit {
+  symbol      String  @id
+  retrievedAt String  @map("retrieved_at")
+  verdict     String?
+  payloadJson String  @map("payload_json")
+  updatedAt   String  @map("updated_at")
+
+  @@map("fundamental_audits")
+}
+
+model ResearchAiCache {
+  cacheKey     String  @id @map("cache_key")
+  kind         String
+  symbol       String?
+  searchedDate String? @map("searched_date")
+  expiresAt    BigInt  @map("expires_at")
+  savedAt      String  @map("saved_at")
+  payloadJson  String  @map("payload_json")
+
+  @@index([kind, symbol, savedAt(sort: Desc)])
+  @@map("research_ai_cache")
+}
+
+model SchedulerState {
+  stateKey           String  @id @map("state_key")
+  configJson         String  @map("config_json")
+  lastKbCrawlDate    String? @map("last_kb_crawl_date")
+  lastGithubPushDate String? @map("last_github_push_date")
+  lastGithubPushAt   String? @map("last_github_push_at")
+  updatedAt          String  @map("updated_at")
+
+  @@map("scheduler_state")
+}
+
+model SchedulerLog {
+  id          String  @id
+  timestamp   String
+  trigger     String
+  status      String
+  tradingDate String? @map("trading_date")
+  rowsSaved   Int     @map("rows_saved")
+  durationMs  Int     @map("duration_ms")
+  message     String
+
+  @@index([timestamp(sort: Desc)])
+  @@map("scheduler_logs")
+}
+
+model Phase5Company {
+  symbol             String  @id
+  companyName        String  @map("company_name")
+  sector             String
+  sectorGroup        String  @map("sector_group")
+  listedStatus       String  @default("Active") @map("listed_status")
+  earliestRecordDate String? @map("earliest_record_date")
+  latestRecordDate   String? @map("latest_record_date")
+  updatedAt          String  @map("updated_at")
+
+  @@map("phase5_companies")
+}
+
+model Phase5CompanyAlias {
+  aliasNormalized String  @id @map("alias_normalized")
+  aliasRaw        String  @map("alias_raw")
+  symbol          String
+  confidence      Float   @default(1.0)
+  source          String
+  verifiedByHuman Int     @default(0) @map("verified_by_human")
+  createdAt       String  @map("created_at")
+
+  @@index([symbol])
+  @@map("phase5_company_aliases")
+}
+
+model Phase5SourceDocument {
+  docId              String  @id @map("doc_id")
+  sourcePortal       String  @map("source_portal")
+  category           String
+  symbol             String?
+  companyName        String? @map("company_name")
+  matchConfidence    Float   @default(0) @map("match_confidence")
+  matchStatus        String  @map("match_status")
+  sourceUrl          String  @map("source_url")
+  title              String
+  publishedDateAd    String? @map("published_date_ad")
+  fiscalYear         String? @map("fiscal_year")
+  quarter            String?
+  contentHash        String  @map("content_hash")
+  status             String  @default("active")
+  rawFilePath        String? @map("raw_file_path")
+  extractedTextPath  String? @map("extracted_text_path")
+  extractedTablePath String? @map("extracted_table_path")
+  attachmentUrlsJson String  @default("[]") @map("attachment_urls_json")
+  versionNumber      Int     @default(1) @map("version_number")
+  firstSeenAt        String  @map("first_seen_at")
+  lastCheckedAt      String  @map("last_checked_at")
+  lastChangedAt      String  @map("last_changed_at")
+
+  @@index([symbol])
+  @@index([sourceUrl])
+  @@index([sourcePortal])
+  @@map("phase5_source_documents")
+}
+
+model Phase5DocumentVersion {
+  versionId     String  @id @map("version_id")
+  docId         String  @map("doc_id")
+  versionNumber Int     @map("version_number")
+  contentHash   String  @map("content_hash")
+  status        String
+  snapshotPath  String? @map("snapshot_path")
+  changeSummary String  @map("change_summary")
+  recordedAt    String  @map("recorded_at")
+
+  @@index([docId])
+  @@map("phase5_document_versions")
+}
+
+model Phase5CompanyNews {
+  newsId             String  @id @map("news_id")
+  docId              String  @map("doc_id")
+  symbol             String
+  sourcePortal       String  @map("source_portal")
+  category           String
+  title              String
+  publishedDateAd    String? @map("published_date_ad")
+  sourceUrl          String  @map("source_url")
+  summary            String
+  provenance         String
+  importanceScore    Int     @default(50) @map("importance_score")
+  sentimentBias      String  @default("Neutral") @map("sentiment_bias")
+  tagsJson           String  @default("[]") @map("tags_json")
+  attachmentUrlsJson String  @default("[]") @map("attachment_urls_json")
+  contentHash        String  @map("content_hash")
+  recordedAt         String  @map("recorded_at")
+
+  @@index([symbol])
+  @@index([publishedDateAd])
+  @@map("phase5_company_news")
+}
+
+model Phase5FinancialStatement {
+  statementId      String  @id @map("statement_id")
+  symbol           String
+  sourcePortal     String  @map("source_portal")
+  fiscalYear       String  @map("fiscal_year")
+  quarter          String
+  periodLabel      String  @map("period_label")
+  statementScope   String  @default("Unknown") @map("statement_scope")
+  periodBasis      String  @default("Unknown") @map("period_basis")
+  extractionMethod String  @default("Reported") @map("extraction_method")
+  restated         Int     @default(0)
+  versionNumber    Int     @default(1) @map("version_number")
+  publicationDate  String? @map("publication_date")
+  sourceUrl        String? @map("source_url")
+  contentHash      String  @map("content_hash")
+  metricsJson      String  @map("metrics_json")
+  notesJson        String  @default("[]") @map("notes_json")
+  recordedAt       String  @map("recorded_at")
+
+  @@index([symbol])
+  @@map("phase5_financial_statements")
+}
+
+model Phase5CorporateAction {
+  actionId          String  @id @map("action_id")
+  symbol            String
+  sourcePortal      String  @map("source_portal")
+  actionType        String  @map("action_type")
+  fiscalYear        String? @map("fiscal_year")
+  announcedDateAd   String? @map("announced_date_ad")
+  bookClosureDateAd String? @map("book_closure_date_ad")
+  meetingDateAd     String? @map("meeting_date_ad")
+  bonusPct          Float?  @map("bonus_pct")
+  cashPct           Float?  @map("cash_pct")
+  rightRatioPct     Float?  @map("right_ratio_pct")
+  issueUnits        Float?  @map("issue_units")
+  headline          String
+  sourceUrl         String? @map("source_url")
+  provenance        String
+  contentHash       String  @map("content_hash")
+  recordedAt        String  @map("recorded_at")
+
+  @@index([symbol])
+  @@map("phase5_corporate_actions")
+}
+
+model Phase5KnowledgeFact {
+  factId       String  @id @map("fact_id")
+  symbol       String
+  topic        String
+  statement    String
+  provenance   String
+  confidence   Int     @default(75)
+  sourcePortal String  @map("source_portal")
+  sourceUrl    String? @map("source_url")
+  docId        String? @map("doc_id")
+  asOfDate     String? @map("as_of_date")
+  recordedAt   String  @map("recorded_at")
+
+  @@index([symbol])
+  @@map("phase5_knowledge_facts")
+}
+
+model Phase5UnmatchedQueue {
+  queueId              String  @id @map("queue_id")
+  sourcePortal         String  @map("source_portal")
+  category             String
+  sourceUrl            String  @map("source_url")
+  title                String
+  detectedCompanyName  String? @map("detected_company_name")
+  candidateSymbolsJson String  @default("[]") @map("candidate_symbols_json")
+  reason               String
+  publishedDateAd      String? @map("published_date_ad")
+  excerpt              String
+  status               String  @default("pending")
+  resolvedSymbol       String? @map("resolved_symbol")
+  createdAt            String  @map("created_at")
+  resolvedAt           String? @map("resolved_at")
+
+  @@index([status])
+  @@map("phase5_unmatched_queue")
+}
+
+model Phase5CollectionRun {
+  runId                     String  @id @map("run_id")
+  mode                      String
+  trigger                   String
+  startedAt                 String  @map("started_at")
+  finishedAt                String? @map("finished_at")
+  status                    String
+  sourcesAttemptedJson      String  @map("sources_attempted_json")
+  documentsDiscovered       Int     @default(0) @map("documents_discovered")
+  documentsArchived         Int     @default(0) @map("documents_archived")
+  documentsUpdated          Int     @default(0) @map("documents_updated")
+  documentsSkippedUnchanged Int     @default(0) @map("documents_skipped_unchanged")
+  unmatchedQueued           Int     @default(0) @map("unmatched_queued")
+  failuresCount             Int     @default(0) @map("failures_count")
+  sourceStatsJson           String  @default("{}") @map("source_stats_json")
+  notesJson                 String  @default("[]") @map("notes_json")
+
+  @@map("phase5_collection_runs")
+}
+
+model Phase5SourceCursor {
+  cursorKey    String  @id @map("cursor_key")
+  sourcePortal String  @map("source_portal")
+  section      String
+  lastPage     Int     @default(0) @map("last_page")
+  lastUrl      String? @map("last_url")
+  completed    Int     @default(0)
+  updatedAt    String  @map("updated_at")
+
+  @@map("phase5_source_cursors")
+}
+
+model Phase5SourceHealth {
+  sourcePortal        String  @id @map("source_portal")
+  baseUrl             String  @map("base_url")
+  lastRunAt           String? @map("last_run_at")
+  lastSuccessAt       String? @map("last_success_at")
+  status              String  @default("Idle")
+  totalDocuments      Int     @default(0) @map("total_documents")
+  totalFailures       Int     @default(0) @map("total_failures")
+  consecutiveFailures Int     @default(0) @map("consecutive_failures")
+  backoffUntil        String? @map("backoff_until")
+  lastHttpStatus      Int?    @map("last_http_status")
+  lastError           String? @map("last_error")
+  cursorPage          Int     @default(0) @map("cursor_page")
+  cursorCompleted     Int     @default(0) @map("cursor_completed")
+
+  @@map("phase5_source_health")
+}
+
+model Phase5EventStudy {
+  studyId               String  @id @map("study_id")
+  symbol                String
+  eventCategory         String  @map("event_category")
+  title                 String
+  eventDateAd           String  @map("event_date_ad")
+  baselineAnchorDate    String? @map("baseline_anchor_date")
+  firstReactionSession  String? @map("first_reaction_session")
+  sourcePortal          String  @map("source_portal")
+  sourceUrl             String? @map("source_url")
+  horizonsJson          String  @map("horizons_json")
+  strictlyCausalVerified Int    @default(1) @map("strictly_causal_verified")
+  updatedAt             String  @map("updated_at")
+
+  @@index([symbol])
+  @@map("phase5_event_studies")
+}
+
+model Phase5SyncWatermark {
+  entityKey String @id @map("entity_key")
+  mtimeMs   Float  @map("mtime_ms")
+  syncedAt  String @map("synced_at")
+
+  @@map("phase5_sync_watermarks")
+}
+
+model DataQualityValidationLog {
+  id            String  @id
+  dataset       String
+  recordKey     String  @map("record_key")
+  severity      String
+  ruleCode      String  @map("rule_code")
+  message       String
+  sourceWebsite String? @map("source_website")
+  createdAt     String  @map("created_at")
+
+  @@index([dataset, createdAt(sort: Desc)])
+  @@map("data_quality_logs")
+}
+
+model DatabaseSyncRun {
+  runId              String  @id @map("run_id")
+  mode               String
+  status             String
+  startedAt          String  @map("started_at")
+  finishedAt         String? @map("finished_at")
+  tablesTotal        Int     @default(0) @map("tables_total")
+  tablesCompleted    Int     @default(0) @map("tables_completed")
+  rowsValidated      Int     @default(0) @map("rows_validated")
+  rowsUpserted       Int     @default(0) @map("rows_upserted")
+  rowsSkipped        Int     @default(0) @map("rows_skipped")
+  verificationPassed Int     @default(0) @map("verification_passed")
+  reportJson         String  @default("{}") @map("report_json")
+  errorMessage       String? @map("error_message")
+
+  @@index([startedAt(sort: Desc)])
+  @@map("db_sync_runs")
+}
+
+model DatabaseSyncWatermark {
+  tableName        String  @id @map("table_name")
+  lastRunId        String? @map("last_run_id")
+  lastCursor       String? @map("last_cursor")
+  lastSyncedAt     String  @map("last_synced_at")
+  sqliteRowCount   Int     @default(0) @map("sqlite_row_count")
+  postgresRowCount Int     @default(0) @map("postgres_row_count")
+  status           String  @default("synced")
+  errorMessage     String? @map("error_message")
+
+  @@map("db_sync_watermarks")
+}
+
+model SchemaMigration {
+  version   Int    @id
+  name      String
+  appliedAt String @map("applied_at")
+
+  @@map("schema_migrations")
+}
+
+model JobLease {
+  leaseKey          String  @id @map("lease_key")
+  jobName           String  @map("job_name")
+  ownerId           String  @map("owner_id")
+  status            String  @default("running")
+  acquiredAt        String  @map("acquired_at")
+  expiresAt         String  @map("expires_at")
+  completedAt       String? @map("completed_at")
+  resultSummaryJson String  @default("{}") @map("result_summary_json")
+  errorMessage      String? @map("error_message")
+  updatedAt         String  @map("updated_at")
+
+  @@index([jobName, status])
+  @@map("job_leases")
+}
+
+model ScrapeRetryQueueItem {
+  id            String  @id
+  jobType       String  @map("job_type")
+  targetKey     String  @map("target_key")
+  sourceWebsite String  @map("source_website")
+  payloadJson   String  @default("{}") @map("payload_json")
+  attempts      Int     @default(0)
+  maxAttempts   Int     @default(5) @map("max_attempts")
+  status        String  @default("pending")
+  lastError     String? @map("last_error")
+  nextRetryAt   String  @map("next_retry_at")
+  lastAttemptAt String? @map("last_attempt_at")
+  createdAt     String  @map("created_at")
+  updatedAt     String  @map("updated_at")
+
+  @@unique([jobType, targetKey, sourceWebsite])
+  @@index([status, nextRetryAt])
+  @@map("scrape_retry_queue")
+}
+
+model StrategyAutoTrade {
+  id               Int     @id @default(autoincrement())
+  planId           String  @map("plan_id")
+  planLabel        String  @map("plan_label")
+  symbol           String
+  source           String  @default("live_auto")
+  entryDate        String  @map("entry_date")
+  entryPrice       Float   @map("entry_price")
+  stopLoss         Float   @map("stop_loss")
+  activeStopLoss   Float   @map("active_stop_loss")
+  target1          Float
+  target2          Float?
+  closeHorizon     String  @default("weekly") @map("close_horizon")
+  maxHoldSessions  Int     @default(5) @map("max_hold_sessions")
+  ratchetMode      Int     @default(0) @map("ratchet_mode")
+  partialT1Hit     Int     @default(0) @map("partial_t1_hit")
+  partialExitPrice Float?  @map("partial_exit_price")
+  partialExitDate  String? @map("partial_exit_date")
+  status           String  @default("OPEN")
+  exitDate         String? @map("exit_date")
+  exitPrice        Float?  @map("exit_price")
+  exitReason       String? @map("exit_reason")
+  holdSessions     Int     @default(0) @map("hold_sessions")
+  grossReturnPct   Float?  @map("gross_return_pct")
+  netReturnPct     Float?  @map("net_return_pct")
+  confidencePct    Float?  @map("confidence_pct")
+  setupNote        String? @map("setup_note")
+  createdAt        String  @map("created_at")
+  updatedAt        String  @map("updated_at")
+
+  @@unique([planId, symbol, entryDate, closeHorizon, source], map: "strategy_auto_trades_natural_key")
+  @@index([status, planId])
+  @@index([exitDate(sort: Desc)])
+  @@index([entryDate(sort: Desc)])
+  @@map("strategy_auto_trades")
+}
+
+model StrategyAutoRun {
+  id                Int     @id @default(autoincrement())
+  tradingDate       String  @map("trading_date")
+  closeHorizon      String  @map("close_horizon")
+  runType           String  @default("daily_auto") @map("run_type")
+  openedCount       Int     @default(0) @map("opened_count")
+  closedCount       Int     @default(0) @map("closed_count")
+  updatedCount      Int     @default(0) @map("updated_count")
+  recommendedPlanId String? @map("recommended_plan_id")
+  summaryNote       String? @map("summary_note")
+  runAt             String  @map("run_at")
+
+  @@index([tradingDate(sort: Desc), runAt(sort: Desc)])
+  @@map("strategy_auto_runs")
+}

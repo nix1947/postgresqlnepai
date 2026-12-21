@@ -1,0 +1,166 @@
+name: Comprehensive NEPSE Collection, Validation & PostgreSQL Sync
+
+on:
+  schedule:
+    # Daily post-market consolidated sync at 4:42 PM NPT (10:57 UTC) Mon-Fri
+    - cron: '57 10 * * 1-5'
+    # Daily evening reconciliation & annual report / macro refresh at 8:17 PM NPT (14:32 UTC)
+    - cron: '32 14 * * *'
+  workflow_dispatch:
+    inputs:
+      sync_mode:
+        description: 'PostgreSQL sync mode (incremental, full, resume)'
+        required: false
+        default: 'incremental'
+        type: choice
+        options:
+          - incremental
+          - full
+          - resume
+      company_limit:
+        description: 'Max active companies to refresh from ShareSansar'
+        required: false
+        default: '30'
+      annual_report_limit:
+        description: 'Max companies to check for official annual reports'
+        required: false
+        default: '15'
+
+env:
+  TZ: Asia/Kathmandu
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nepse-comprehensive-postgres-sync
+  cancel-in-progress: false
+
+jobs:
+  collect-and-validate:
+    name: Collect Company, Macro & Annual Report Data in SQLite
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout data-archive branch
+        uses: actions/checkout@v4
+        with:
+          ref: data-archive
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies & generate Prisma client
+        run: |
+          npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
+          npx prisma generate
+
+      - name: Collect Company Profiles, Financials, Announcements, Dividends, AGMs & Right Shares
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          LIMIT="${{ github.event.inputs.company_limit || '30' }}"
+          npx tsx scripts/pull-company-comprehensive.ts --limit="$LIMIT" --include-nepsealpha --skip-if-leased | tee company_collect_summary.json
+
+      - name: Collect Official Annual Reports
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          LIMIT="${{ github.event.inputs.annual_report_limit || '15' }}"
+          npx tsx scripts/pull-annual-reports.ts --limit="$LIMIT" --skip-if-leased | tee annual_reports_summary.json
+
+      - name: Collect Official Macroeconomic & Third-Party Research Indicators
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          npx tsx scripts/pull-macro-and-research.ts | tee macro_collect_summary.json
+
+      - name: Validate & Sync SQLite to Production PostgreSQL (with automatic resume on transient error)
+        if: ${{ secrets.DATABASE_URL != '' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+        run: |
+          MODE="${{ github.event.inputs.sync_mode || 'incremental' }}"
+          FLAG="--${MODE}"
+          if [ "$MODE" = "incremental" ]; then
+            FLAG=""
+          fi
+          npx prisma migrate deploy
+          if ! npx tsx scripts/sync-sqlite-to-postgres.ts $FLAG --require-db | tee pg_sync_summary.json; then
+            echo "Initial PostgreSQL sync encountered partial errors; retrying with --resume..."
+            sleep 5
+            npx tsx scripts/sync-sqlite-to-postgres.ts --resume --require-db | tee pg_sync_summary.json
+          fi
+
+      - name: Verify PostgreSQL Row Counts & Sample Financial Values
+        if: ${{ secrets.DATABASE_URL != '' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          npx tsx scripts/sync-sqlite-to-postgres.ts --verify-only --require-db | tee pg_verify_summary.json
+
+      - name: Write Workflow Step Summary
+        if: always()
+        run: |
+          {
+            echo "### NEPSE Comprehensive Data & PostgreSQL Sync"
+            if [ -f company_collect_summary.json ]; then
+              echo "**Company Collection:**"
+              cat company_collect_summary.json
+            fi
+            if [ -f pg_sync_summary.json ]; then
+              echo "**PostgreSQL Sync:**"
+              cat pg_sync_summary.json
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Collection & Sync Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nepse-postgres-sync-logs-${{ github.run_number }}
+          path: |
+            company_collect_summary.json
+            annual_reports_summary.json
+            macro_collect_summary.json
+            pg_sync_summary.json
+            pg_verify_summary.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Commit Updated Archive & Sync Unified SQLite Bundle to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/knowledge-archive data/financial 2>/dev/null || true
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(data): comprehensive company, annual report & macro update"
+            for attempt in 1 2 3 4; do
+              if git push origin HEAD:data-archive; then
+                break
+              fi
+              git rebase --abort 2>/dev/null || true
+              git fetch origin data-archive
+              git rebase -X ours origin/data-archive
+            done
+          fi
+          npx tsx scripts/sync-sqlite-bundle.ts
+          TMP_WT=$(mktemp -d)
+          git fetch origin main
+          git worktree add "$TMP_WT/main" origin/main
+          cp data/nepse.sqlite.gz "$TMP_WT/main/data/nepse.sqlite.gz"
+          cp data/nepse.sqlite.gz.sha256 "$TMP_WT/main/data/nepse.sqlite.gz.sha256"
+          cd "$TMP_WT/main"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f data/nepse.sqlite.gz data/nepse.sqlite.gz.sha256
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(db): sync unified nepse.sqlite.gz after comprehensive collection"
+            git push origin HEAD:main || true
+          fi

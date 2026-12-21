@@ -1,0 +1,133 @@
+name: Daily NEPSE Margin Trades Collector (Post-Close + Retries)
+
+on:
+  schedule:
+    # NEPSE trades Monday-Friday (1-5). Off-peak minutes avoid GitHub cron queue drops.
+    # Primary post-close run: 3:17 PM NPT (09:32 UTC) -> polls 25 min for today's report
+    - cron: '32 9 * * 1-5'
+    # Catch-up 1: 4:08 PM NPT = 10:23 UTC
+    - cron: '23 10 * * 1-5'
+    # Catch-up 2: 5:38 PM NPT = 11:53 UTC
+    - cron: '53 11 * * 1-5'
+    # Evening catch-up: 7:18 PM NPT = 13:33 UTC (NEPSE often publishes margin reports late evening)
+    - cron: '33 13 * * 1-5'
+    # Next-morning catch-up: 7:42 AM NPT = 01:57 UTC Mon-Sat (captures T+1 published margin trades)
+    - cron: '57 1 * * 1-6'
+  workflow_dispatch:
+    inputs:
+      business_date:
+        description: 'Optional target trading date (YYYY-MM-DD); leave blank for latest available'
+        required: false
+        default: ''
+      backfill_days:
+        description: 'Backfill recent trading weekdays if missing (0-30)'
+        required: false
+        default: '5'
+      wait_minutes:
+        description: 'Max polling window in minutes if report is not yet published'
+        required: false
+        default: '20'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nepse-margin-trades-daily
+  cancel-in-progress: false
+
+jobs:
+  collect-margin-trades:
+    name: Collect Official NEPSE Margin Trades & Eligible Registry
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout data-archive branch
+        uses: actions/checkout@v4
+        with:
+          ref: data-archive
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
+
+      - name: Pull Official NEPSE Margin Trades & Eligible Companies
+        env:
+          WAIT_MIN: ${{ github.event.inputs.wait_minutes || '20' }}
+          BACKFILL_DAYS: ${{ github.event.inputs.backfill_days || '5' }}
+          TARGET_DATE: ${{ github.event.inputs.business_date || '' }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -n "$TARGET_DATE" ]; then
+            npx tsx scripts/pull-margin-trades.ts --date "$TARGET_DATE" --backfill-days "$BACKFILL_DAYS" --wait-minutes "$WAIT_MIN" --poll-seconds 90 --write-csv --skip-raw --skip-if-leased
+          else
+            npx tsx scripts/pull-margin-trades.ts --backfill-days "$BACKFILL_DAYS" --wait-minutes "$WAIT_MIN" --poll-seconds 90 --write-csv --skip-raw --skip-if-leased
+          fi
+
+      - name: Commit and push updated margin trade CSV archives to data-archive
+        id: archive_push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/margin-trades 2>/dev/null || true
+          if git diff --staged --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "No new margin trade CSV changes to commit."
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          git commit -m "chore(data): daily NEPSE margin trades snapshot"
+          git checkout -- . 2>/dev/null || true
+          rm -f package-lock.json
+          for attempt in 1 2 3 4; do
+            if git push origin HEAD:data-archive; then
+              exit 0
+            fi
+            echo "Push attempt $attempt conflicted; rebasing cleanly..."
+            git rebase --abort 2>/dev/null || true
+            git fetch origin data-archive
+            git rebase -X ours origin/data-archive
+          done
+          git push origin HEAD:data-archive
+
+      - name: Build & sync unified nepse.sqlite.gz bundle to main
+        if: steps.archive_push.outputs.changed == 'true'
+        run: |
+          npx tsx scripts/sync-sqlite-bundle.ts
+          TMP_WT=$(mktemp -d)
+          git fetch origin main
+          git worktree add "$TMP_WT/main" origin/main
+          cp data/nepse.sqlite.gz "$TMP_WT/main/data/nepse.sqlite.gz"
+          cp data/nepse.sqlite.gz.sha256 "$TMP_WT/main/data/nepse.sqlite.gz.sha256"
+          cd "$TMP_WT/main"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f data/nepse.sqlite.gz data/nepse.sqlite.gz.sha256
+          if git diff --staged --quiet; then
+            echo "main SQLite bundle already up to date."
+            exit 0
+          fi
+          git commit -m "chore(db): sync unified nepse.sqlite.gz with daily margin trades"
+          for attempt in 1 2 3 4; do
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            git fetch origin main
+            git reset --soft origin/main
+            git commit -m "chore(db): sync unified nepse.sqlite.gz with daily margin trades" || true
+          done
+          git push origin HEAD:main
+
+      - name: Incremental Sync to Production PostgreSQL
+        if: ${{ secrets.DATABASE_URL != '' }}
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          npx prisma generate
+          npx prisma migrate deploy
+          npx tsx scripts/sync-sqlite-to-postgres.ts --require-db --tables=margin_trade_snapshots,margin_eligible_securities,margin_collection_logs || true
