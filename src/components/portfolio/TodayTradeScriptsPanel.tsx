@@ -38,6 +38,7 @@ import {
 import { PatternSetupCardVisual } from './PatternSetupCardVisual';
 import { StockDecisionDashboardSection } from './StockDecisionDashboardSection';
 import { StrategyAutoLabPanel } from './StrategyAutoLabPanel';
+import { CoachPicksPanel } from './CoachPicksPanel';
 import type { AutoLabPlanId, AutoLabReportResponse } from '../../types/strategyAutoLab';
 
 interface TodayTradeScriptsPanelProps {
@@ -847,6 +848,13 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
       {/* ===================================================================== */}
       {deskFocusMode === 'focus' && (
         <div className="space-y-4">
+          {/* Separate Stock Recommendations from the Self-Improving Win-Rate Coach */}
+          <CoachPicksPanel
+            onSelectPlanTab={handleJumpToPlanTab}
+            onOpenAutoLab={() => setDeskFocusMode('auto_lab')}
+            onInspectSymbol={onInspectSymbol}
+            refreshSignal={autoLabSummary?.lastRunSummary?.runAt ?? data?.generatedAt}
+          />
           {/* Win-Rate Coach Strip ("Which Plan Should I Use Today?") */}
           <div className="rounded-lg border border-blue-200 dark:border-blue-900/70 bg-blue-50/60 dark:bg-blue-950/20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5 min-w-[260px] flex-1">

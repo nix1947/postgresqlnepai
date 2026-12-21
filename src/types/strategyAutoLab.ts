@@ -114,6 +114,67 @@ export interface AutoLabRecommendation {
   actionAdvice: string;
 }
 
+export type CoachMarketMode = 'RISK_ON_OPEN' | 'SELECTIVE' | 'DEFENSIVE';
+
+export interface CoachLearnedProfile {
+  minBuyConfidencePct: number;
+  baseMinBuyConfidencePct: number;
+  minRewardRiskRatio: number;
+  maxDailyBuys: number;
+  marketMode: CoachMarketMode;
+  marketModeLabel: string;
+  overallWinRatePct: number | null;
+  overallExpectancyPct: number | null;
+  stopOutRatePct: number | null;
+  sampleClosedCount: number;
+  preferredPlanIds: AutoLabPlanId[];
+  avoidPlanIds: AutoLabPlanId[];
+  preferredSymbols: string[];
+  avoidSymbols: string[];
+  selfReviewSummary: string;
+  feedbackLessons: string[];
+  ruleAdjustments: Array<{
+    rule: string;
+    before: string;
+    after: string;
+    why: string;
+  }>;
+}
+
+export interface CoachPickCandidate {
+  symbol: string;
+  sector: string;
+  planId: AutoLabPlanId;
+  planLabel: string;
+  entryPrice: number;
+  stopLoss: number;
+  target1: number;
+  target2: number | null;
+  netRewardRisk: number | null;
+  baseConfidencePct: number;
+  adjustedConvictionPct: number;
+  verdict: 'BUY_CANDIDATE' | 'WATCH_ONLY' | 'SKIP';
+  planStatus: AutoLabPlanStatus;
+  reasonsPassed: string[];
+  reasonsBlocked: string[];
+  plainEnglishWhy: string;
+  setupNote: string;
+}
+
+export interface AutoLabCoachPicksReport {
+  asOfDate: string;
+  closeHorizon: AutoLabCloseHorizon;
+  decision: 'SELECTIVE_BUY' | 'HOLD_CASH';
+  headline: string;
+  plainEnglishSummary: string;
+  screenedCount: number;
+  buyPicks: CoachPickCandidate[];
+  watchList: CoachPickCandidate[];
+  skippedCount: number;
+  skippedExamples: CoachPickCandidate[];
+  learnedProfile: CoachLearnedProfile;
+}
+
 export interface AutoLabReportResponse {
   asOfDate: string;
   closeHorizon: AutoLabCloseHorizon;
@@ -144,5 +205,9 @@ export interface AutoLabReportResponse {
     closedCount: number;
     updatedCount: number;
     runAt: string;
+    summaryNote?: string | null;
   } | null;
+  convictionGatedMode?: boolean;
+  learnedProfile?: CoachLearnedProfile;
+  coachPicks?: AutoLabCoachPicksReport;
 }

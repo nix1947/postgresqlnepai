@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   ArrowRight,
+  Brain,
   CalendarDays,
   HelpCircle,
   Play,
@@ -64,6 +65,7 @@ export const StrategyAutoLabPanel: React.FC<StrategyAutoLabPanelProps> = ({
   const [filterPlanId, setFilterPlanId] = useState<AutoLabPlanId | 'ALL'>('ALL');
   const [tradeView, setTradeView] = useState<'open' | 'closed'>('open');
   const [showHelpGuide, setShowHelpGuide] = useState<boolean>(true);
+  const [convictionOnly, setConvictionOnly] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -104,6 +106,7 @@ export const StrategyAutoLabPanel: React.FC<StrategyAutoLabPanelProps> = ({
           closeHorizon: horizon,
           seedReplay,
           replaySessions: 45,
+          convictionOnly,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -113,10 +116,12 @@ export const StrategyAutoLabPanel: React.FC<StrategyAutoLabPanelProps> = ({
       const last = json.lastRunSummary;
       setStatusMsg(
         seedReplay
-          ? `45D real NEPSE replay + today's auto-cycle complete (${json.totalOpenTrades} open, ${json.totalClosedTrades} closed).`
-          : last
-            ? `Daily cycle updated: opened ${last.openedCount}, closed ${last.closedCount}, updated ${last.updatedCount}.`
-            : 'Auto-Lab cycle complete.'
+          ? `45D real NEPSE replay + conviction-gated check complete (${json.totalOpenTrades} open, ${json.totalClosedTrades} closed).`
+          : last?.summaryNote
+            ? last.summaryNote
+            : last
+              ? `Daily check complete: opened ${last.openedCount}, closed ${last.closedCount}, updated ${last.updatedCount}.`
+              : 'Auto-Lab check complete.'
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Auto-Lab run failed');
@@ -156,11 +161,25 @@ export const StrategyAutoLabPanel: React.FC<StrategyAutoLabPanelProps> = ({
               <span>Daily Auto-Trade Lab &amp; Self-Improving Win-Rate Coach</span>
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Automatically opens 1 top live trade per plan each trading day, tracks stop/target/ratchet hits, auto-closes at Weekly (5D) or Monthly (20D) horizon, and ranks which strategy to use next.
+              No blind auto-buying: reviews past closed wins &amp; losses, tunes its own buy threshold automatically, skips weak setups to hold cash, and only enters trades when conviction is high.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => setConvictionOnly((v) => !v)}
+              title="When ON, the coach only buys stocks that pass its self-learned win-conviction bar and holds cash otherwise."
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border font-medium whitespace-nowrap transition-colors ${
+                convictionOnly
+                  ? 'border-indigo-300 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-950/50 text-indigo-800 dark:text-indigo-200'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              <Brain className="w-3.5 h-3.5" />
+              <span>{convictionOnly ? 'Only Buy When Confident: ON' : 'Explore All Plans'}</span>
+            </button>
+
             <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-0.5">
               <button
                 type="button"
@@ -193,7 +212,13 @@ export const StrategyAutoLabPanel: React.FC<StrategyAutoLabPanelProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-medium whitespace-nowrap"
             >
               <Play className="w-3.5 h-3.5" />
-              <span>{running ? 'Running…' : "Run Today's Auto-Trades"}</span>
+              <span>
+                {running
+                  ? 'Evaluating…'
+                  : convictionOnly
+                    ? 'Check & Buy High-Conviction'
+                    : "Run All-Plans Cycle"}
+              </span>
             </button>
 
             <button
@@ -278,6 +303,42 @@ export const StrategyAutoLabPanel: React.FC<StrategyAutoLabPanelProps> = ({
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Self-Feedback & Adaptive Rule Changes */}
+        {report?.learnedProfile && (
+          <div className="rounded-lg border border-indigo-200 dark:border-indigo-900/70 bg-indigo-50/60 dark:bg-indigo-950/20 px-4 py-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
+                <Brain className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <span>Self-Feedback Engine — What I Learned &amp; Changed On My Own</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200">
+                  Buy Bar: ≥{report.learnedProfile.minBuyConfidencePct}%
+                </span>
+                <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200">
+                  Min R:R: {report.learnedProfile.minRewardRiskRatio.toFixed(1)}R
+                </span>
+                <span className="px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200">
+                  Max Buys/Day: {report.learnedProfile.maxDailyBuys}
+                </span>
+              </div>
+            </div>
+            <p className="text-[11px] font-medium text-slate-700 dark:text-slate-200">
+              {report.learnedProfile.selfReviewSummary}
+            </p>
+            <ul className="list-disc pl-5 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+              {report.learnedProfile.feedbackLessons.map((lesson, i) => (
+                <li key={i}>{lesson}</li>
+              ))}
+            </ul>
+            {report.lastRunSummary?.summaryNote && (
+              <div className="text-[10px] font-mono text-indigo-700 dark:text-indigo-300 pt-1 border-t border-indigo-200/60 dark:border-indigo-900/50">
+                Latest Run: {report.lastRunSummary.summaryNote}
+              </div>
+            )}
           </div>
         )}
       </div>

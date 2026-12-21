@@ -1,0 +1,36 @@
+# NEPSE Workbench — Local/Self-Hosted Docker Image (Node 22 + Express + Vite + Prisma Postgres)
+FROM node:22-bookworm-slim AS base
+
+RUN apt-get update -y && \
+    apt-get install -y --no-install-recommends \
+      ca-certificates \
+      curl \
+      git \
+      gzip \
+      openssl \
+      sqlite3 && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Install dependencies first for Docker layer caching
+COPY package.json package-lock.json* ./
+COPY prisma ./prisma
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+
+# Copy app source and build frontend + generate Prisma client
+COPY . .
+RUN chmod +x scripts/docker-entrypoint.sh scripts/docker-git-data-sync.sh && \
+    npm run build && \
+    mkdir -p /app/data
+
+ENV NODE_ENV=production
+ENV PORT=3000
+ENV DISABLE_HMR=true
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:3000/healthz || exit 1
+
+ENTRYPOINT ["/app/scripts/docker-entrypoint.sh"]

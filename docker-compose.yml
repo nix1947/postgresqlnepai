@@ -1,0 +1,95 @@
+# Single-command isolated local Docker stack for NEPSE Workbench.
+# - Stores PostgreSQL & SQLite data permanently in local Docker volumes.
+# - Completely ISOLATED from Cloud Prisma.io (never reads or affects your cloud DB).
+# - Includes an optional `git-sync` sidecar that auto-pulls new CI data snapshots
+#   from GitHub (data/nepse.sqlite.gz) and syncs them into LOCAL Postgres only.
+#
+# Quick start on any machine (Ubuntu / Mac / Windows Docker Desktop):
+#   docker compose up -d --build
+#
+# Enable automatic GitHub CI data sync into local Postgres (in .env.docker or inline):
+#   GIT_SYNC_REPO_URL=https://github.com/<you>/<your-repo>.git docker compose up -d --build
+#
+# Stop without losing ANY data:
+#   docker compose down
+#
+# Full logs:
+#   docker compose logs -f
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: nepse-local-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${LOCAL_PG_USER:-nepse}
+      POSTGRES_PASSWORD: ${LOCAL_PG_PASSWORD:-nepse_local_pass}
+      POSTGRES_DB: ${LOCAL_PG_DB:-nepse_db}
+    ports:
+      # Exposed on localhost only so it stays safe on any machine
+      - "127.0.0.1:${LOCAL_PG_PORT:-5433}:5432"
+    volumes:
+      - nepse_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${LOCAL_PG_USER:-nepse} -d ${LOCAL_PG_DB:-nepse_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    image: nepse-workbench:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nepse-local-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DISABLE_HMR: "true"
+      # Strictly wired to the LOCAL Docker PostgreSQL container — NEVER touches Cloud Prisma!
+      DB_ENGINE: postgres
+      DATABASE_URL: postgresql://${LOCAL_PG_USER:-nepse}:${LOCAL_PG_PASSWORD:-nepse_local_pass}@postgres:5432/${LOCAL_PG_DB:-nepse_db}?schema=public
+      DIRECT_URL: postgresql://${LOCAL_PG_USER:-nepse}:${LOCAL_PG_PASSWORD:-nepse_local_pass}@postgres:5432/${LOCAL_PG_DB:-nepse_db}?schema=public
+      PG_AUTO_MIGRATE_ON_BOOT: "true"
+      PG_AUTO_SEED_FROM_SQLITE: "true"
+      # Optional: pass GEMINI_API_KEY via shell or .env.docker (never hardcode secrets here)
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      # Permanent local persistence for SQLite DB, backups, and downloaded snapshots
+      - ./data:/app/data
+
+  git-sync:
+    image: nepse-workbench:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nepse-local-git-sync
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["/app/scripts/docker-git-data-sync.sh"]
+    environment:
+      NODE_ENV: production
+      DB_ENGINE: postgres
+      DATABASE_URL: postgresql://${LOCAL_PG_USER:-nepse}:${LOCAL_PG_PASSWORD:-nepse_local_pass}@postgres:5432/${LOCAL_PG_DB:-nepse_db}?schema=public
+      DIRECT_URL: postgresql://${LOCAL_PG_USER:-nepse}:${LOCAL_PG_PASSWORD:-nepse_local_pass}@postgres:5432/${LOCAL_PG_DB:-nepse_db}?schema=public
+      # Set your GitHub repo URL to auto-pull CI-updated data/nepse.sqlite.gz into local Postgres
+      GIT_SYNC_REPO_URL: ${GIT_SYNC_REPO_URL:-}
+      GIT_SYNC_BRANCH: ${GIT_SYNC_BRANCH:-main}
+      GIT_SYNC_INTERVAL_SEC: ${GIT_SYNC_INTERVAL_SEC:-900}
+    volumes:
+      - ./data:/app/data
+    # Disable HTTP healthcheck inherited from app Dockerfile for this background sidecar
+    healthcheck:
+      disable: true
+
+volumes:
+  nepse_pg_data:
+    name: nepse_local_pg_data

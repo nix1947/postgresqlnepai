@@ -102,8 +102,86 @@ To build and serve the optimized production bundle locally on port `3000`:
 
 ```bash
 npm run build
-NODE_ENV=production npx tsx server.ts
+NODE_ENV=production node server.ts
 ```
+
+---
+
+## Docker Deployment (Local & Production)
+
+The Docker stack runs **three services** completely isolated from any external cloud database (it will **never** touch Cloud Prisma.io):
+
+1. **`postgres`** — Built-in **PostgreSQL 17** with permanent volume `nepse_local_pg_data` (mapped to `127.0.0.1:5433` locally).
+2. **`app`** — Node 22 Express + Vite production app on port `3000`, with permanent `./data` bind mount for SQLite & snapshots.
+3. **`git-sync`** — Optional background sidecar that checks GitHub every 15 minutes for new CI snapshots (`data/nepse.sqlite.gz`) and syncs them into your **local** Docker PostgreSQL only.
+
+### Local Run (Any Machine)
+
+```bash
+git clone https://github.com/nix1947/nepai.git
+cd nepai
+docker compose up -d --build
+```
+
+Open `http://localhost:3000`. All data persists permanently across restarts and rebuilds (`docker compose down` keeps all volumes safe).
+
+To enable automatic GitHub CI data sync into local PostgreSQL:
+
+```bash
+GIT_SYNC_REPO_URL=https://github.com/nix1947/nepai.git docker compose up -d --build
+```
+
+### Production Run via Docker
+
+```bash
+cp .env.docker.example .env.docker
+# Edit .env.docker: set a strong LOCAL_PG_PASSWORD (and optional GIT_SYNC_REPO_URL / GEMINI_API_KEY)
+
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.docker up -d --build
+```
+
+`docker-compose.prod.yml` enables `restart: always`, log rotation (`10m × 3`), and binds the app to `127.0.0.1:3000` (ready for Nginx/Caddy HTTPS; set `APP_BIND=0.0.0.0` for direct LAN access).
+
+### Updating Code in Docker
+
+```bash
+git pull
+docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.docker up -d --build
+```
+
+Useful Docker commands:
+
+```bash
+docker compose ps            # Check container status
+docker compose logs -f       # Follow logs
+docker compose down          # Stop containers (data stays safe)
+```
+
+---
+
+## Single-Script Ubuntu Deployment (Without Docker)
+
+On Ubuntu 22.04 / 24.04, `scripts/deploy-ubuntu.sh` installs Node.js 22, PM2, runs Prisma migrations, builds the app, verifies `/healthz`, and optionally sets up Nginx + HTTPS.
+
+Choose your database mode:
+
+```bash
+# 1) External Prisma.io / managed PostgreSQL (fill DATABASE_URL & DIRECT_URL in .env)
+bash scripts/deploy-ubuntu.sh
+
+# 2) Optional local PostgreSQL installed on the Ubuntu server itself
+LOCAL_POSTGRES=1 bash scripts/deploy-ubuntu.sh
+
+# 3) SQLite only (no PostgreSQL)
+ALLOW_SQLITE=1 bash scripts/deploy-ubuntu.sh
+
+# Optional: auto-configure Nginx reverse proxy + free Let's Encrypt HTTPS
+DOMAIN=nepse.yourdomain.com ENABLE_SSL=1 bash scripts/deploy-ubuntu.sh
+```
+
+> Never commit `.env` or `.env.docker` to GitHub. Only `.env.example` and `.env.docker.example` belong in version control.
+
+---
 
 ## Available Scripts
 

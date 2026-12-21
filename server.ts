@@ -168,6 +168,7 @@ import { buildPortfolioRiskAndBenchmarkReport } from './server/tradeDesk/portfol
 import { buildNDayFloorsheetUniverse } from './server/floorSheet/nDayFloorsheetEngine.ts';
 import { buildCompanyRiskNewsReport } from './server/tradeDesk/companyRiskNewsService.ts';
 import { buildProAlphaOverview } from './server/tradeDesk/proAlphaEngine.ts';
+import { buildEdgeRiskLabReport } from './server/tradeDesk/edgeRiskLabEngine.ts';
 import { TradeDeskIntelRepository } from './server/db/repositories/tradeDeskIntelRepository.ts';
 import { MultiPortfolioPaperManager } from './server/live/multiPortfolioManager.ts';
 import {
@@ -5673,7 +5674,7 @@ async function startServer() {
             marketStore: store,
             tradeDesk: payload,
             closeHorizon: 'weekly',
-            maxPerPlan: 1,
+            convictionOnly: true,
           });
           if (isPostgresConfigured()) {
             schedulePostgresWriteThrough(DATA_DIR, ['strategy_auto_trades', 'strategy_auto_runs']);
@@ -5699,6 +5700,38 @@ async function startServer() {
     void handleTradeDeskRecommendations((req.body || {}) as Record<string, unknown>, req, res);
   });
 
+  app.get('/api/trade-desk/coach-picks', (req, res) => {
+    try {
+      const rawH = String(req.query.horizon || 'weekly').toLowerCase();
+      const closeHorizon: AutoLabCloseHorizon = rawH === 'monthly' ? 'monthly' : 'weekly';
+      if (!latestTradeDeskPayload) {
+        const masterScreener = getCachedMasterScreener(true, 35);
+        const liveSnapshot = liveEngine.getCachedSnapshot();
+        latestTradeDeskPayload = buildTradeDeskRecommendations({
+          marketStore: store,
+          liveSnapshot,
+          masterScreener,
+          floorSheetStore,
+          phase5Archive,
+          fundamentalVault,
+          regulatoryKb,
+          lookbackDays: 20,
+          deployBudgetNpr: 500_000,
+        });
+      }
+      const coachPicks = strategyAutoLab.buildCoachPicksReport({
+        marketStore: store,
+        tradeDesk: latestTradeDeskPayload,
+        closeHorizon,
+      });
+      res.json(coachPicks);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load Coach Picks',
+      });
+    }
+  });
+
   app.get('/api/trade-desk/auto-lab', (req, res) => {
     try {
       const rawH = String(req.query.horizon || 'weekly').toLowerCase();
@@ -5718,10 +5751,28 @@ async function startServer() {
         closeHorizon,
         filterPlanId,
       });
+      if (latestTradeDeskPayload) {
+        report.coachPicks = strategyAutoLab.buildCoachPicksReport({
+          marketStore: store,
+          tradeDesk: latestTradeDeskPayload,
+          closeHorizon,
+        });
+      }
       res.json(report);
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to load Auto-Lab report',
+      });
+    }
+  });
+
+  app.get('/api/edge-risk-lab', (_req, res) => {
+    try {
+      const report = buildEdgeRiskLabReport(appDb);
+      res.json(report);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load Edge & Risk Lab report',
       });
     }
   });
@@ -5732,6 +5783,7 @@ async function startServer() {
       const rawH = String(body.closeHorizon || 'weekly').toLowerCase();
       const closeHorizon: AutoLabCloseHorizon = rawH === 'monthly' ? 'monthly' : 'weekly';
       const seedReplay = Boolean(body.seedReplay);
+      const convictionOnly = body.convictionOnly !== false;
       const replaySessions = Math.max(15, Math.min(75, Math.round(Number(body.replaySessions) || 45)));
 
       if (seedReplay) {
@@ -5763,6 +5815,7 @@ async function startServer() {
         tradeDesk: latestTradeDeskPayload,
         closeHorizon,
         maxPerPlan: 1,
+        convictionOnly,
       });
       if (isPostgresConfigured()) {
         schedulePostgresWriteThrough(DATA_DIR, ['strategy_auto_trades', 'strategy_auto_runs']);
@@ -5772,6 +5825,12 @@ async function startServer() {
         marketStore: store,
         closeHorizon,
       });
+      report.coachPicks = strategyAutoLab.buildCoachPicksReport({
+        marketStore: store,
+        tradeDesk: latestTradeDeskPayload,
+        closeHorizon,
+      });
+      report.convictionGatedMode = convictionOnly;
       res.json(report);
     } catch (err) {
       res.status(500).json({

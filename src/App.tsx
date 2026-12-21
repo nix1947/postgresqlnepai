@@ -173,6 +173,9 @@ const MarginTradesView = lazyWithRetry(() =>
 const LearnAcademyView = lazyWithRetry(() =>
   import('./views/LearnAcademyView').then((m) => ({ default: m.LearnAcademyView }))
 );
+const EdgeRiskLabView = lazyWithRetry(() =>
+  import('./views/EdgeRiskLabView').then((m) => ({ default: m.EdgeRiskLabView }))
+);
 
 type NavTab =
   | 'today'
@@ -226,6 +229,7 @@ type NavTab =
   | 'long-trend'
   | 'margin-trades'
   | 'learn-academy'
+  | 'edge-risk-lab'
   | 'pro-command';
 
 type NavGroupId = 'start' | 'discovery' | 'research' | 'system';
@@ -254,6 +258,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
       { id: 'live-market', label: 'Live Market Intel', icon: Radio },
       { id: 'ai-agents', label: 'AI Trader & Value Agents', icon: Bot },
       { id: 'pro-command', label: 'Track Record & Alerts', icon: ShieldCheck },
+      { id: 'edge-risk-lab', label: 'Edge & Risk Lab', icon: Gauge },
       { id: 'learn-academy', label: 'Learn Academy (4-Yr)', icon: GraduationCap },
     ],
   },
@@ -1588,6 +1593,9 @@ export default function App() {
               )}
               {activeTab === 'learn-academy' && (
                 <LearnAcademyView onNavigateTab={(tabId) => navigateTo(tabId as NavTab)} />
+              )}
+              {activeTab === 'edge-risk-lab' && (
+                <EdgeRiskLabView onInspectSymbol={inspectInTerminal} />
               )}
               {activeTab === 'pro-command' && (
                 <ProCommandCenterView

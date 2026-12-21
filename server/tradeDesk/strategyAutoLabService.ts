@@ -3,6 +3,7 @@ import type { MarketStore } from '../marketStore.ts';
 import type { TradeDeskRecommendation, TradeDeskResponse } from '../../src/types/tradeDesk.ts';
 import type {
   AutoLabCloseHorizon,
+  AutoLabCoachPicksReport,
   AutoLabPeriodBucket,
   AutoLabPlanId,
   AutoLabPlanStat,
@@ -11,6 +12,9 @@ import type {
   AutoLabReportResponse,
   AutoLabRunLog,
   AutoLabTradeRow,
+  CoachLearnedProfile,
+  CoachMarketMode,
+  CoachPickCandidate,
 } from '../../src/types/strategyAutoLab.ts';
 import {
   computeEmaSeries,
@@ -473,49 +477,276 @@ export class StrategyAutoLabService {
   }
 
   /**
-   * Opens up to `maxPerPlan` real top Trade Desk picks for EVERY plan on `latestMarketDate`,
-   * then evaluates & auto-closes any matured open trades. Idempotent via UNIQUE constraint.
+   * Computes a self-feedback profile from past closed Auto-Lab trades + current market regime.
+   * Dynamically tightens or relaxes buy thresholds so the coach literally learns from its own mistakes.
    */
-  runDailyAutoCycle(params: {
-    marketStore: MarketStore;
-    tradeDesk: TradeDeskResponse;
-    closeHorizon: AutoLabCloseHorizon;
-    maxPerPlan?: number;
-  }): { tradingDate: string; openedCount: number; closedCount: number; updatedCount: number } {
-    const { latestDate } = this.getLatestPriceMap(params.marketStore);
-    const maxPerPlan = clamp(params.maxPerPlan ?? 1, 1, 3);
-    if (!this.isWritable()) {
-      return { tradingDate: latestDate, openedCount: 0, closedCount: 0, updatedCount: 0 };
+  private computeLearnedProfile(params: {
+    closedRows: RawTradeDbRow[];
+    planStats: AutoLabPlanStat[];
+    marketGateStatus?: string | null;
+    marketStore?: MarketStore;
+  }): CoachLearnedProfile {
+    const { closedRows, planStats, marketGateStatus, marketStore } = params;
+    const sample = closedRows.length;
+    const wins = closedRows.filter((r) => (r.net_return_pct ?? 0) > 0);
+    const losses = closedRows.filter((r) => (r.net_return_pct ?? 0) <= 0);
+    const stopOuts = closedRows.filter((r) => r.exit_reason === 'STOP_LOSS').length;
+    const overallWinRatePct = sample > 0 ? round1((wins.length / sample) * 100) : null;
+    const overallExpectancyPct =
+      sample > 0 ? round2(closedRows.reduce((s, r) => s + (r.net_return_pct ?? 0), 0) / sample) : null;
+    const stopOutRatePct = sample > 0 ? round1((stopOuts / sample) * 100) : null;
+
+    // Infer market mode from tradeDesk.marketGate OR real breadth from marketStore
+    let marketMode: CoachMarketMode = 'SELECTIVE';
+    if (marketGateStatus === 'RISK_ON_OPEN') {
+      marketMode = 'RISK_ON_OPEN';
+    } else if (marketGateStatus === 'DEFENSIVE_HALT') {
+      marketMode = 'DEFENSIVE';
+    } else if (marketStore) {
+      const dates = marketStore.getDates();
+      const latest = dates[dates.length - 1];
+      if (latest) {
+        const dayRows = marketStore.getDayPrices(latest, true);
+        const adv = dayRows.filter((r) => (r.diff ?? r.close - (r.prev_close ?? r.close)) > 0).length;
+        const dec = dayRows.filter((r) => (r.diff ?? r.close - (r.prev_close ?? r.close)) < 0).length;
+        const ratio = dec > 0 ? adv / dec : adv > 0 ? 2 : 1;
+        if (ratio >= 1.45) marketMode = 'RISK_ON_OPEN';
+        else if (ratio <= 0.72) marketMode = 'DEFENSIVE';
+        else marketMode = 'SELECTIVE';
+      }
     }
 
-    // Step 1: Evaluate & auto-close any existing open trades up to the latest real session
-    const { closedCount, updatedCount } = this.evaluateOpenTrades(params.marketStore, latestDate);
+    const marketModeLabel =
+      marketMode === 'RISK_ON_OPEN'
+        ? 'Risk-On (Favorable)'
+        : marketMode === 'DEFENSIVE'
+          ? 'Defensive (Protect Cash)'
+          : 'Selective / Choppy';
 
-    // Step 2: Open today's top pick(s) for every plan (skip duplicates)
-    const maxHold = maxHoldForHorizon(params.closeHorizon);
-    const nowIso = new Date().toISOString();
-    let openedCount = 0;
+    // Base threshold before self-learning
+    const baseMinBuyConfidencePct = 68;
+    let minBuyConfidencePct = baseMinBuyConfidencePct;
+    let minRewardRiskRatio = 2.0;
+    let maxDailyBuys = marketMode === 'RISK_ON_OPEN' ? 3 : marketMode === 'SELECTIVE' ? 2 : 1;
+
+    const ruleAdjustments: CoachLearnedProfile['ruleAdjustments'] = [];
+    const feedbackLessons: string[] = [];
+
+    // 1. Self-adjust conviction threshold based on actual closed win-rate & expectancy
+    if (sample >= 5 && overallWinRatePct !== null && overallExpectancyPct !== null) {
+      if (overallWinRatePct < 35 || overallExpectancyPct < -0.5) {
+        const targetConf = overallWinRatePct < 20 ? 80 : 76;
+        ruleAdjustments.push({
+          rule: 'Min Buy Conviction',
+          before: `${baseMinBuyConfidencePct}%`,
+          after: `${targetConf}%`,
+          why: `Recent win rate is ${overallWinRatePct.toFixed(1)}% (avg net ${overallExpectancyPct >= 0 ? '+' : ''}${overallExpectancyPct.toFixed(2)}%), so weak setups are now blocked automatically.`,
+        });
+        minBuyConfidencePct = targetConf;
+        minRewardRiskRatio = 2.3;
+        ruleAdjustments.push({
+          rule: 'Min Net Reward : Risk',
+          before: '2.00R',
+          after: '2.30R',
+          why: 'Requiring bigger upside per trade helps overcome fees and lower win streaks.',
+        });
+        feedbackLessons.push(
+          `Tightened standards automatically: after ${sample} closed trades (${overallWinRatePct.toFixed(1)}% win rate), I raised the buy bar to ${targetConf}% and required at least 2.3R reward-to-risk.`
+        );
+      } else if (overallWinRatePct < 48 || overallExpectancyPct <= 0) {
+        const targetConf = 72;
+        ruleAdjustments.push({
+          rule: 'Min Buy Conviction',
+          before: `${baseMinBuyConfidencePct}%`,
+          after: `${targetConf}%`,
+          why: `Mixed recent performance (${overallWinRatePct.toFixed(1)}% WR). Being slightly pickier cuts low-quality whipsaws.`,
+        });
+        minBuyConfidencePct = targetConf;
+        minRewardRiskRatio = 2.1;
+        feedbackLessons.push(
+          `Self-feedback: with ${overallWinRatePct.toFixed(1)}% win rate across ${sample} trades, I bumped conviction up to ${targetConf}% to filter out marginal setups.`
+        );
+      } else if (overallWinRatePct >= 60 && overallExpectancyPct >= 1.5) {
+        minBuyConfidencePct = 65;
+        ruleAdjustments.push({
+          rule: 'Min Buy Conviction',
+          before: `${baseMinBuyConfidencePct}%`,
+          after: '65%',
+          why: `Strong real edge (${overallWinRatePct.toFixed(1)}% WR, +${overallExpectancyPct.toFixed(2)}% avg net). Slightly widened intake for proven plans.`,
+        });
+        feedbackLessons.push(
+          `Proven edge detected (${overallWinRatePct.toFixed(1)}% win rate, +${overallExpectancyPct.toFixed(2)}% avg net). Keeping focus on top-performing plans.`
+        );
+      } else {
+        feedbackLessons.push(
+          `Steady sample (${sample} closed, ${overallWinRatePct.toFixed(1)}% win rate). Keeping balanced 68% conviction & 2.0R minimum.`
+        );
+      }
+    } else {
+      minBuyConfidencePct = 72;
+      feedbackLessons.push(
+        `Small closed sample (${sample}/5 trades). Staying extra selective (72% minimum conviction) while collecting real proof.`
+      );
+    }
+
+    // 2. Market regime adjustment
+    if (marketMode === 'DEFENSIVE') {
+      const bumped = Math.max(minBuyConfidencePct, 82);
+      if (bumped !== minBuyConfidencePct) {
+        ruleAdjustments.push({
+          rule: 'Market Regime Filter',
+          before: `${minBuyConfidencePct}%`,
+          after: `${bumped}%`,
+          why: 'Broad NEPSE market is defensive right now — holding cash beats forcing breakout buys.',
+        });
+      }
+      minBuyConfidencePct = bumped;
+      maxDailyBuys = 1;
+      feedbackLessons.push(
+        'Market breadth is defensive, so I prefer HOLDING CASH unless a rare ultra-high-conviction (≥82%) setup appears.'
+      );
+    } else if (marketMode === 'SELECTIVE') {
+      feedbackLessons.push(
+        'Market is selective/choppy: capped new buys to at most 2 high-conviction picks so you never over-expose in sideways action.'
+      );
+    }
+
+    // 3. Stop-out rate self-feedback
+    if (sample >= 4 && stopOutRatePct !== null && stopOutRatePct >= 40) {
+      feedbackLessons.push(
+        `${stopOutRatePct.toFixed(0)}% of closed trades hit stop-loss. Giving priority to Triple-Lock (50% partial lock + breakeven stop) and calmer entries near support.`
+      );
+    }
+
+    // 4. Plan-level feedback (avoid weak plans, prefer strong plans)
+    const preferredPlanIds = planStats
+      .filter((p) => (p.status === 'PRIMARY' || p.status === 'SECONDARY') && p.closedCount >= 3)
+      .map((p) => p.planId);
+    const avoidPlanIds = planStats
+      .filter((p) => p.status === 'PAUSED' && p.closedCount >= 3)
+      .map((p) => p.planId);
+
+    if (avoidPlanIds.length > 0) {
+      const names = avoidPlanIds
+        .map((id) => PLAN_META_MAP.get(id)?.shortLabel ?? id)
+        .join(', ');
+      feedbackLessons.push(
+        `Paused weak plan${avoidPlanIds.length > 1 ? 's' : ''} automatically from fresh buys: ${names} (poor recent win rate / profit factor).`
+      );
+    }
+    if (preferredPlanIds.length > 0) {
+      const names = preferredPlanIds
+        .map((id) => PLAN_META_MAP.get(id)?.shortLabel ?? id)
+        .join(', ');
+      feedbackLessons.push(`Boosting conviction priority for proven plan${preferredPlanIds.length > 1 ? 's' : ''}: ${names}.`);
+    }
+
+    // 5. Symbol-level self-memory (repeat winners vs repeat losers)
+    const bySym = new Map<string, { wins: number; losses: number; sumNet: number }>();
+    for (const r of closedRows) {
+      const sym = r.symbol.toUpperCase();
+      const cur = bySym.get(sym) ?? { wins: 0, losses: 0, sumNet: 0 };
+      const ret = r.net_return_pct ?? 0;
+      if (ret > 0) cur.wins += 1;
+      else cur.losses += 1;
+      cur.sumNet += ret;
+      bySym.set(sym, cur);
+    }
+
+    const preferredSymbols: string[] = [];
+    const avoidSymbols: string[] = [];
+    for (const [sym, st] of bySym.entries()) {
+      const n = st.wins + st.losses;
+      const avg = st.sumNet / Math.max(1, n);
+      if (st.losses >= 2 && avg < -1.5) avoidSymbols.push(sym);
+      else if (st.wins >= 1 && st.wins >= st.losses && avg >= 2.0) preferredSymbols.push(sym);
+    }
+
+    if (avoidSymbols.length > 0) {
+      feedbackLessons.push(
+        `Added cooldown penalty for repeat stop-out stock${avoidSymbols.length > 1 ? 's' : ''}: ${avoidSymbols.slice(0, 6).join(', ')}.`
+      );
+    }
+
+    const selfReviewSummary =
+      minBuyConfidencePct > baseMinBuyConfidencePct
+        ? `Self-adjusted: raised buy threshold from ${baseMinBuyConfidencePct}% → ${minBuyConfidencePct}%${overallWinRatePct !== null ? ` (recent WR ${overallWinRatePct.toFixed(1)}%)` : ''} to avoid forced losses.`
+        : overallWinRatePct !== null
+          ? `Running calibrated ${minBuyConfidencePct}% buy threshold (${overallWinRatePct.toFixed(1)}% WR across ${sample} closed trades).`
+          : `Collecting live proof — staying selective at ${minBuyConfidencePct}% minimum conviction.`;
+
+    // Avoid unused warning for losses
+    void losses;
+
+    return {
+      minBuyConfidencePct,
+      baseMinBuyConfidencePct,
+      minRewardRiskRatio,
+      maxDailyBuys,
+      marketMode,
+      marketModeLabel,
+      overallWinRatePct,
+      overallExpectancyPct,
+      stopOutRatePct,
+      sampleClosedCount: sample,
+      preferredPlanIds,
+      avoidPlanIds,
+      preferredSymbols: preferredSymbols.slice(0, 12),
+      avoidSymbols: avoidSymbols.slice(0, 12),
+      selfReviewSummary,
+      feedbackLessons,
+      ruleAdjustments,
+    };
+  }
+
+  /**
+   * Evaluates every Trade Desk candidate across all plans using the coach's self-learned profile.
+   * Returns a clean, separate recommendation list: BUY_CANDIDATE (truly confident), WATCH_ONLY, or SKIP.
+   */
+  buildCoachPicksReport(params: {
+    marketStore: MarketStore;
+    tradeDesk: TradeDeskResponse;
+    closeHorizon?: AutoLabCloseHorizon;
+  }): AutoLabCoachPicksReport {
+    const closeHorizon: AutoLabCloseHorizon = params.closeHorizon ?? 'weekly';
+    const baseReport = this.getLabReport({
+      marketStore: params.marketStore,
+      closeHorizon,
+    });
+    const gateStatus = params.tradeDesk.marketGate?.gateStatus ?? null;
+    const allRows = this.db.query<RawTradeDbRow>(
+      `SELECT * FROM strategy_auto_trades ORDER BY entry_date DESC, id DESC LIMIT 600`
+    );
+    const closedRaw = allRows.filter((r) => r.status === 'CLOSED');
+    const closedFilteredHorizon = closedRaw.filter((r) => r.close_horizon === closeHorizon);
+    const evalClosedPool = closedFilteredHorizon.length > 0 ? closedFilteredHorizon : closedRaw;
+
+    const learnedProfile = this.computeLearnedProfile({
+      closedRows: evalClosedPool,
+      planStats: baseReport.planStats,
+      marketGateStatus: gateStatus,
+      marketStore: params.marketStore,
+    });
+
+    const statByPlan = new Map<AutoLabPlanId, AutoLabPlanStat>(
+      baseReport.planStats.map((s) => [s.planId, s])
+    );
+
+    // Deduplicate by symbol, keeping the highest adjusted conviction setup per stock
+    const bestBySymbol = new Map<string, CoachPickCandidate>();
+    let screenedCount = 0;
 
     for (const meta of AUTO_LAB_PLANS) {
       const picks = meta.pickExtractor(params.tradeDesk);
-      if (picks.length === 0) continue;
+      const pStat = statByPlan.get(meta.planId);
+      const planStatus: AutoLabPlanStatus = pStat?.status ?? 'LEARNING';
 
-      const openSyms = new Set(
-        this.db
-          .query<{ symbol: string }>(
-            `SELECT symbol FROM strategy_auto_trades WHERE plan_id = ? AND close_horizon = ? AND status = 'OPEN'`,
-            [meta.planId, params.closeHorizon]
-          )
-          .map((r) => r.symbol.toUpperCase())
-      );
-
-      let addedForPlan = 0;
       for (const pick of picks) {
-        if (addedForPlan >= maxPerPlan) break;
         const sym = pick.symbol.toUpperCase();
-        if (openSyms.has(sym)) continue;
         const entry = pick.plan.idealEntry > 0 ? pick.plan.idealEntry : pick.live.ltp;
         if (!(entry > 0)) continue;
+
+        screenedCount += 1;
 
         const stopLoss =
           meta.ratchetMode
@@ -536,6 +767,246 @@ export class StrategyAutoLabService {
               ? round2(pick.plan.target2)
               : round2(target1 * 1.08);
 
+        const riskPct = ((entry - stopLoss) / entry) * 100;
+        const netRewardPct = ((target1 - entry) / entry) * 100 - ROUND_TRIP_FEE_PCT;
+        const computedNetRr = riskPct > 0 ? round2(netRewardPct / riskPct) : null;
+        const netRewardRisk =
+          typeof pick.plan.netRr === 'number' && Number.isFinite(pick.plan.netRr)
+            ? round2(pick.plan.netRr)
+            : computedNetRr;
+
+        const baseConfidencePct = clamp(Math.round(Number(pick.confidencePct) || 55), 1, 99);
+        let adj = baseConfidencePct;
+        const reasonsPassed: string[] = [];
+        const reasonsBlocked: string[] = [];
+
+        // Adjust by learned plan status
+        if (planStatus === 'PRIMARY') {
+          adj += 7;
+          reasonsPassed.push(`Plan "${meta.shortLabel}" is a proven PRIMARY winner`);
+        } else if (planStatus === 'SECONDARY') {
+          adj += 3;
+          reasonsPassed.push(`Plan "${meta.shortLabel}" has solid balanced history`);
+        } else if (planStatus === 'CAUTION') {
+          adj -= 6;
+          reasonsBlocked.push(`Plan "${meta.shortLabel}" is on CAUTION from recent losses`);
+        } else if (planStatus === 'PAUSED') {
+          adj -= 14;
+          reasonsBlocked.push(`Plan "${meta.shortLabel}" is PAUSED due to weak win rate`);
+        }
+
+        // Triple-Lock ratchet bonus in choppy/defensive markets
+        if (meta.ratchetMode && learnedProfile.marketMode !== 'RISK_ON_OPEN') {
+          adj += 4;
+          reasonsPassed.push('Includes 50% T1 partial lock + breakeven stop protection');
+        }
+
+        // Symbol self-memory
+        if (learnedProfile.preferredSymbols.includes(sym)) {
+          adj += 4;
+          reasonsPassed.push(`${sym} previously closed profitably in the lab`);
+        } else if (learnedProfile.avoidSymbols.includes(sym)) {
+          adj -= 12;
+          reasonsBlocked.push(`${sym} hit repeated stop-losses recently`);
+        }
+
+        // Reward-to-risk check
+        const rrValue = netRewardRisk ?? 0;
+        const effectiveMinRr = meta.ratchetMode ? Math.min(learnedProfile.minRewardRiskRatio, 1.4) : learnedProfile.minRewardRiskRatio;
+        if (rrValue >= effectiveMinRr) {
+          adj += rrValue >= 2.5 ? 3 : 1;
+          reasonsPassed.push(`Good payoff ratio (${rrValue.toFixed(2)}R net after fees)`);
+        } else {
+          adj -= 6;
+          reasonsBlocked.push(`Payoff ${rrValue.toFixed(2)}R is below ${effectiveMinRr.toFixed(1)}R minimum`);
+        }
+
+        // Market regime adjustment
+        if (learnedProfile.marketMode === 'RISK_ON_OPEN') {
+          adj += 3;
+          reasonsPassed.push('Overall NEPSE market mode is favorable');
+        } else if (learnedProfile.marketMode === 'DEFENSIVE') {
+          adj -= 7;
+          reasonsBlocked.push('Market breadth is defensive (higher risk of failed breakouts)');
+        }
+
+        const adjustedConvictionPct = clamp(Math.round(adj), 5, 98);
+
+        const passesHardBlocks =
+          !(planStatus === 'PAUSED' && adjustedConvictionPct < 90) &&
+          !learnedProfile.avoidSymbols.includes(sym);
+        const passesConviction = adjustedConvictionPct >= learnedProfile.minBuyConfidencePct;
+        const passesRr = rrValue >= effectiveMinRr;
+
+        let verdict: CoachPickCandidate['verdict'] = 'SKIP';
+        if (passesHardBlocks && passesConviction && passesRr) {
+          verdict = 'BUY_CANDIDATE';
+          reasonsPassed.unshift(
+            `Passed self-learned ${learnedProfile.minBuyConfidencePct}% conviction gate (${adjustedConvictionPct}%)`
+          );
+        } else if (
+          passesHardBlocks &&
+          adjustedConvictionPct >= learnedProfile.minBuyConfidencePct - 8
+        ) {
+          verdict = 'WATCH_ONLY';
+          if (!passesConviction) {
+            reasonsBlocked.unshift(
+              `Conviction ${adjustedConvictionPct}% is just below ${learnedProfile.minBuyConfidencePct}% buy bar`
+            );
+          }
+        } else {
+          verdict = 'SKIP';
+          if (!passesConviction) {
+            reasonsBlocked.unshift(
+              `Conviction ${adjustedConvictionPct}% < ${learnedProfile.minBuyConfidencePct}% buy bar`
+            );
+          }
+        }
+
+        const plainEnglishWhy =
+          verdict === 'BUY_CANDIDATE'
+            ? `Strong enough to consider: ${adjustedConvictionPct}% conviction with ${rrValue.toFixed(2)}R payoff and self-learned filters cleared.`
+            : verdict === 'WATCH_ONLY'
+              ? `Close, but wait for confirmation or a better entry closer to support (needs ≥${learnedProfile.minBuyConfidencePct}%).`
+              : `Skipped to protect your capital: ${reasonsBlocked[0] ?? 'did not beat the coach edge threshold.'}`;
+
+        const candidate: CoachPickCandidate = {
+          symbol: sym,
+          sector: pick.sector || 'Other',
+          planId: meta.planId,
+          planLabel: meta.planLabel,
+          entryPrice: round2(entry),
+          stopLoss,
+          target1,
+          target2,
+          netRewardRisk,
+          baseConfidencePct,
+          adjustedConvictionPct,
+          verdict,
+          planStatus,
+          reasonsPassed: reasonsPassed.slice(0, 4),
+          reasonsBlocked: reasonsBlocked.slice(0, 4),
+          plainEnglishWhy,
+          setupNote: (pick.setupLabel || meta.styleTag).slice(0, 120),
+        };
+
+        const existing = bestBySymbol.get(sym);
+        if (!existing || candidate.adjustedConvictionPct > existing.adjustedConvictionPct) {
+          bestBySymbol.set(sym, candidate);
+        }
+      }
+    }
+
+    const allUnique = [...bestBySymbol.values()].sort(
+      (a, b) => b.adjustedConvictionPct - a.adjustedConvictionPct
+    );
+    const buyPicks = allUnique
+      .filter((c) => c.verdict === 'BUY_CANDIDATE')
+      .slice(0, learnedProfile.maxDailyBuys);
+    const watchList = allUnique.filter((c) => c.verdict === 'WATCH_ONLY').slice(0, 4);
+    const skippedAll = allUnique.filter(
+      (c) => c.verdict === 'SKIP' || (c.verdict === 'BUY_CANDIDATE' && !buyPicks.includes(c))
+    );
+
+    const decision: AutoLabCoachPicksReport['decision'] =
+      buyPicks.length > 0 ? 'SELECTIVE_BUY' : 'HOLD_CASH';
+
+    const headline =
+      decision === 'SELECTIVE_BUY'
+        ? `Coach Found ${buyPicks.length} High-Conviction Setup${buyPicks.length > 1 ? 's' : ''} Today`
+        : 'Hold Cash Today — No High-Conviction Edge Found';
+
+    const plainEnglishSummary =
+      allUnique.length === 0
+        ? `NEPSE Market Gate is ${learnedProfile.marketModeLabel} right now — 0 buy setups passed today's initial filters, so holding cash is the safest move.`
+        : decision === 'SELECTIVE_BUY'
+          ? `Out of ${allUnique.length} unique stocks scanned, only ${buyPicks.length} cleared the self-learned ${learnedProfile.minBuyConfidencePct}% win-conviction bar. ${skippedAll.length} weaker setup${skippedAll.length === 1 ? ' was' : 's were'} skipped to protect your money.`
+          : `I scanned ${allUnique.length} stocks today and refused to force a buy — none cleared my self-learned ${learnedProfile.minBuyConfidencePct}% conviction threshold in ${learnedProfile.marketModeLabel} conditions. Patience protects your capital.`;
+
+    return {
+      asOfDate: baseReport.asOfDate,
+      closeHorizon,
+      decision,
+      headline,
+      plainEnglishSummary,
+      screenedCount,
+      buyPicks,
+      watchList,
+      skippedCount: skippedAll.length,
+      skippedExamples: skippedAll.slice(0, 5),
+      learnedProfile,
+    };
+  }
+
+  /**
+   * Conviction-gated daily cycle:
+   * Evaluates open trades, learns from closed feedback, and by default (convictionOnly = true)
+   * ONLY opens trades the coach actually feels confident can win. Skips weak markets cleanly.
+   */
+  runDailyAutoCycle(params: {
+    marketStore: MarketStore;
+    tradeDesk: TradeDeskResponse;
+    closeHorizon: AutoLabCloseHorizon;
+    maxPerPlan?: number;
+    convictionOnly?: boolean;
+  }): {
+    tradingDate: string;
+    openedCount: number;
+    closedCount: number;
+    updatedCount: number;
+    skippedCount: number;
+    decision: 'SELECTIVE_BUY' | 'HOLD_CASH';
+  } {
+    const { latestDate } = this.getLatestPriceMap(params.marketStore);
+    const convictionOnly = params.convictionOnly !== false; // default TRUE: no blind auto-buys!
+    if (!this.isWritable()) {
+      return {
+        tradingDate: latestDate,
+        openedCount: 0,
+        closedCount: 0,
+        updatedCount: 0,
+        skippedCount: 0,
+        decision: 'HOLD_CASH',
+      };
+    }
+
+    // Step 1: Evaluate & auto-close any existing open trades up to the latest real session
+    const { closedCount, updatedCount } = this.evaluateOpenTrades(params.marketStore, latestDate);
+
+    // Step 2: Score all candidates with self-learned feedback rules
+    const maxHold = maxHoldForHorizon(params.closeHorizon);
+    const nowIso = new Date().toISOString();
+    let openedCount = 0;
+    let skippedCount = 0;
+    let decision: 'SELECTIVE_BUY' | 'HOLD_CASH' = 'HOLD_CASH';
+    let summaryNote = '';
+
+    if (convictionOnly) {
+      const coachPicks = this.buildCoachPicksReport({
+        marketStore: params.marketStore,
+        tradeDesk: params.tradeDesk,
+        closeHorizon: params.closeHorizon,
+      });
+      skippedCount = coachPicks.skippedCount;
+      decision = coachPicks.decision;
+
+      const openSymsGlobal = new Set(
+        this.db
+          .query<{ symbol: string }>(
+            `SELECT symbol FROM strategy_auto_trades WHERE close_horizon = ? AND status = 'OPEN'`,
+            [params.closeHorizon]
+          )
+          .map((r) => r.symbol.toUpperCase())
+      );
+
+      for (const pick of coachPicks.buyPicks) {
+        if (openSymsGlobal.has(pick.symbol)) {
+          skippedCount += 1;
+          continue;
+        }
+        const meta = PLAN_META_MAP.get(pick.planId);
+        if (!meta) continue;
+
         const res = this.db.run(
           `INSERT OR IGNORE INTO strategy_auto_trades (
             plan_id, plan_label, symbol, source, entry_date, entry_price,
@@ -546,28 +1017,110 @@ export class StrategyAutoLabService {
           [
             meta.planId,
             meta.planLabel,
-            sym,
+            pick.symbol,
             latestDate,
-            round2(entry),
-            stopLoss,
-            stopLoss,
-            target1,
-            target2,
+            pick.entryPrice,
+            pick.stopLoss,
+            pick.stopLoss,
+            pick.target1,
+            pick.target2,
             params.closeHorizon,
             maxHold,
             meta.ratchetMode ? 1 : 0,
-            pick.confidencePct ?? null,
-            (pick.setupLabel || meta.styleTag).slice(0, 120),
+            pick.adjustedConvictionPct,
+            `[Coach ${pick.adjustedConvictionPct}%] ${pick.setupNote}`.slice(0, 120),
             nowIso,
             nowIso,
           ]
         );
         if (Number(res.changes ?? 0) > 0) {
           openedCount += 1;
-          addedForPlan += 1;
-          openSyms.add(sym);
+          openSymsGlobal.add(pick.symbol);
         }
       }
+
+      summaryNote =
+        openedCount > 0
+          ? `Conviction Gate BUY: opened ${openedCount}, skipped ${skippedCount} (threshold ${coachPicks.learnedProfile.minBuyConfidencePct}%, ${coachPicks.learnedProfile.marketModeLabel}). Closed ${closedCount}.`
+          : `Conviction Gate HOLD CASH: 0 buys opened, skipped ${skippedCount} weaker setups (threshold ${coachPicks.learnedProfile.minBuyConfidencePct}%, ${coachPicks.learnedProfile.marketModeLabel}). Closed ${closedCount}.`;
+    } else {
+      // Optional legacy exploration mode (explicitly opted into by user)
+      const maxPerPlan = clamp(params.maxPerPlan ?? 1, 1, 3);
+      for (const meta of AUTO_LAB_PLANS) {
+        const picks = meta.pickExtractor(params.tradeDesk);
+        if (picks.length === 0) continue;
+
+        const openSyms = new Set(
+          this.db
+            .query<{ symbol: string }>(
+              `SELECT symbol FROM strategy_auto_trades WHERE plan_id = ? AND close_horizon = ? AND status = 'OPEN'`,
+              [meta.planId, params.closeHorizon]
+            )
+            .map((r) => r.symbol.toUpperCase())
+        );
+
+        let addedForPlan = 0;
+        for (const pick of picks) {
+          if (addedForPlan >= maxPerPlan) break;
+          const sym = pick.symbol.toUpperCase();
+          if (openSyms.has(sym)) continue;
+          const entry = pick.plan.idealEntry > 0 ? pick.plan.idealEntry : pick.live.ltp;
+          if (!(entry > 0)) continue;
+
+          const stopLoss =
+            meta.ratchetMode
+              ? round2(entry * (1 - meta.defaultStopPct / 100))
+              : pick.plan.stopLoss > 0 && pick.plan.stopLoss < entry
+                ? round2(pick.plan.stopLoss)
+                : round2(entry * (1 - meta.defaultStopPct / 100));
+          const target1 =
+            meta.ratchetMode
+              ? round2(entry * (1 + meta.defaultTargetPct / 100))
+              : pick.plan.target1 > entry
+                ? round2(pick.plan.target1)
+                : round2(entry * (1 + meta.defaultTargetPct / 100));
+          const target2 =
+            meta.ratchetMode
+              ? round2(entry * 1.12)
+              : pick.plan.target2 > target1
+                ? round2(pick.plan.target2)
+                : round2(target1 * 1.08);
+
+          const res = this.db.run(
+            `INSERT OR IGNORE INTO strategy_auto_trades (
+              plan_id, plan_label, symbol, source, entry_date, entry_price,
+              stop_loss, active_stop_loss, target1, target2,
+              close_horizon, max_hold_sessions, ratchet_mode, status,
+              confidence_pct, setup_note, created_at, updated_at
+            ) VALUES (?, ?, ?, 'live_auto', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?)`,
+            [
+              meta.planId,
+              meta.planLabel,
+              sym,
+              latestDate,
+              round2(entry),
+              stopLoss,
+              stopLoss,
+              target1,
+              target2,
+              params.closeHorizon,
+              maxHold,
+              meta.ratchetMode ? 1 : 0,
+              pick.confidencePct ?? null,
+              (pick.setupLabel || meta.styleTag).slice(0, 120),
+              nowIso,
+              nowIso,
+            ]
+          );
+          if (Number(res.changes ?? 0) > 0) {
+            openedCount += 1;
+            addedForPlan += 1;
+            openSyms.add(sym);
+          }
+        }
+      }
+      decision = openedCount > 0 ? 'SELECTIVE_BUY' : 'HOLD_CASH';
+      summaryNote = `Explore-all mode: opened ${openedCount}, closed ${closedCount}, updated ${updatedCount} (${params.closeHorizon} close).`;
     }
 
     const report = this.getLabReport({
@@ -586,12 +1139,12 @@ export class StrategyAutoLabService {
         closedCount,
         updatedCount,
         report.recommendation.planId,
-        `Opened ${openedCount}, closed ${closedCount}, updated ${updatedCount} (${params.closeHorizon} close). Top plan: ${report.recommendation.planLabel}.`,
+        summaryNote,
         nowIso,
       ]
     );
 
-    return { tradingDate: latestDate, openedCount, closedCount, updatedCount };
+    return { tradingDate: latestDate, openedCount, closedCount, updatedCount, skippedCount, decision };
   }
 
   /**
@@ -1186,8 +1739,15 @@ export class StrategyAutoLabService {
             closedCount: recentRuns[0].closedCount,
             updatedCount: recentRuns[0].updatedCount,
             runAt: recentRuns[0].runAt,
+            summaryNote: recentRuns[0].summaryNote,
           }
         : null,
+      convictionGatedMode: true,
+      learnedProfile: this.computeLearnedProfile({
+        closedRows: evalClosedPool,
+        planStats: rankedPlans,
+        marketStore: params.marketStore,
+      }),
     };
   }
 }

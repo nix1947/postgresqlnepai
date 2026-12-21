@@ -1,0 +1,32 @@
+# Production override for NEPSE Workbench Docker stack (keeps built-in local PostgreSQL 17 running).
+# Usage:
+#   cp .env.docker.example .env.docker   # set a strong LOCAL_PG_PASSWORD
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.docker up -d --build
+
+services:
+  postgres:
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  app:
+    restart: always
+    ports:
+      # Bind to localhost in prod so Nginx/Caddy serves HTTPS cleanly; set APP_BIND=0.0.0.0 for direct access
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  git-sync:
+    restart: always
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
