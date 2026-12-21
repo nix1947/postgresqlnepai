@@ -1,6 +1,6 @@
 # Production override for NEPSE Workbench Docker stack (keeps built-in local PostgreSQL 17 running).
 # Usage:
-#   cp .env.docker.example .env.docker   # set a strong LOCAL_PG_PASSWORD
+#   cp docker.env.example .env.docker   # set a strong LOCAL_PG_PASSWORD
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.docker up -d --build
 
 services:

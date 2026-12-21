@@ -134,7 +134,7 @@ GIT_SYNC_REPO_URL=https://github.com/nix1947/nepai.git docker compose up -d --bu
 ### Production Run via Docker
 
 ```bash
-cp .env.docker.example .env.docker
+cp docker.env.example .env.docker
 # Edit .env.docker: set a strong LOCAL_PG_PASSWORD (and optional GIT_SYNC_REPO_URL / GEMINI_API_KEY)
 
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.docker up -d --build
@@ -179,7 +179,7 @@ ALLOW_SQLITE=1 bash scripts/deploy-ubuntu.sh
 DOMAIN=nepse.yourdomain.com ENABLE_SSL=1 bash scripts/deploy-ubuntu.sh
 ```
 
-> Never commit `.env` or `.env.docker` to GitHub. Only `.env.example` and `.env.docker.example` belong in version control.
+> Never commit `.env` or `.env.docker` to GitHub. Only `.env.example` and `docker.env.example` belong in version control.
 
 ---
 
