@@ -1,9 +1,11 @@
+import 'dotenv/config';
 import { execFileSync } from 'node:child_process';
 import { closeAllAppDbs, getAppDb } from '../server/db/bootstrap.ts';
 import { resolveDataDirForProjectRoot } from '../server/db/sqliteAdapter.ts';
 import {
   closePostgresConnections,
   getPgPool,
+  getPostgresUrl,
   isPostgresConfigured,
   pingPostgres,
 } from '../server/db/postgresClient.ts';
@@ -43,11 +45,12 @@ async function main() {
   const batchSize = Number(parseArg('batch-size') || 250);
 
   if (deploySchema) {
+    const directUrl = getPostgresUrl();
     console.log('[sync-sqlite-to-postgres] Running `npx prisma migrate deploy`...');
     execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
       cwd: process.cwd(),
       stdio: 'inherit',
-      env: process.env,
+      env: { ...process.env, ...(directUrl ? { DATABASE_URL: directUrl } : {}) },
     });
   }
 

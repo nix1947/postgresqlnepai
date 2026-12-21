@@ -9,3 +9,13 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: DB_ENGINE
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      - key: PG_AUTO_MIGRATE_ON_BOOT
+        value: "true"
+      - key: PG_AUTO_SEED_FROM_SQLITE
+        value: "true"

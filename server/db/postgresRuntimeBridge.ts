@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { getAppDb } from './bootstrap.ts';
 import {
   closePostgresConnections,
   getDatabaseEngineMode,
   getPgPool,
+  getPostgresUrl,
   isPostgresConfigured,
   pingPostgres,
 } from './postgresClient.ts';
@@ -87,83 +89,111 @@ export async function bootstrapPostgresRuntimeIfConfigured(dataDir: string): Pro
     try {
       const db = getAppDb(dataDir);
       const pool = getPgPool();
-      await pool.query(`
-        CREATE TABLE IF NOT EXISTS "strategy_auto_trades" (
-          "id" SERIAL NOT NULL,
-          "plan_id" TEXT NOT NULL,
-          "plan_label" TEXT NOT NULL,
-          "symbol" TEXT NOT NULL,
-          "source" TEXT NOT NULL DEFAULT 'live_auto',
-          "entry_date" TEXT NOT NULL,
-          "entry_price" DOUBLE PRECISION NOT NULL,
-          "stop_loss" DOUBLE PRECISION NOT NULL,
-          "active_stop_loss" DOUBLE PRECISION NOT NULL,
-          "target1" DOUBLE PRECISION NOT NULL,
-          "target2" DOUBLE PRECISION,
-          "close_horizon" TEXT NOT NULL DEFAULT 'weekly',
-          "max_hold_sessions" INTEGER NOT NULL DEFAULT 5,
-          "ratchet_mode" INTEGER NOT NULL DEFAULT 0,
-          "partial_t1_hit" INTEGER NOT NULL DEFAULT 0,
-          "partial_exit_price" DOUBLE PRECISION,
-          "partial_exit_date" TEXT,
-          "status" TEXT NOT NULL DEFAULT 'OPEN',
-          "exit_date" TEXT,
-          "exit_price" DOUBLE PRECISION,
-          "exit_reason" TEXT,
-          "hold_sessions" INTEGER NOT NULL DEFAULT 0,
-          "gross_return_pct" DOUBLE PRECISION,
-          "net_return_pct" DOUBLE PRECISION,
-          "confidence_pct" DOUBLE PRECISION,
-          "setup_note" TEXT,
-          "created_at" TEXT NOT NULL,
-          "updated_at" TEXT NOT NULL,
-          CONSTRAINT "strategy_auto_trades_pkey" PRIMARY KEY ("id")
-        );
-        CREATE UNIQUE INDEX IF NOT EXISTS "strategy_auto_trades_natural_key"
-          ON "strategy_auto_trades"("plan_id", "symbol", "entry_date", "close_horizon", "source");
-        CREATE INDEX IF NOT EXISTS "strategy_auto_trades_status_plan_id_idx"
-          ON "strategy_auto_trades"("status", "plan_id");
-        CREATE INDEX IF NOT EXISTS "strategy_auto_trades_exit_date_idx"
-          ON "strategy_auto_trades"("exit_date" DESC);
-        CREATE INDEX IF NOT EXISTS "strategy_auto_trades_entry_date_idx"
-          ON "strategy_auto_trades"("entry_date" DESC);
 
-        CREATE TABLE IF NOT EXISTS "strategy_auto_runs" (
-          "id" SERIAL NOT NULL,
-          "trading_date" TEXT NOT NULL,
-          "close_horizon" TEXT NOT NULL,
-          "run_type" TEXT NOT NULL DEFAULT 'daily_auto',
-          "opened_count" INTEGER NOT NULL DEFAULT 0,
-          "closed_count" INTEGER NOT NULL DEFAULT 0,
-          "updated_count" INTEGER NOT NULL DEFAULT 0,
-          "recommended_plan_id" TEXT,
-          "summary_note" TEXT,
-          "run_at" TEXT NOT NULL,
-          CONSTRAINT "strategy_auto_runs_pkey" PRIMARY KEY ("id")
-        );
-        CREATE INDEX IF NOT EXISTS "strategy_auto_runs_trading_date_run_at_idx"
-          ON "strategy_auto_runs"("trading_date" DESC, "run_at" DESC);
-      `);
-      const hydrated = await hydrateSqliteFromPostgres({
-        sqliteDb: db,
-        pg: pool,
-        onlyIfSqliteEmpty: true,
-      });
-      state.hydratedTables = hydrated.hydratedTables;
-      state.hydratedRows = hydrated.hydratedRows;
-      if (hydrated.hydratedRows > 0) {
-        console.log(
-          `[postgres-bridge] Hydrated ${hydrated.hydratedRows} rows across ${hydrated.hydratedTables} tables from PostgreSQL into local SQLite runtime.`
-        );
+      // 1. Ensure Prisma schema migrations are deployed on a brand-new or behind PostgreSQL database
+      const requiredCheck = await pool
+        .query<{
+          symbols_tbl: string | null;
+          val_tbl: string | null;
+          auto_tbl: string | null;
+          margin_tbl: string | null;
+        }>(
+          `SELECT
+             to_regclass('public.symbols') AS symbols_tbl,
+             to_regclass('public.daily_valuation_snapshots') AS val_tbl,
+             to_regclass('public.strategy_auto_trades') AS auto_tbl,
+             to_regclass('public.margin_trade_snapshots') AS margin_tbl`
+        )
+        .catch(() => ({
+          rows: [{ symbols_tbl: null, val_tbl: null, auto_tbl: null, margin_tbl: null }],
+        }));
+      const r0 = requiredCheck.rows[0];
+      const schemaMissing = !r0?.symbols_tbl || !r0?.val_tbl || !r0?.auto_tbl || !r0?.margin_tbl;
+
+      if (schemaMissing && process.env.PG_AUTO_MIGRATE_ON_BOOT !== 'false') {
+        const directUrl = getPostgresUrl();
+        if (directUrl) {
+          console.log('[postgres-bridge] Missing PostgreSQL tables detected; running `prisma migrate deploy`...');
+          try {
+            execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
+              cwd: process.cwd(),
+              stdio: 'inherit',
+              env: { ...process.env, DATABASE_URL: directUrl },
+            });
+            console.log('[postgres-bridge] Prisma migrations deployed successfully.');
+          } catch (migErr) {
+            console.warn(
+              '[postgres-bridge] Automatic `prisma migrate deploy` warning:',
+              migErr instanceof Error ? migErr.message : String(migErr)
+            );
+          }
+        }
       }
-      // Also pull any recent incremental updates written by external CI workers if local SQLite wasn't empty
-      const pulled = await pullUpdatedFromPostgres({ sqliteDb: db, pg: pool });
-      if (pulled.pulledRows > 0) {
-        state.lastPullAt = pulled.cursorIso;
-        state.lastPullRows = pulled.pulledRows;
+
+      // 2. If PostgreSQL is empty while local SQLite has data, seed PostgreSQL asynchronously so /healthz stays instant
+      const pgSymbolsRes = await pool
+        .query<{ cnt: string | number }>(`SELECT COUNT(*) AS cnt FROM "symbols"`)
+        .catch(() => ({ rows: [{ cnt: 0 }] }));
+      const pgSymbolsCount = Number(pgSymbolsRes.rows[0]?.cnt ?? 0);
+      const sqSymbolsRow = db
+        .get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM "symbols"`);
+      const sqSymbolsCount = Number(sqSymbolsRow?.cnt ?? 0);
+
+      if (
+        pgSymbolsCount === 0 &&
+        sqSymbolsCount > 0 &&
+        process.env.PG_AUTO_SEED_FROM_SQLITE !== 'false'
+      ) {
         console.log(
-          `[postgres-bridge] Pulled ${pulled.pulledRows} recent external updates across ${pulled.pulledTables} tables.`
+          `[postgres-bridge] PostgreSQL is empty while local SQLite has ${sqSymbolsCount} symbols. Starting background full SQLite -> PostgreSQL migration...`
         );
+        state.inFlight = runSqliteToPostgresSync({
+          sqliteDb: db,
+          pg: pool,
+          mode: 'full',
+          batchSize: 500,
+          verifyAfterSync: true,
+        })
+          .then((res) => {
+            state.lastSyncAt = res.finishedAt;
+            state.lastSyncStatus = res.status;
+            state.lastError = res.errorMessage ?? null;
+            console.log(
+              `[postgres-bridge] Background SQLite -> PostgreSQL migration ${res.status}: ${res.rowsUpserted} rows across ${res.tablesCompleted}/${res.tablesTotal} tables (verified=${res.verificationPassed}).`
+            );
+            return res;
+          })
+          .catch((seedErr) => {
+            state.lastError = seedErr instanceof Error ? seedErr.message : String(seedErr);
+            state.lastSyncStatus = 'failed';
+            console.error(`[postgres-bridge] Background SQLite -> PostgreSQL migration failed: ${state.lastError}`);
+            return null;
+          })
+          .finally(() => {
+            state.inFlight = null;
+          });
+      } else {
+        const hydrated = await hydrateSqliteFromPostgres({
+          sqliteDb: db,
+          pg: pool,
+          onlyIfSqliteEmpty: true,
+        });
+        state.hydratedTables = hydrated.hydratedTables;
+        state.hydratedRows = hydrated.hydratedRows;
+        if (hydrated.hydratedRows > 0) {
+          console.log(
+            `[postgres-bridge] Hydrated ${hydrated.hydratedRows} rows across ${hydrated.hydratedTables} tables from PostgreSQL into local SQLite runtime.`
+          );
+        }
+        // Also pull any recent incremental updates written by external CI workers if local SQLite wasn't empty
+        const pulled = await pullUpdatedFromPostgres({ sqliteDb: db, pg: pool });
+        if (pulled.pulledRows > 0) {
+          state.lastPullAt = pulled.cursorIso;
+          state.lastPullRows = pulled.pulledRows;
+          console.log(
+            `[postgres-bridge] Pulled ${pulled.pulledRows} recent external updates across ${pulled.pulledTables} tables.`
+          );
+        }
       }
     } catch (err) {
       state.lastError = err instanceof Error ? err.message : String(err);

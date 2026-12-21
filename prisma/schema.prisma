@@ -1404,3 +1404,239 @@ model StrategyAutoRun {
   @@index([tradingDate(sort: Desc), runAt(sort: Desc)])
   @@map("strategy_auto_runs")
 }
+
+model MutualFundScheme {
+  schemeSymbol   String  @id @map("scheme_symbol")
+  schemeName     String  @map("scheme_name")
+  fundType       String? @map("fund_type")
+  totalPaidUp    Float?  @map("total_paid_up")
+  expenseRatio   Float?  @map("expense_ratio")
+  peRatio        Float?  @map("pe_ratio")
+  dateOfMaturity String? @map("date_of_maturity")
+  updatedAt      String  @map("updated_at")
+
+  @@map("mutual_fund_schemes")
+}
+
+model MutualFundMonthlyNav {
+  schemeSymbol         String  @map("scheme_symbol")
+  monthKey             String  @map("month_key")
+  monthLabel           String  @map("month_label")
+  bsYear               Int     @map("bs_year")
+  bsMonth              Int     @map("bs_month")
+  bsOrdinal            Int     @map("bs_ordinal")
+  fiscalYear           String  @map("fiscal_year")
+  monthlyNav           Float?  @map("monthly_nav")
+  weeklyNav            Float?  @map("weekly_nav")
+  marketPrice          Float?  @map("market_price")
+  assetStockMarketPct  Float?  @map("asset_stock_market_pct")
+  assetCashPct         Float?  @map("asset_cash_pct")
+  assetFixedIncomePct  Float?  @map("asset_fixed_income_pct")
+  assetStockMarketAmt  Float?  @map("asset_stock_market_amt")
+  assetCashAmt         Float?  @map("asset_cash_amt")
+  assetFixedIncomeAmt  Float?  @map("asset_fixed_income_amt")
+  expectedDividend     String? @map("expected_dividend")
+  monthlyNavDate       String? @map("monthly_nav_date")
+  scrapedAt            String  @map("scraped_at")
+
+  @@id([schemeSymbol, monthKey])
+  @@index([bsOrdinal(sort: Desc), schemeSymbol], map: "idx_mf_navs_month_ord")
+  @@map("mutual_fund_monthly_navs")
+}
+
+model MutualFundMonthlyHolding {
+  schemeSymbol  String  @map("scheme_symbol")
+  monthKey      String  @map("month_key")
+  stockSymbol   String  @map("stock_symbol")
+  stockName     String? @map("stock_name")
+  shares        Float
+  monthLabel    String  @map("month_label")
+  bsOrdinal     Int     @map("bs_ordinal")
+  fiscalYear    String  @map("fiscal_year")
+  ltpAtSnapshot Float?  @map("ltp_at_snapshot")
+  marketValueRs Float?  @map("market_value_rs")
+  avgCostPrice  Float?  @map("avg_cost_price")
+  sourceUrl     String? @map("source_url")
+  scrapedAt     String  @map("scraped_at")
+
+  @@id([schemeSymbol, monthKey, stockSymbol])
+  @@index([monthKey, stockSymbol], map: "idx_mf_holdings_month_stock")
+  @@index([stockSymbol, bsOrdinal(sort: Desc)], map: "idx_mf_holdings_stock_ord")
+  @@index([schemeSymbol, bsOrdinal(sort: Desc)], map: "idx_mf_holdings_scheme_ord")
+  @@map("mutual_fund_monthly_holdings")
+}
+
+model MutualFundScrapeRun {
+  runId              String  @id @map("run_id")
+  triggeredBy        String  @map("triggered_by")
+  status             String
+  schemesTotal       Int     @default(0) @map("schemes_total")
+  schemesSucceeded   Int     @default(0) @map("schemes_succeeded")
+  holdingsUpserted   Int     @default(0) @map("holdings_upserted")
+  monthsDetectedJson String  @default("[]") @map("months_detected_json")
+  errorsJson         String  @default("[]") @map("errors_json")
+  startedAt          String  @map("started_at")
+  finishedAt         String? @map("finished_at")
+
+  @@index([startedAt(sort: Desc)], map: "idx_mf_runs_started")
+  @@map("mutual_fund_scrape_runs")
+}
+
+model AiAgentRun {
+  id               String  @id
+  persona          String
+  symbol           String?
+  compareSymbol    String? @map("compare_symbol")
+  prompt           String
+  model            String
+  consensusLabel   String? @map("consensus_label")
+  traderVerdict    String? @map("trader_verdict")
+  traderConviction Int?    @map("trader_conviction")
+  valueVerdict     String? @map("value_verdict")
+  valueConviction  Int?    @map("value_conviction")
+  responseJson     String  @map("response_json")
+  createdAt        String  @map("created_at")
+
+  @@index([createdAt(sort: Desc)], map: "idx_ai_agent_runs_created_at")
+  @@index([symbol, createdAt(sort: Desc)], map: "idx_ai_agent_runs_symbol")
+  @@map("ai_agent_runs")
+}
+
+model SignalCall {
+  id              String  @id
+  symbol          String
+  source          String
+  archetype       String?
+  verdict         String?
+  conviction      Int?
+  entryPrice      Float?  @map("entry_price")
+  entryDate       String  @map("entry_date")
+  nepseEntry      Float?  @map("nepse_entry")
+  earlyScore      Int?    @map("early_score")
+  confidenceScore Int?    @map("confidence_score")
+  notes           String?
+  createdAt       String  @map("created_at")
+
+  @@index([symbol, entryDate(sort: Desc)], map: "idx_signal_calls_symbol_date")
+  @@index([createdAt(sort: Desc)], map: "idx_signal_calls_created_at")
+  @@map("signal_calls")
+}
+
+model UserAlert {
+  id              String  @id
+  symbol          String?
+  ruleType        String  @map("rule_type")
+  threshold       Float?
+  label           String
+  enabled         Int     @default(1)
+  lastTriggeredAt String? @map("last_triggered_at")
+  createdAt       String  @map("created_at")
+
+  @@index([enabled], map: "idx_user_alerts_enabled")
+  @@map("user_alerts")
+}
+
+model AlertEvent {
+  id            String  @id
+  alertId       String  @map("alert_id")
+  symbol        String
+  ruleType      String  @map("rule_type")
+  title         String
+  detail        String
+  metricValue   Float?  @map("metric_value")
+  severity      String  @default("info")
+  readFlag      Int     @default(0) @map("read_flag")
+  triggeredDate String  @map("triggered_date")
+  triggeredAt   String  @map("triggered_at")
+
+  @@unique([alertId, symbol, triggeredDate], map: "idx_alert_events_dedup")
+  @@index([readFlag, triggeredAt(sort: Desc)], map: "idx_alert_events_read")
+  @@map("alert_events")
+}
+
+model DailyValuationSnapshot {
+  snapshotDate      String @map("snapshot_date")
+  symbol            String
+  sector            String
+  ltp               Float?
+  pe                Float?
+  pb                Float?
+  roePct            Float? @map("roe_pct")
+  eps               Float?
+  marginOfSafetyPct Float? @map("margin_of_safety_pct")
+  earlyScore        Int?   @map("early_score")
+  nas               Float?
+  confidenceScore   Int?   @map("confidence_score")
+  sectorMedianPe    Float? @map("sector_median_pe")
+  sectorMedianPb    Float? @map("sector_median_pb")
+  nepseIndex        Float? @map("nepse_index")
+
+  @@id([snapshotDate, symbol])
+  @@index([symbol, snapshotDate(sort: Desc)], map: "idx_val_snap_symbol_date")
+  @@map("daily_valuation_snapshots")
+}
+
+model ScreenerPreset {
+  id          String @id
+  name        String
+  scope       String
+  filtersJson String @map("filters_json")
+  createdAt   String @map("created_at")
+
+  @@map("screener_presets")
+}
+
+model MarginTradeSnapshot {
+  businessDate   String  @map("business_date")
+  symbol         String
+  securityId     Int?    @map("security_id")
+  securityName   String  @map("security_name")
+  shareType      String? @map("share_type")
+  quantity       BigInt  @default(0)
+  amountInvested Float   @default(0) @map("amount_invested")
+  avgMarginPrice Float?  @map("avg_margin_price")
+  source         String  @default("nepse_official")
+  sourceUrl      String? @map("source_url")
+  rawJson        String? @map("raw_json")
+  collectedAt    String  @map("collected_at")
+
+  @@id([businessDate, symbol])
+  @@index([symbol, businessDate(sort: Desc)], map: "idx_margin_trades_symbol_date")
+  @@index([businessDate(sort: Desc), amountInvested(sort: Desc)], map: "idx_margin_trades_date_amt")
+  @@map("margin_trade_snapshots")
+}
+
+model MarginEligibleSecurity {
+  symbol         String  @id
+  securityId     Int?    @map("security_id")
+  companyName    String  @map("company_name")
+  securityName   String? @map("security_name")
+  sectorName     String? @map("sector_name")
+  regulatoryBody String? @map("regulatory_body")
+  instrumentType String? @map("instrument_type")
+  status         String?
+  firstSeenDate  String  @map("first_seen_date")
+  lastSeenDate   String  @map("last_seen_date")
+  updatedAt      String  @map("updated_at")
+
+  @@index([sectorName], map: "idx_margin_eligible_sector")
+  @@map("margin_eligible_securities")
+}
+
+model MarginCollectionLog {
+  id                  Int     @id @default(autoincrement())
+  businessDate        String? @map("business_date")
+  triggerSource       String  @map("trigger_source")
+  source              String
+  rowCount            Int     @default(0) @map("row_count")
+  eligibleCount       Int     @default(0) @map("eligible_count")
+  totalAmountInvested Float   @default(0) @map("total_amount_invested")
+  status              String
+  errorMessage        String? @map("error_message")
+  durationMs          Int     @default(0) @map("duration_ms")
+  collectedAt         String  @map("collected_at")
+
+  @@index([collectedAt(sort: Desc)], map: "idx_margin_logs_collected_at")
+  @@map("margin_collection_logs")
+}
+

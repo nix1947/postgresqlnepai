@@ -4,11 +4,20 @@ import { Pool, type PoolConfig } from 'pg';
 let prismaSingleton: PrismaClient | null = null;
 let pgPoolSingleton: Pool | null = null;
 
+let warnedPrismaAccelerate = false;
+
 export function getPostgresUrl(): string | null {
   const raw = String(process.env.DATABASE_URL || '').trim();
-  if (!raw) return null;
-  if (!/^postgres(ql)?:\/\//i.test(raw)) return null;
-  return raw;
+  const direct = String(process.env.DIRECT_URL || '').trim();
+  if (/^postgres(ql)?:\/\//i.test(raw)) return raw;
+  if (/^postgres(ql)?:\/\//i.test(direct)) return direct;
+  if (/^prisma(\+postgres)?:\/\//i.test(raw) && !warnedPrismaAccelerate) {
+    warnedPrismaAccelerate = true;
+    console.warn(
+      '[postgres] DATABASE_URL uses prisma+postgres:// (Accelerate). Set DIRECT_URL (or DATABASE_URL) to your direct postgres://...@db.prisma.io:5432/postgres?sslmode=require URL from Prisma.io so pg.Pool and migrations can connect.'
+    );
+  }
+  return null;
 }
 
 export function isPostgresConfigured(): boolean {

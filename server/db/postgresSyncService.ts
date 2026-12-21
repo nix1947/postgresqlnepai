@@ -835,6 +835,153 @@ export const SYNC_TABLE_SPECS: SyncTableSpec[] = [
       ['recommended_plan_id', 'text'], ['summary_note', 'text'], ['run_at', 'text'],
     ]),
   },
+  {
+    tableName: 'mutual_fund_schemes',
+    conflictCols: ['scheme_symbol'],
+    incrementalColumn: 'updated_at',
+    columns: cols([
+      ['scheme_symbol', 'text'], ['scheme_name', 'text'], ['fund_type', 'text'],
+      ['total_paid_up', 'float'], ['expense_ratio', 'float'], ['pe_ratio', 'float'],
+      ['date_of_maturity', 'text'], ['updated_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'mutual_fund_monthly_navs',
+    conflictCols: ['scheme_symbol', 'month_key'],
+    incrementalColumn: 'scraped_at',
+    columns: cols([
+      ['scheme_symbol', 'text'], ['month_key', 'text'], ['month_label', 'text'],
+      ['bs_year', 'int'], ['bs_month', 'int'], ['bs_ordinal', 'int'], ['fiscal_year', 'text'],
+      ['monthly_nav', 'float'], ['weekly_nav', 'float'], ['market_price', 'float'],
+      ['asset_stock_market_pct', 'float'], ['asset_cash_pct', 'float'], ['asset_fixed_income_pct', 'float'],
+      ['asset_stock_market_amt', 'float'], ['asset_cash_amt', 'float'], ['asset_fixed_income_amt', 'float'],
+      ['expected_dividend', 'text'], ['monthly_nav_date', 'text'], ['scraped_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'mutual_fund_monthly_holdings',
+    conflictCols: ['scheme_symbol', 'month_key', 'stock_symbol'],
+    incrementalColumn: 'scraped_at',
+    columns: cols([
+      ['scheme_symbol', 'text'], ['month_key', 'text'], ['stock_symbol', 'text'],
+      ['stock_name', 'text'], ['shares', 'float'], ['month_label', 'text'],
+      ['bs_ordinal', 'int'], ['fiscal_year', 'text'], ['ltp_at_snapshot', 'float'],
+      ['market_value_rs', 'float'], ['avg_cost_price', 'float'], ['source_url', 'text'],
+      ['scraped_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'mutual_fund_scrape_runs',
+    conflictCols: ['run_id'],
+    incrementalColumn: 'started_at',
+    columns: cols([
+      ['run_id', 'text'], ['triggered_by', 'text'], ['status', 'text'],
+      ['schemes_total', 'int'], ['schemes_succeeded', 'int'], ['holdings_upserted', 'int'],
+      ['months_detected_json', 'text'], ['errors_json', 'text'],
+      ['started_at', 'text'], ['finished_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'ai_agent_runs',
+    conflictCols: ['id'],
+    incrementalColumn: 'created_at',
+    columns: cols([
+      ['id', 'text'], ['persona', 'text'], ['symbol', 'text'], ['compare_symbol', 'text'],
+      ['prompt', 'text'], ['model', 'text'], ['consensus_label', 'text'],
+      ['trader_verdict', 'text'], ['trader_conviction', 'int'],
+      ['value_verdict', 'text'], ['value_conviction', 'int'],
+      ['response_json', 'text'], ['created_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'signal_calls',
+    conflictCols: ['id'],
+    incrementalColumn: 'created_at',
+    columns: cols([
+      ['id', 'text'], ['symbol', 'text'], ['source', 'text'], ['archetype', 'text'],
+      ['verdict', 'text'], ['conviction', 'int'], ['entry_price', 'float'],
+      ['entry_date', 'text'], ['nepse_entry', 'float'], ['early_score', 'int'],
+      ['confidence_score', 'int'], ['notes', 'text'], ['created_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'user_alerts',
+    conflictCols: ['id'],
+    incrementalColumn: 'created_at',
+    columns: cols([
+      ['id', 'text'], ['symbol', 'text'], ['rule_type', 'text'], ['threshold', 'float'],
+      ['label', 'text'], ['enabled', 'int'], ['last_triggered_at', 'text'], ['created_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'alert_events',
+    conflictCols: ['id'],
+    incrementalColumn: 'triggered_at',
+    columns: cols([
+      ['id', 'text'], ['alert_id', 'text'], ['symbol', 'text'], ['rule_type', 'text'],
+      ['title', 'text'], ['detail', 'text'], ['metric_value', 'float'], ['severity', 'text'],
+      ['read_flag', 'int'], ['triggered_date', 'text'], ['triggered_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'daily_valuation_snapshots',
+    conflictCols: ['snapshot_date', 'symbol'],
+    incrementalColumn: 'snapshot_date',
+    orderBy: 'snapshot_date ASC, symbol ASC',
+    sampleKeyCol: 'snapshot_date',
+    sampleValueCols: ['ltp', 'pe', 'pb'],
+    columns: cols([
+      ['snapshot_date', 'text'], ['symbol', 'text'], ['sector', 'text'],
+      ['ltp', 'float'], ['pe', 'float'], ['pb', 'float'], ['roe_pct', 'float'],
+      ['eps', 'float'], ['margin_of_safety_pct', 'float'], ['early_score', 'int'],
+      ['nas', 'float'], ['confidence_score', 'int'], ['sector_median_pe', 'float'],
+      ['sector_median_pb', 'float'], ['nepse_index', 'float'],
+    ]),
+  },
+  {
+    tableName: 'screener_presets',
+    conflictCols: ['id'],
+    incrementalColumn: 'created_at',
+    columns: cols([
+      ['id', 'text'], ['name', 'text'], ['scope', 'text'],
+      ['filters_json', 'text'], ['created_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'margin_trade_snapshots',
+    conflictCols: ['business_date', 'symbol'],
+    incrementalColumn: 'business_date',
+    orderBy: 'business_date ASC, symbol ASC',
+    columns: cols([
+      ['business_date', 'text'], ['symbol', 'text'], ['security_id', 'int'],
+      ['security_name', 'text'], ['share_type', 'text'], ['quantity', 'bigint'],
+      ['amount_invested', 'float'], ['avg_margin_price', 'float'],
+      ['source', 'text'], ['source_url', 'text'], ['raw_json', 'text'], ['collected_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'margin_eligible_securities',
+    conflictCols: ['symbol'],
+    incrementalColumn: 'updated_at',
+    columns: cols([
+      ['symbol', 'text'], ['security_id', 'int'], ['company_name', 'text'],
+      ['security_name', 'text'], ['sector_name', 'text'], ['regulatory_body', 'text'],
+      ['instrument_type', 'text'], ['status', 'text'],
+      ['first_seen_date', 'text'], ['last_seen_date', 'text'], ['updated_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'margin_collection_logs',
+    conflictCols: ['id'],
+    incrementalColumn: 'collected_at',
+    orderBy: 'id ASC',
+    columns: cols([
+      ['id', 'int'], ['business_date', 'text'], ['trigger_source', 'text'],
+      ['source', 'text'], ['row_count', 'int'], ['eligible_count', 'int'],
+      ['total_amount_invested', 'float'], ['status', 'text'], ['error_message', 'text'],
+      ['duration_ms', 'int'], ['collected_at', 'text'],
+    ]),
+  },
 ];
 
 const SPEC_MAP = new Map<string, SyncTableSpec>(SYNC_TABLE_SPECS.map((s) => [s.tableName, s]));
@@ -1087,9 +1234,8 @@ export async function runSqliteToPostgresSync(opts: SyncRunOptions): Promise<Syn
         continue;
       }
 
-      // Fetch candidate rows from SQLite (incremental when cursor exists and pg has matching/non-empty rows)
+      // Stream candidate rows from SQLite in bounded pages so huge tables (e.g. 423k+ floorsheet contracts) never OOM small containers
       const colSelect = spec.columns.map((c) => `"${c.name}"`).join(', ');
-      let rows: DbRow[] = [];
       const useIncrementalCursor =
         mode === 'incremental' &&
         spec.incrementalColumn &&
@@ -1097,77 +1243,112 @@ export async function runSqliteToPostgresSync(opts: SyncRunOptions): Promise<Syn
         watermark.last_cursor &&
         pgCountBefore >= watermark.postgres_row_count;
 
-      if (useIncrementalCursor && spec.incrementalColumn && watermark?.last_cursor) {
-        rows = opts.sqliteDb.query<DbRow>(
-          `SELECT ${colSelect} FROM "${table}" WHERE "${spec.incrementalColumn}" >= ? ${spec.orderBy ? `ORDER BY ${spec.orderBy}` : ''}`,
-          [watermark.last_cursor]
-        );
-      } else {
-        rows = opts.sqliteDb.query<DbRow>(
-          `SELECT ${colSelect} FROM "${table}" ${spec.orderBy ? `ORDER BY ${spec.orderBy}` : ''}`
-        );
-      }
+      const pageSize = Math.max(batchSize * 4, 2000);
+      const whereClause =
+        useIncrementalCursor && spec.incrementalColumn && watermark?.last_cursor
+          ? `WHERE "${spec.incrementalColumn}" >= ?`
+          : '';
+      const baseParams: DbPrimitive[] =
+        useIncrementalCursor && spec.incrementalColumn && watermark?.last_cursor
+          ? [watermark.last_cursor]
+          : [];
+      const orderClause = spec.orderBy ? `ORDER BY ${spec.orderBy}` : '';
 
-      // If parent FK table in PG needs symbols pre-populated before daily_prices / indicators:
-      if (table === 'daily_prices' || table === 'daily_symbol_indicators') {
-        const syms = Array.from(new Set(rows.map((r) => String(r.symbol || '').trim()).filter(Boolean)));
-        if (syms.length > 0) {
-          const nowIso = new Date().toISOString();
-          for (let i = 0; i < syms.length; i += 250) {
-            const chunk = syms.slice(i, i + 250);
-            const placeholders = chunk.map((_, idx) => `($${idx * 2 + 1}, $${idx * 2 + 1}, 'Other', 1, $${idx * 2 + 2})`).join(', ');
-            const params: unknown[] = [];
-            for (const sym of chunk) {
-              params.push(sym, nowIso);
-            }
-            await opts.pg.query(
-              `INSERT INTO "symbols" ("symbol", "name", "sector", "is_equity", "updated_at") VALUES ${placeholders} ON CONFLICT ("symbol") DO NOTHING`,
-              params
-            );
-          }
-        }
-      }
-
-      if (table === 'fundamental_statements') {
-        const syms = Array.from(new Set(rows.map((r) => String(r.symbol || '').trim()).filter(Boolean)));
-        if (syms.length > 0) {
-          const nowIso = new Date().toISOString();
-          for (let i = 0; i < syms.length; i += 200) {
-            const chunk = syms.slice(i, i + 200);
-            const placeholders = chunk.map((_, idx) => `($${idx * 2 + 1}, $${idx * 2 + 1}, 'Other', 'Other', $${idx * 2 + 2}, '{}')`).join(', ');
-            const params: unknown[] = [];
-            for (const sym of chunk) params.push(sym, nowIso);
-            await opts.pg.query(
-              `INSERT INTO "fundamental_ledgers" ("symbol", "company_name", "sector", "sector_group", "updated_at", "official_sources_json") VALUES ${placeholders} ON CONFLICT ("symbol") DO NOTHING`,
-              params
-            );
-          }
-        }
-      }
-
+      const seenParentSymbols = new Set<string>();
       let maxCursor: string | null = watermark?.last_cursor ?? null;
-      for (let i = 0; i < rows.length; i += batchSize) {
-        const chunk = rows.slice(i, i + batchSize);
-        const sql = buildPgBatchUpsertSql(spec, chunk.length);
-        const params: unknown[] = [];
-        for (const row of chunk) {
-          rowsValidated++;
-          for (const col of spec.columns) {
-            params.push(coercePgValue(row[col.name], col.kind));
-          }
-          if (spec.incrementalColumn && row[spec.incrementalColumn] !== null && row[spec.incrementalColumn] !== undefined) {
-            const cVal = String(row[spec.incrementalColumn]);
-            if (!maxCursor || cVal > maxCursor) maxCursor = cVal;
+      let processedRows = 0;
+      let offset = 0;
+
+      while (true) {
+        const rows = opts.sqliteDb.query<DbRow>(
+          `SELECT ${colSelect} FROM "${table}" ${whereClause} ${orderClause} LIMIT ? OFFSET ?`,
+          [...baseParams, pageSize, offset]
+        );
+        if (rows.length === 0) break;
+        offset += rows.length;
+        processedRows += rows.length;
+
+        // If parent FK table in PG needs symbols pre-populated before daily_prices / indicators:
+        if (table === 'daily_prices' || table === 'daily_symbol_indicators') {
+          const syms = Array.from(
+            new Set(
+              rows
+                .map((r) => String(r.symbol || '').trim())
+                .filter((s) => s && !seenParentSymbols.has(s))
+            )
+          );
+          if (syms.length > 0) {
+            syms.forEach((s) => seenParentSymbols.add(s));
+            const nowIso = new Date().toISOString();
+            for (let i = 0; i < syms.length; i += 250) {
+              const chunk = syms.slice(i, i + 250);
+              const placeholders = chunk
+                .map((_, idx) => `($${idx * 2 + 1}, $${idx * 2 + 1}, 'Other', 1, $${idx * 2 + 2})`)
+                .join(', ');
+              const params: unknown[] = [];
+              for (const sym of chunk) params.push(sym, nowIso);
+              await opts.pg.query(
+                `INSERT INTO "symbols" ("symbol", "name", "sector", "is_equity", "updated_at") VALUES ${placeholders} ON CONFLICT ("symbol") DO NOTHING`,
+                params
+              );
+            }
           }
         }
-        await opts.pg.query(sql, params);
-        rowsUpserted += chunk.length;
+
+        if (table === 'fundamental_statements') {
+          const syms = Array.from(
+            new Set(
+              rows
+                .map((r) => String(r.symbol || '').trim())
+                .filter((s) => s && !seenParentSymbols.has(s))
+            )
+          );
+          if (syms.length > 0) {
+            syms.forEach((s) => seenParentSymbols.add(s));
+            const nowIso = new Date().toISOString();
+            for (let i = 0; i < syms.length; i += 200) {
+              const chunk = syms.slice(i, i + 200);
+              const placeholders = chunk
+                .map((_, idx) => `($${idx * 2 + 1}, $${idx * 2 + 1}, 'Other', 'Other', $${idx * 2 + 2}, '{}')`)
+                .join(', ');
+              const params: unknown[] = [];
+              for (const sym of chunk) params.push(sym, nowIso);
+              await opts.pg.query(
+                `INSERT INTO "fundamental_ledgers" ("symbol", "company_name", "sector", "sector_group", "updated_at", "official_sources_json") VALUES ${placeholders} ON CONFLICT ("symbol") DO NOTHING`,
+                params
+              );
+            }
+          }
+        }
+
+        for (let i = 0; i < rows.length; i += batchSize) {
+          const chunk = rows.slice(i, i + batchSize);
+          const sql = buildPgBatchUpsertSql(spec, chunk.length);
+          const params: unknown[] = [];
+          for (const row of chunk) {
+            rowsValidated++;
+            for (const col of spec.columns) {
+              params.push(coercePgValue(row[col.name], col.kind));
+            }
+            if (spec.incrementalColumn && row[spec.incrementalColumn] !== null && row[spec.incrementalColumn] !== undefined) {
+              const cVal = String(row[spec.incrementalColumn]);
+              if (!maxCursor || cVal > maxCursor) maxCursor = cVal;
+            }
+          }
+          await opts.pg.query(sql, params);
+          rowsUpserted += chunk.length;
+        }
+
+        if (rows.length < pageSize) break;
       }
 
-      if (table === 'paper_equity_history' && rows.length > 0) {
+      if (
+        processedRows > 0 &&
+        (table === 'paper_equity_history' || table === 'strategy_auto_runs' || table === 'margin_collection_logs')
+      ) {
         await opts.pg
           .query(
-            `SELECT setval(pg_get_serial_sequence('paper_equity_history', 'id'), COALESCE((SELECT MAX(id) FROM paper_equity_history), 1))`
+            `SELECT setval(pg_get_serial_sequence('${table}', 'id'), COALESCE((SELECT MAX(id) FROM "${table}"), 1))`
           )
           .catch(() => {});
       }
@@ -1177,7 +1358,7 @@ export async function runSqliteToPostgresSync(opts: SyncRunOptions): Promise<Syn
         const pgCntRes = await opts.pg.query<{ cnt: string | number }>(`SELECT COUNT(*) AS cnt FROM "${table}"`);
         pgCountAfter = Number(pgCntRes.rows[0]?.cnt ?? pgCountBefore);
       } catch {
-        pgCountAfter = pgCountBefore + rows.length;
+        pgCountAfter = pgCountBefore + processedRows;
       }
 
       upsertSqliteWatermark(opts.sqliteDb, {
@@ -1197,7 +1378,7 @@ export async function runSqliteToPostgresSync(opts: SyncRunOptions): Promise<Syn
         sqliteCount,
         postgresCountBefore: pgCountBefore,
         postgresCountAfter: pgCountAfter,
-        rowsProcessed: rows.length,
+        rowsProcessed: processedRows,
       });
       tablesCompleted++;
     } catch (err) {
