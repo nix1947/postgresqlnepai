@@ -1528,20 +1528,23 @@ export async function verifyPostgresParity(
 
     let sampleMismatch: string | undefined;
     if (sqCount > 0 && spec.sampleKeyCol && spec.sampleValueCols && spec.sampleValueCols.length > 0) {
+      const matchCols = spec.conflictCols.length > 0 ? spec.conflictCols : [spec.sampleKeyCol];
       const sqSample = sqliteDb.get<DbRow>(
-        `SELECT "${spec.sampleKeyCol}", ${spec.sampleValueCols.map((c) => `"${c}"`).join(', ')}
-         FROM "${spec.tableName}" ORDER BY "${spec.sampleKeyCol}" DESC LIMIT 1`
+        `SELECT ${matchCols.map((c) => `"${c}"`).join(', ')}, ${spec.sampleValueCols.map((c) => `"${c}"`).join(', ')}
+         FROM "${spec.tableName}" ORDER BY ${matchCols.map((c) => `"${c}" DESC`).join(', ')} LIMIT 1`
       );
-      if (sqSample && sqSample[spec.sampleKeyCol] !== undefined) {
-        const keyVal = sqSample[spec.sampleKeyCol];
+      if (sqSample && matchCols.every((c) => sqSample[c] !== undefined)) {
+        const whereSql = matchCols.map((c, idx) => `"${c}" = $${idx + 1}`).join(' AND ');
+        const whereParams = matchCols.map((c) => sqSample[c]);
         const pgSampleRes = await pg.query<Record<string, unknown>>(
           `SELECT ${spec.sampleValueCols.map((c) => `"${c}"`).join(', ')}
-           FROM "${spec.tableName}" WHERE "${spec.sampleKeyCol}" = $1 LIMIT 1`,
-          [keyVal]
+           FROM "${spec.tableName}" WHERE ${whereSql} LIMIT 1`,
+          whereParams
         );
+        const keyLabel = matchCols.map((c) => `${c}=${String(sqSample[c])}`).join(', ');
         const pgSample = pgSampleRes.rows[0];
         if (!pgSample) {
-          sampleMismatch = `Missing sample key ${String(keyVal)} in PostgreSQL`;
+          sampleMismatch = `Missing sample key (${keyLabel}) in PostgreSQL`;
         } else {
           for (const vCol of spec.sampleValueCols) {
             const a = sqSample[vCol];
@@ -1550,7 +1553,7 @@ export async function verifyPostgresParity(
               const na = Number(a);
               const nb = Number(b);
               if (Number.isFinite(na) && Number.isFinite(nb) && Math.abs(na - nb) > 0.01) {
-                sampleMismatch = `Value mismatch for ${vCol} on ${String(keyVal)}: sqlite=${na}, pg=${nb}`;
+                sampleMismatch = `Value mismatch for ${vCol} on (${keyLabel}): sqlite=${na}, pg=${nb}`;
                 break;
               }
             }
