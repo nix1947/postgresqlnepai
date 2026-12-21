@@ -9,6 +9,12 @@ import { dispatchGitHubWorkflow, getGitHubAccount, pushProjectToGitHub } from '.
 import { closeAllAppDbs, getAppDb } from './server/db/bootstrap.ts';
 import { getDatabaseEngineMode, getPgPool, isPostgresConfigured } from './server/db/postgresClient.ts';
 import {
+  ALLOWED_DIAGNOSTIC_TESTS,
+  runPrismaDiagnostics,
+  runPrismaTestQuery,
+  type PrismaDiagnosticTestId,
+} from './server/db/prismaDiagnostics.ts';
+import {
   bootstrapPostgresRuntimeIfConfigured,
   getPostgresBridgeStatus,
   pullPostgresUpdatesToSqlite,
@@ -7874,6 +7880,41 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to inspect database sync status',
+      });
+    }
+  });
+
+  app.get('/api/db/prisma-diagnostics', async (_req, res) => {
+    try {
+      const report = await runPrismaDiagnostics(appDb);
+      res.json({
+        ...report,
+        availableTests: ALLOWED_DIAGNOSTIC_TESTS,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to run Prisma diagnostics',
+      });
+    }
+  });
+
+  app.post('/api/db/prisma-test-query', async (req, res) => {
+    const requestedId = String(req.body?.testId || '').trim() as PrismaDiagnosticTestId;
+    const isAllowed = ALLOWED_DIAGNOSTIC_TESTS.some((t) => t.id === requestedId);
+    if (!isAllowed) {
+      res.status(400).json({
+        ok: false,
+        error: `Unsupported test query. Allowed: ${ALLOWED_DIAGNOSTIC_TESTS.map((t) => t.id).join(', ')}`,
+      });
+      return;
+    }
+    try {
+      const result = await runPrismaTestQuery(requestedId);
+      res.status(result.ok ? 200 : 503).json(result);
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Test query execution failed',
       });
     }
   });

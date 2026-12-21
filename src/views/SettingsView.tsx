@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, RotateCcw, Sliders } from 'lucide-react';
+import { PrismaDiagnosticsCard } from '../components/settings/PrismaDiagnosticsCard';
 import {
   DEFAULT_TRADING_SETTINGS,
   LOOKBACK_PRESETS,
@@ -301,6 +302,9 @@ export const SettingsView: React.FC = () => {
           </label>
         </div>
       </section>
+
+      {/* PostgreSQL & Prisma Diagnostics Section */}
+      <PrismaDiagnosticsCard />
     </div>
   );
 };
