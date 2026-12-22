@@ -7,6 +7,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import type { SmartBrokerLeaderboardResponse } from '../../types/smartBrokerGuard';
+import { WatchlistStarButton } from '../common/WatchlistStarButton';
 
 interface SmartBrokerLeaderboardPanelProps {
   onSelectSymbol: (symbol: string, date?: string) => void;
@@ -105,13 +106,21 @@ export const SmartBrokerLeaderboardPanel: React.FC<SmartBrokerLeaderboardPanelPr
               </div>
               <div className="divide-y divide-slate-100 dark:divide-slate-800 font-mono tabular-nums text-[11px]">
                 {data.topWashRiskSymbols.slice(0, 8).map((s) => (
-                  <button
+                  <div
                     key={s.symbol}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onSelectSymbol(s.symbol, data.asOfDate ?? undefined)}
-                    className="w-full py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 px-1 rounded"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectSymbol(s.symbol, data.asOfDate ?? undefined);
+                      }
+                    }}
+                    className="w-full py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 px-1 rounded cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <WatchlistStarButton symbol={s.symbol} size="xs" />
                       <span className="font-semibold text-slate-900 dark:text-slate-100">{s.symbol}</span>
                       <span className="text-[10px] text-slate-500 truncate">
                         {s.topRingLabel ?? 'Mixed loops'}
@@ -133,7 +142,7 @@ export const SmartBrokerLeaderboardPanel: React.FC<SmartBrokerLeaderboardPanelPr
                         {s.totalCircularPct.toFixed(1)}%
                       </span>
                     </div>
-                  </button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -146,13 +155,21 @@ export const SmartBrokerLeaderboardPanel: React.FC<SmartBrokerLeaderboardPanelPr
               </div>
               <div className="divide-y divide-slate-100 dark:divide-slate-800 font-mono tabular-nums text-[11px]">
                 {data.topSmartAccumSymbols.slice(0, 8).map((s) => (
-                  <button
+                  <div
                     key={s.symbol}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onSelectSymbol(s.symbol, data.asOfDate ?? undefined)}
-                    className="w-full py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 px-1 rounded"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectSymbol(s.symbol, data.asOfDate ?? undefined);
+                      }
+                    }}
+                    className="w-full py-1.5 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 px-1 rounded cursor-pointer"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <WatchlistStarButton symbol={s.symbol} size="xs" />
                       <span className="font-semibold text-slate-900 dark:text-slate-100">{s.symbol}</span>
                       <span className="font-sans text-[10px] text-slate-500 truncate">
                         {s.divergenceLabel}
@@ -168,7 +185,7 @@ export const SmartBrokerLeaderboardPanel: React.FC<SmartBrokerLeaderboardPanelPr
                         +{s.smartNetValueCr.toFixed(2)}Cr
                       </span>
                     </div>
-                  </button>
+                  </div>
                 ))}
               </div>
             </div>

@@ -18,6 +18,7 @@ import {
 } from '../components/edgeRisk/PositionSizerPanel';
 import { LearnTermsAndSimPanel } from '../components/edgeRisk/LearnTermsAndSimPanel';
 import { EDGE_RISK_GLOSSARY } from '../data/edgeRiskGlossary';
+import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
 
 type LabSubTab = 'sizer' | 'journal' | 'learn';
 
@@ -885,17 +886,20 @@ export const EdgeRiskLabView: React.FC<EdgeRiskLabViewProps> = ({ onInspectSymbo
                             className="border-b border-slate-100 dark:border-slate-800/70"
                           >
                             <td className="py-2 pr-2 font-semibold">
-                              {onInspectSymbol ? (
-                                <button
-                                  type="button"
-                                  onClick={() => onInspectSymbol(t.symbol)}
-                                  className="text-blue-600 dark:text-blue-400 hover:underline"
-                                >
-                                  {t.symbol}
-                                </button>
-                              ) : (
-                                t.symbol
-                              )}
+                              <span className="inline-flex items-center gap-1">
+                                <WatchlistStarButton symbol={t.symbol} size="xs" />
+                                {onInspectSymbol ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => onInspectSymbol(t.symbol)}
+                                    className="text-blue-600 dark:text-blue-400 hover:underline"
+                                  >
+                                    {t.symbol}
+                                  </button>
+                                ) : (
+                                  t.symbol
+                                )}
+                              </span>
                             </td>
                             <td className="py-2 px-2">
                               <span

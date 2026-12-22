@@ -21,6 +21,7 @@ import type {
   MarginSummaryReport,
   MarginSymbolHistoryPoint,
 } from '../../server/margin/marginTradeService';
+import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
 
 interface MarginTradesViewProps {
   onInspectSymbol: (symbol: string) => void;
@@ -1056,6 +1057,7 @@ export function MarginTradesView({
 
                 {/* Actions */}
                 <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <WatchlistStarButton symbol={selectedStock.symbol} size="sm" showLabel />
                   <button
                     onClick={() => onInspectSymbol(selectedStock.symbol)}
                     className="px-2.5 py-1.5 text-xs font-medium rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white"

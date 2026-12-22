@@ -14,6 +14,7 @@ import {
   formatNprCompact,
   tierBadgeClass,
 } from '../components/floorsheet/FloorSheetHelpers';
+import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
 
 interface FloorSheetDashboardViewProps {
   onInspectStockFloorSheet: (symbol: string, date?: string) => void;
@@ -703,7 +704,10 @@ export const FloorSheetDashboardView: React.FC<FloorSheetDashboardViewProps> = (
                               className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
                             >
                               <td className="py-2 pr-2 font-semibold text-indigo-600 dark:text-indigo-400">
-                                {s.symbol}
+                                <span className="inline-flex items-center gap-1">
+                                  <WatchlistStarButton symbol={s.symbol} size="xs" />
+                                  {s.symbol}
+                                </span>
                               </td>
                               <td className="py-2 px-2 text-right tabular-nums font-medium text-amber-600 dark:text-amber-400">
                                 {formatNprCompact(s.matchingStats?.selfMatchValue ?? 0)}
@@ -859,7 +863,10 @@ export const FloorSheetDashboardView: React.FC<FloorSheetDashboardViewProps> = (
                               className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
                             >
                               <td className="py-2 pr-2 font-semibold text-indigo-600 dark:text-indigo-400">
-                                {s.symbol}
+                                <span className="inline-flex items-center gap-1">
+                                  <WatchlistStarButton symbol={s.symbol} size="xs" />
+                                  {s.symbol}
+                                </span>
                               </td>
                               <td className="py-2 px-2 text-right tabular-nums text-slate-700 dark:text-slate-300">
                                 {formatNprCompact(s.totalValue)}
@@ -913,7 +920,10 @@ export const FloorSheetDashboardView: React.FC<FloorSheetDashboardViewProps> = (
                               className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
                             >
                               <td className="py-2 pr-2 font-semibold text-indigo-600 dark:text-indigo-400">
-                                {s.symbol}
+                                <span className="inline-flex items-center gap-1">
+                                  <WatchlistStarButton symbol={s.symbol} size="xs" />
+                                  {s.symbol}
+                                </span>
                               </td>
                               <td className="py-2 px-2 text-right tabular-nums text-slate-700 dark:text-slate-300">
                                 {formatNprCompact(s.totalValue)}
@@ -1197,13 +1207,16 @@ export const FloorSheetDashboardView: React.FC<FloorSheetDashboardViewProps> = (
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
                     >
                       <td className="py-2 pr-2">
-                        <button
-                          type="button"
-                          onClick={() => onInspectStockFloorSheet(s.symbol, selectedDate)}
-                          className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
-                        >
-                          {s.symbol}
-                        </button>
+                        <span className="inline-flex items-center gap-1">
+                          <WatchlistStarButton symbol={s.symbol} size="xs" />
+                          <button
+                            type="button"
+                            onClick={() => onInspectStockFloorSheet(s.symbol, selectedDate)}
+                            className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                          >
+                            {s.symbol}
+                          </button>
+                        </span>
                       </td>
                       <td className="py-2 px-2 text-slate-600 dark:text-slate-400">
                         {s.sector}

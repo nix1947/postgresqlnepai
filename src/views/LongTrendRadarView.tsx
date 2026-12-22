@@ -20,6 +20,7 @@ import type {
 } from '../../server/tradeDesk/longTrendEngine';
 import { computeRiskPositionSize } from '../utils/paperAnalytics';
 import { calcNepseBuyCost, calcNepseSellProceeds } from '../utils/nepseFees';
+import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
 
 interface LongTrendReportWithMeta extends LongTrendReport {
   filteredCount?: number;
@@ -964,7 +965,8 @@ export const LongTrendRadarView: React.FC<LongTrendRadarViewProps> = ({
                       }`}
                     >
                       <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1">
+                          <WatchlistStarButton symbol={c.symbol} size="xs" />
                           <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
                             {c.symbol}
                           </span>
@@ -1315,6 +1317,7 @@ export const LongTrendRadarView: React.FC<LongTrendRadarViewProps> = ({
                   <Bell className="w-3.5 h-3.5" />
                   Alert
                 </button>
+                <WatchlistStarButton symbol={selectedCandidate.symbol} size="sm" showLabel />
                 <button
                   type="button"
                   onClick={() => onInspectSymbol(selectedCandidate.symbol)}

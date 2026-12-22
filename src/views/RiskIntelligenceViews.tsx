@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { InfoTip } from '../components/InfoTip';
 import { useTradingSettings } from '../hooks/useTradingSettings';
+import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
 import type {
   CohortAuditResponse,
   CompositeDoNotBuyResponse,
@@ -294,6 +295,7 @@ export const FundamentallyRiskyView: React.FC<SharedRiskViewProps> = ({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
+                    <WatchlistStarButton symbol={row.symbol} size="sm" />
                     <button
                       type="button"
                       onClick={() => onInspectSymbol(row.symbol)}
@@ -582,14 +584,17 @@ export const TechnicallyRiskyView: React.FC<SharedRiskViewProps> = ({
                   <React.Fragment key={r.symbol}>
                     <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                       <td className="px-4 py-3">
-                        <button
-                          type="button"
-                          onClick={() => onInspectSymbol(r.symbol)}
-                          className="font-bold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
-                        >
-                          <span>{r.symbol}</span>
-                          <ArrowUpRight className="w-3 h-3" />
-                        </button>
+                        <div className="flex items-center gap-1">
+                          <WatchlistStarButton symbol={r.symbol} size="xs" />
+                          <button
+                            type="button"
+                            onClick={() => onInspectSymbol(r.symbol)}
+                            className="font-bold text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center gap-1"
+                          >
+                            <span>{r.symbol}</span>
+                            <ArrowUpRight className="w-3 h-3" />
+                          </button>
+                        </div>
                         <div className="text-[11px] text-slate-400 truncate max-w-[160px]">
                           {r.sector}
                         </div>
@@ -838,6 +843,7 @@ export const CompositeDoNotBuyView: React.FC<SharedRiskViewProps> = ({
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
+                    <WatchlistStarButton symbol={row.symbol} size="sm" />
                     <button
                       type="button"
                       onClick={() => onInspectSymbol(row.symbol)}
@@ -1166,7 +1172,8 @@ export const MarketOpportunityVsRiskView: React.FC<SharedRiskViewProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <WatchlistStarButton symbol={row.symbol} size="xs" />
                           <button
                             type="button"
                             onClick={() => onInspectSymbol(row.symbol)}
@@ -1256,7 +1263,8 @@ export const MarketOpportunityVsRiskView: React.FC<SharedRiskViewProps> = ({
                     className="border border-amber-200 dark:border-amber-900/60 rounded-lg bg-white dark:bg-slate-900 p-4 space-y-2 text-xs"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <WatchlistStarButton symbol={row.symbol} size="xs" />
                         <button
                           type="button"
                           onClick={() => onInspectSymbol(row.symbol)}

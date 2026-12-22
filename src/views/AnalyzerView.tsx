@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { AnalyzerChart, type AnalyzerChartHandle } from '../components/analyzer/AnalyzerChart';
 import { NepseTradePlanner } from '../components/NepseTradePlanner';
+import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
 import type {
   AnalyzerBacktestSummary,
   AnalyzerGrade,
@@ -979,7 +980,8 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
               <div className="xl:col-span-8 space-y-4">
                 <div className="rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2">
+                      <WatchlistStarButton symbol={analysis.symbol} size="md" />
                       <h2 className="text-base font-bold font-mono text-slate-900 dark:text-slate-100">
                         {analysis.symbol}
                       </h2>

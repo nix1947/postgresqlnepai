@@ -20,6 +20,7 @@ import type {
   TradeDeskRecommendation,
 } from '../../types/tradeDesk';
 import { SmartBrokerTrapCard } from './SmartBrokerTrapCard';
+import { WatchlistStarButton } from '../common/WatchlistStarButton';
 
 interface StockDecisionDashboardSectionProps {
   recommendation: TradeDeskRecommendation;
@@ -462,8 +463,9 @@ export const StockDecisionDashboardSection: React.FC<StockDecisionDashboardSecti
               </span>
             </div>
 
-            <div className="text-slate-700 dark:text-slate-300">
-              <span className="font-sans text-slate-500 dark:text-slate-400 mr-1">
+            <div className="text-slate-700 dark:text-slate-300 inline-flex items-center gap-1">
+              <WatchlistStarButton symbol={recommendation.symbol} size="xs" />
+              <span className="font-sans text-slate-500 dark:text-slate-400 mr-0.5">
                 {recommendation.symbol} History:
               </span>
               {activeSymbolBt.totalTrades > 0 ? (

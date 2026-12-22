@@ -42,6 +42,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Sun,
   TrendingUp,
   X,
@@ -177,8 +178,13 @@ const EdgeRiskLabView = lazyWithRetry(() =>
   import('./views/EdgeRiskLabView').then((m) => ({ default: m.EdgeRiskLabView }))
 );
 
+const WatchlistChartView = lazyWithRetry(() =>
+  import('./views/WatchlistChartView').then((m) => ({ default: m.WatchlistChartView }))
+);
+
 type NavTab =
   | 'today'
+  | 'watchlist'
   | 'stock-terminal'
   | 'pro-alpha'
   | 'pattern-finder'
@@ -250,6 +256,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
     label: 'Command & Execution',
     items: [
       { id: 'today', label: 'Today Briefing', icon: Home },
+      { id: 'watchlist', label: 'Watchlist & Charts', icon: Star },
       { id: 'stock-terminal', label: 'Stock 360 Terminal', icon: Compass },
       { id: 'pro-alpha', label: 'Pro Alpha Desk', icon: Crosshair },
       { id: 'pattern-finder', label: 'Pattern Finder & Paper', icon: CandlestickChart },
@@ -1083,7 +1090,12 @@ export default function App() {
                           }`}
                         >
                           <Icon className="w-4 h-4 shrink-0" />
-                          <span className="truncate">{item.label}</span>
+                          <span className="truncate flex-1 text-left">{item.label}</span>
+                          {item.id === 'watchlist' && watchlist.length > 0 && (
+                            <span className="font-mono text-[10px] font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                              {watchlist.length}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -1477,6 +1489,15 @@ export default function App() {
                   onOpenCompareDrawer={() => setCompareOpen(true)}
                   onOpenGuide={() => openGuide(0)}
                   onAskAiAgents={inspectInAiAgents}
+                />
+              )}
+              {activeTab === 'watchlist' && (
+                <WatchlistChartView
+                  allSymbols={allSymbols}
+                  darkMode={darkMode}
+                  onInspectInAnalyzer={inspectInAnalyzer}
+                  onInspectSymbol={inspectInTerminal}
+                  onInspectStockFloorSheet={inspectStockFloorSheet}
                 />
               )}
               {activeTab === 'stock-terminal' && (

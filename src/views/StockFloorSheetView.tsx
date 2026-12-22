@@ -9,6 +9,7 @@ import {
   FloorSheetToolbar,
   formatNprCompact,
 } from '../components/floorsheet/FloorSheetHelpers';
+import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
 
 interface StockFloorSheetViewProps {
   initialSymbol?: string | null;
@@ -303,6 +304,7 @@ export const StockFloorSheetView: React.FC<StockFloorSheetViewProps> = ({
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2">
+                <WatchlistStarButton symbol={st.symbol} size="md" />
                 <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
                   {st.symbol}
                 </h2>

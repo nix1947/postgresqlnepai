@@ -55,6 +55,7 @@ interface AnalyzerChartProps {
   themeMode?: 'dark' | 'light';
   indicatorToggles?: TechnicalIndicatorToggles;
   indicatorData?: TechnicalIndicatorBundle | null;
+  height?: number;
 }
 
 interface PrimitiveState {
@@ -683,7 +684,7 @@ function buildChartMarkers(
 }
 
 export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>(
-  ({ data, overlays, selectedSetup, themeMode, indicatorToggles, indicatorData }, ref) => {
+  ({ data, overlays, selectedSetup, themeMode, indicatorToggles, indicatorData, height = 500 }, ref) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const rsiContainerRef = useRef<HTMLDivElement | null>(null);
     const macdContainerRef = useRef<HTMLDivElement | null>(null);
@@ -785,7 +786,7 @@ export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>
           timeVisible: false,
           rightOffset: 10,
         },
-        height: 500,
+        height,
       });
 
       const candleSeries = chart.addSeries(CandlestickSeries, {
@@ -910,6 +911,11 @@ export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    useEffect(() => {
+      if (!chartRef.current) return;
+      chartRef.current.applyOptions({ height });
+    }, [height]);
 
     useEffect(() => {
       if (!chartRef.current) return;

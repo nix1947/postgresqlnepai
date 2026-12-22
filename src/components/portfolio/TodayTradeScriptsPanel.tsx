@@ -39,6 +39,7 @@ import { PatternSetupCardVisual } from './PatternSetupCardVisual';
 import { StockDecisionDashboardSection } from './StockDecisionDashboardSection';
 import { StrategyAutoLabPanel } from './StrategyAutoLabPanel';
 import { CoachPicksPanel } from './CoachPicksPanel';
+import { WatchlistStarButton } from '../common/WatchlistStarButton';
 import type { AutoLabPlanId, AutoLabReportResponse } from '../../types/strategyAutoLab';
 
 interface TodayTradeScriptsPanelProps {
@@ -1490,7 +1491,8 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <div className="flex items-baseline gap-1.5">
+                              <div className="flex items-center gap-1">
+                                <WatchlistStarButton symbol={rec.symbol} size="xs" />
                                 <button
                                   type="button"
                                   onClick={() => onInspectSymbol(rec.symbol)}
@@ -1541,14 +1543,22 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
                       {recentRetestWatch.slice(0, 4).map((w) => (
-                        <button
+                        <div
                           key={`retest-${w.symbol}`}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => onInspectSymbol(w.symbol)}
-                          className="text-left rounded border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-400 dark:hover:border-blue-500 px-2.5 py-1.5 transition-colors"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              onInspectSymbol(w.symbol);
+                            }
+                          }}
+                          className="cursor-pointer text-left rounded border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-400 dark:hover:border-blue-500 px-2.5 py-1.5 transition-colors"
                         >
-                          <div className="flex items-baseline justify-between gap-1">
-                            <span className="font-sans font-bold text-slate-900 dark:text-slate-100">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="inline-flex items-center gap-0.5 font-sans font-bold text-slate-900 dark:text-slate-100">
+                              <WatchlistStarButton symbol={w.symbol} size="xs" />
                               {w.symbol}
                             </span>
                             <span className="font-sans text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
@@ -1561,7 +1571,7 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                           <div className="text-[10px] text-slate-700 dark:text-slate-300">
                             Rs {w.currentClose.toFixed(1)} · {w.distFromHighPct.toFixed(1)}% vs hi
                           </div>
-                        </button>
+                        </div>
                       ))}
                     </div>
                   </div>
@@ -2465,6 +2475,7 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                         <div className="space-y-1 min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                             <span className="font-mono text-xs text-slate-400">0{idx + 1}.</span>
+                            <WatchlistStarButton symbol={rec.symbol} size="sm" />
                             <button
                               type="button"
                               onClick={() => onInspectSymbol(rec.symbol)}
@@ -3416,7 +3427,8 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                       className="border border-emerald-300/80 dark:border-emerald-800 rounded-md bg-white dark:bg-slate-900 p-3 text-xs space-y-1.5"
                     >
                       <div className="flex items-baseline justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1">
+                          <WatchlistStarButton symbol={rec.symbol} size="xs" />
                           <button
                             type="button"
                             onClick={() => onInspectSymbol(rec.symbol)}
@@ -3557,8 +3569,9 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                       <React.Fragment key={`${activeScannerId}-${rec.symbol}`}>
                         <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-top">
                           <td className="py-2.5 px-3">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1">
                               <span className="font-mono text-[10px] font-bold text-slate-400">#{idx + 1}</span>
+                              <WatchlistStarButton symbol={rec.symbol} size="xs" />
                               <button
                                 type="button"
                                 onClick={() => onInspectSymbol(rec.symbol)}
@@ -3746,14 +3759,17 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
             </div>
             {trendRadar.stealthLeader ? (
               <>
-                <div className="mt-1 flex items-baseline justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onInspectSymbol(trendRadar.stealthLeader!.symbol)}
-                    className="font-mono font-bold text-base text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    {trendRadar.stealthLeader.symbol}
-                  </button>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <WatchlistStarButton symbol={trendRadar.stealthLeader.symbol} size="xs" />
+                    <button
+                      type="button"
+                      onClick={() => onInspectSymbol(trendRadar.stealthLeader!.symbol)}
+                      className="font-mono font-bold text-base text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {trendRadar.stealthLeader.symbol}
+                    </button>
+                  </div>
                   <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                     {trendRadar.stealthLeader.trendSignals?.windowNetAccCr !== null &&
                     trendRadar.stealthLeader.trendSignals?.windowNetAccCr !== undefined
@@ -3778,14 +3794,17 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
             </div>
             {trendRadar.incrementalClimber ? (
               <>
-                <div className="mt-1 flex items-baseline justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onInspectSymbol(trendRadar.incrementalClimber!.symbol)}
-                    className="font-mono font-bold text-base text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    {trendRadar.incrementalClimber.symbol}
-                  </button>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <WatchlistStarButton symbol={trendRadar.incrementalClimber.symbol} size="xs" />
+                    <button
+                      type="button"
+                      onClick={() => onInspectSymbol(trendRadar.incrementalClimber!.symbol)}
+                      className="font-mono font-bold text-base text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {trendRadar.incrementalClimber.symbol}
+                    </button>
+                  </div>
                   <span className="font-mono font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
                     {trendRadar.incrementalClimber.trendSignals?.priceUpStreak ?? 0}D↑ · Turn{' '}
                     {fmtPct(trendRadar.incrementalClimber.trendSignals?.turnoverTrendPct, 0)}
@@ -3809,14 +3828,17 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
             </div>
             {trendRadar.vwapMagnet ? (
               <>
-                <div className="mt-1 flex items-baseline justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onInspectSymbol(trendRadar.vwapMagnet!.symbol)}
-                    className="font-mono font-bold text-base text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    {trendRadar.vwapMagnet.symbol}
-                  </button>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <WatchlistStarButton symbol={trendRadar.vwapMagnet.symbol} size="xs" />
+                    <button
+                      type="button"
+                      onClick={() => onInspectSymbol(trendRadar.vwapMagnet!.symbol)}
+                      className="font-mono font-bold text-base text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      {trendRadar.vwapMagnet.symbol}
+                    </button>
+                  </div>
                   <span className="font-mono font-bold tabular-nums text-amber-600 dark:text-amber-400">
                     {fmtPct(trendRadar.vwapMagnet.trendSignals?.vwapSpreadPct)} vs VWAP
                   </span>
@@ -3838,14 +3860,17 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
             </div>
             {trendRadar.topSellDistribution ? (
               <>
-                <div className="mt-1 flex items-baseline justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => onInspectSymbol(trendRadar.topSellDistribution!.symbol)}
-                    className="font-mono font-bold text-base text-rose-600 dark:text-rose-400 hover:underline"
-                  >
-                    {trendRadar.topSellDistribution.symbol}
-                  </button>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 min-w-0">
+                    <WatchlistStarButton symbol={trendRadar.topSellDistribution.symbol} size="xs" />
+                    <button
+                      type="button"
+                      onClick={() => onInspectSymbol(trendRadar.topSellDistribution!.symbol)}
+                      className="font-mono font-bold text-base text-rose-600 dark:text-rose-400 hover:underline"
+                    >
+                      {trendRadar.topSellDistribution.symbol}
+                    </button>
+                  </div>
                   <span className="font-mono font-bold tabular-nums text-rose-600 dark:text-rose-400">
                     Sell {trendRadar.topSellDistribution.sellScore.toFixed(0)}/100
                   </span>
@@ -3888,7 +3913,8 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                   className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs hover:bg-slate-50/60 dark:hover:bg-slate-800/30"
                 >
                   <div className="min-w-[220px] space-y-0.5">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <WatchlistStarButton symbol={adv.symbol} size="xs" />
                       <button
                         type="button"
                         onClick={() => onInspectSymbol(adv.symbol)}
@@ -4040,6 +4066,7 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                           <span className="font-mono text-[10px] font-bold text-amber-600 dark:text-amber-400">
                             #{idx + 1}
                           </span>
+                          <WatchlistStarButton symbol={rec.symbol} size="xs" />
                           <button
                             type="button"
                             onClick={() => onInspectSymbol(rec.symbol)}
@@ -4336,7 +4363,8 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                         <React.Fragment key={`${rec.methodId}-${rec.symbol}`}>
                           <tr className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 align-top">
                             <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1">
+                                <WatchlistStarButton symbol={rec.symbol} size="xs" />
                                 <button
                                   type="button"
                                   onClick={() => onInspectSymbol(rec.symbol)}
@@ -4725,7 +4753,8 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                           }`}
                         >
                           <td className="py-2.5 px-3">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <WatchlistStarButton symbol={item.symbol} size="xs" />
                               <button
                                 type="button"
                                 onClick={() => onInspectSymbol(item.symbol)}

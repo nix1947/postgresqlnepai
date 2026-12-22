@@ -21,6 +21,7 @@ import type {
   MutualFundConfluenceLabel,
   MutualFundSchemeHoldingRow,
 } from '../types/mutualFund';
+import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
 
 interface MutualFundHoldingsViewProps {
   onInspectSymbol: (symbol: string) => void;
@@ -897,7 +898,8 @@ export const MutualFundHoldingsView: React.FC<MutualFundHoldingsViewProps> = ({
                             #{idx + 1}
                           </td>
                           <td className="py-2.5 px-3">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <WatchlistStarButton symbol={row.stockSymbol} size="xs" />
                               <button
                                 type="button"
                                 onClick={() => onInspectSymbol(row.stockSymbol)}
@@ -1221,13 +1223,16 @@ export const MutualFundHoldingsView: React.FC<MutualFundHoldingsViewProps> = ({
                               className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
                             >
                               <td className="py-2 px-3">
-                                <button
-                                  type="button"
-                                  onClick={() => onInspectSymbol(row.stockSymbol)}
-                                  className="font-mono font-bold text-blue-600 dark:text-blue-400 hover:underline"
-                                >
-                                  {row.stockSymbol}
-                                </button>
+                                <div className="flex items-center gap-1">
+                                  <WatchlistStarButton symbol={row.stockSymbol} size="xs" />
+                                  <button
+                                    type="button"
+                                    onClick={() => onInspectSymbol(row.stockSymbol)}
+                                    className="font-mono font-bold text-blue-600 dark:text-blue-400 hover:underline"
+                                  >
+                                    {row.stockSymbol}
+                                  </button>
+                                </div>
                                 <div className="text-[11px] text-slate-500 truncate max-w-[210px]">
                                   {row.stockName}
                                 </div>

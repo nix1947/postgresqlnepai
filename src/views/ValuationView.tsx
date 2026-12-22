@@ -37,6 +37,7 @@ import {
   FundamentalMenuBar,
   type FundamentalMenuId,
 } from '../components/FundamentalMenuBar';
+import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
 
 interface ValuationViewProps {
   equityOnly: boolean;
@@ -682,6 +683,8 @@ export const ValuationView: React.FC<ValuationViewProps> = ({
                     <span>9-Investor Dossier</span>
                   </button>
                 )}
+
+                <WatchlistStarButton symbol={dossier.summary.symbol} size="sm" showLabel />
 
                 <button
                   type="button"
