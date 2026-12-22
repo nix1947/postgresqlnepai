@@ -48,6 +48,13 @@ export interface AnalyzerChartHandle {
   fitContent: () => void;
 }
 
+export interface AnalyzerPriceLine {
+  price: number;
+  title: string;
+  color: string;
+  style?: 'solid' | 'dashed' | 'dotted';
+}
+
 interface AnalyzerChartProps {
   data: AnalyzerResponse;
   overlays: OverlayToggleState;
@@ -56,6 +63,7 @@ interface AnalyzerChartProps {
   indicatorToggles?: TechnicalIndicatorToggles;
   indicatorData?: TechnicalIndicatorBundle | null;
   height?: number;
+  extraPriceLines?: AnalyzerPriceLine[];
 }
 
 interface PrimitiveState {
@@ -684,7 +692,19 @@ function buildChartMarkers(
 }
 
 export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>(
-  ({ data, overlays, selectedSetup, themeMode, indicatorToggles, indicatorData, height = 500 }, ref) => {
+  (
+    {
+      data,
+      overlays,
+      selectedSetup,
+      themeMode,
+      indicatorToggles,
+      indicatorData,
+      height = 500,
+      extraPriceLines,
+    },
+    ref
+  ) => {
     const containerRef = useRef<HTMLDivElement | null>(null);
     const rsiContainerRef = useRef<HTMLDivElement | null>(null);
     const macdContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1015,6 +1035,28 @@ export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>
         }
       }
 
+      if (extraPriceLines && extraPriceLines.length > 0) {
+        for (const pl of extraPriceLines) {
+          if (!Number.isFinite(pl.price) || pl.price <= 0) continue;
+          const lineStyle =
+            pl.style === 'solid'
+              ? LineStyle.Solid
+              : pl.style === 'dotted'
+                ? LineStyle.Dotted
+                : LineStyle.Dashed;
+          pivotLinesRef.current.push(
+            candleRef.current.createPriceLine({
+              price: pl.price,
+              color: pl.color,
+              lineWidth: 1,
+              lineStyle,
+              axisLabelVisible: true,
+              title: pl.title,
+            })
+          );
+        }
+      }
+
       markersPluginRef.current.setMarkers(buildChartMarkers(data, overlays));
       primitiveRef.current.updateState({
         data,
@@ -1023,7 +1065,7 @@ export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>
         dark: effectiveDark,
       });
       chartRef.current?.timeScale().fitContent();
-    }, [data, overlays, selectedSetup, effectiveDark, indicatorToggles, indicatorData]);
+    }, [data, overlays, selectedSetup, effectiveDark, indicatorToggles, indicatorData, extraPriceLines]);
 
     // Synchronized RSI(14) Sub-Pane
     const showRsi = Boolean(indicatorToggles?.rsi && indicatorData && indicatorData.rsi14.length > 0);

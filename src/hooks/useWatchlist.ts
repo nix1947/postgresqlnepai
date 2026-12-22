@@ -3,10 +3,48 @@ import { useCallback, useEffect, useState } from 'react';
 const STORAGE_KEY = 'nepse_watchlist_v1';
 const ALERTS_STORAGE_KEY = 'nepse_watchlist_alerts_v1';
 const COMPARE_STORAGE_KEY = 'nepse_compare_v1';
+const TAGS_STORAGE_KEY = 'nepse_watchlist_tags_v1';
+const NOTES_STORAGE_KEY = 'nepse_watchlist_notes_v1';
 
 const EVENT_NAME = 'nepse-watchlist-change';
 const ALERTS_EVENT_NAME = 'nepse-watchlist-alerts-change';
 const COMPARE_EVENT_NAME = 'nepse-compare-change';
+const TAGS_EVENT_NAME = 'nepse-watchlist-tags-change';
+const NOTES_EVENT_NAME = 'nepse-watchlist-notes-change';
+
+export type WatchlistTag = 'holding' | 'buy' | 'watch' | 'avoid';
+
+export const WATCHLIST_TAG_META: Record<
+  WatchlistTag,
+  { label: string; shortLabel: string; dotClass: string; activeClass: string }
+> = {
+  holding: {
+    label: 'Holding',
+    shortLabel: 'Hold',
+    dotClass: 'bg-blue-500',
+    activeClass: 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300',
+  },
+  buy: {
+    label: 'Buy Zone',
+    shortLabel: 'Buy',
+    dotClass: 'bg-emerald-500',
+    activeClass:
+      'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300',
+  },
+  watch: {
+    label: 'Watch',
+    shortLabel: 'Watch',
+    dotClass: 'bg-amber-500',
+    activeClass:
+      'border-amber-500 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300',
+  },
+  avoid: {
+    label: 'Avoid',
+    shortLabel: 'Avoid',
+    dotClass: 'bg-rose-500',
+    activeClass: 'border-rose-500 bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300',
+  },
+};
 
 export interface WatchlistAlertRule {
   targetBuyPrice?: number | null;
@@ -58,24 +96,58 @@ function readCompareList(): string[] {
   }
 }
 
+function readTagsMap(): Record<string, WatchlistTag> {
+  try {
+    const raw = localStorage.getItem(TAGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function readNotesMap(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(NOTES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export function useWatchlist() {
   const [symbols, setSymbols] = useState<string[]>(() => readWatchlist());
   const [alertRules, setAlertRules] = useState<Record<string, WatchlistAlertRule>>(() =>
     readAlertRules()
   );
+  const [tagsMap, setTagsMap] = useState<Record<string, WatchlistTag>>(() => readTagsMap());
+  const [notesMap, setNotesMap] = useState<Record<string, string>>(() => readNotesMap());
 
   useEffect(() => {
     const onSync = () => setSymbols(readWatchlist());
     const onAlertSync = () => setAlertRules(readAlertRules());
+    const onTagSync = () => setTagsMap(readTagsMap());
+    const onNoteSync = () => setNotesMap(readNotesMap());
     window.addEventListener('storage', onSync);
     window.addEventListener('storage', onAlertSync);
+    window.addEventListener('storage', onTagSync);
+    window.addEventListener('storage', onNoteSync);
     window.addEventListener(EVENT_NAME, onSync);
     window.addEventListener(ALERTS_EVENT_NAME, onAlertSync);
+    window.addEventListener(TAGS_EVENT_NAME, onTagSync);
+    window.addEventListener(NOTES_EVENT_NAME, onNoteSync);
     return () => {
       window.removeEventListener('storage', onSync);
       window.removeEventListener('storage', onAlertSync);
+      window.removeEventListener('storage', onTagSync);
+      window.removeEventListener('storage', onNoteSync);
       window.removeEventListener(EVENT_NAME, onSync);
       window.removeEventListener(ALERTS_EVENT_NAME, onAlertSync);
+      window.removeEventListener(TAGS_EVENT_NAME, onTagSync);
+      window.removeEventListener(NOTES_EVENT_NAME, onNoteSync);
     };
   }, []);
 
@@ -144,6 +216,39 @@ export function useWatchlist() {
     setAlertRules(next);
   }, []);
 
+  const setSymbolTag = useCallback((symbol: string, tag: WatchlistTag | null) => {
+    const clean = symbol.trim().toUpperCase();
+    if (!clean) return;
+    const current = readTagsMap();
+    const next = { ...current };
+    if (tag) next[clean] = tag;
+    else delete next[clean];
+    try {
+      localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event(TAGS_EVENT_NAME));
+    } catch {
+      // Ignore storage quota errors
+    }
+    setTagsMap(next);
+  }, []);
+
+  const setSymbolNote = useCallback((symbol: string, note: string) => {
+    const clean = symbol.trim().toUpperCase();
+    if (!clean) return;
+    const current = readNotesMap();
+    const next = { ...current };
+    const trimmed = note.slice(0, 280);
+    if (trimmed.trim()) next[clean] = trimmed;
+    else delete next[clean];
+    try {
+      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event(NOTES_EVENT_NAME));
+    } catch {
+      // Ignore storage quota errors
+    }
+    setNotesMap(next);
+  }, []);
+
   return {
     watchlist: symbols,
     hasSymbol,
@@ -152,6 +257,10 @@ export function useWatchlist() {
     alertRules,
     setAlertRule,
     clearAlertRule,
+    tagsMap,
+    setSymbolTag,
+    notesMap,
+    setSymbolNote,
   };
 }
 
