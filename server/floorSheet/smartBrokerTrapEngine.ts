@@ -7,6 +7,7 @@ import type {
   SmartBrokerLeaderboardResponse,
   SmartBrokerScoringMode,
   SmartBrokerSymbolGuard,
+  SupportCostBasisMode,
   SymbolBrokerGuardRow,
   WashRiskLevel,
 } from '../../src/types/smartBrokerGuard.ts';
@@ -54,6 +55,13 @@ interface RawPriceCloseRow {
   trading_date: string;
   symbol: string;
   close: number;
+}
+
+interface RawPriceLowRow {
+  trading_date: string;
+  symbol: string;
+  low: number | null;
+  close: number | null;
 }
 
 interface CachedGuardBundle {
@@ -109,6 +117,17 @@ function buildEmptyGuard(symbol: string): SmartBrokerSymbolGuard {
     smartAlphaAvgCost: null,
     smartAlphaUnrealizedPnlPct: null,
     costZoneLabel: 'No Data',
+    supportLowDate: null,
+    supportLowPrice: null,
+    supportToLtpFromDate: null,
+    supportToLtpSessions: 0,
+    supportToLtpBasis: 'no_data',
+    supportToLtpTop5AvgCost: null,
+    supportToLtpTop5PnlPct: null,
+    supportToLtpSmartAvgCost: null,
+    supportToLtpSmartPnlPct: null,
+    supportToLtpAllAvgCost: null,
+    supportToLtpAllPnlPct: null,
     smartNetValueCr: 0,
     neutralNetValueCr: 0,
     herdNetValueCr: 0,
@@ -136,12 +155,19 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
     .map((r) => r.trading_date)
     .reverse();
 
+  const allFsDatesDesc = db
+    .prepare('SELECT DISTINCT trading_date FROM floorsheet_sessions ORDER BY trading_date DESC LIMIT 60')
+    .all<{ trading_date: string }>()
+    .map((r) => r.trading_date);
+  const allFsDatesAsc = [...allFsDatesDesc].reverse();
+
   const priceMeta = db
     .prepare('SELECT MAX(trading_date) AS mx FROM daily_prices')
     .get<{ mx: string | null }>();
   const latestPriceDate = priceMeta?.mx ?? '';
   const latestFsDate = sessionDates[sessionDates.length - 1] ?? '';
-  const cacheKey = `${latestFsDate}|${sessionDates.length}|${latestPriceDate}`;
+  const earliestFsDate = allFsDatesAsc[0] ?? '';
+  const cacheKey = `v2-sup-ltp|${latestFsDate}|${sessionDates.length}|${earliestFsDate}|${allFsDatesAsc.length}|${latestPriceDate}`;
 
   const existing = cacheByDataDir.get(dataDir);
   if (existing && existing.key === cacheKey) return existing;
@@ -189,6 +215,7 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
   // Latest close prices + per-date closes for forward ROI evaluation
   const latestCloses = new Map<string, number>();
   const closeByDateSymbol = new Map<string, number>();
+  const supportLowBySymbol = new Map<string, { date: string; price: number }>();
   if (latestPriceDate) {
     const priceDates = Array.from(new Set([...sessionDates, latestPriceDate]));
     const pPlaceholders = priceDates.map(() => '?').join(',');
@@ -204,6 +231,31 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
       closeByDateSymbol.set(`${r.trading_date}|${sym}`, Number(r.close));
       if (r.trading_date === latestPriceDate) {
         latestCloses.set(sym, Number(r.close));
+      }
+    }
+
+    // Recent 60-trading-date swing/support low per symbol (tie-break: most recent date)
+    const lookbackDates = db
+      .prepare('SELECT DISTINCT trading_date FROM daily_prices ORDER BY trading_date DESC LIMIT 60')
+      .all<{ trading_date: string }>()
+      .map((r) => r.trading_date);
+    if (lookbackDates.length > 0) {
+      const lbPlaceholders = lookbackDates.map(() => '?').join(',');
+      const lowRows = db
+        .prepare(
+          `SELECT trading_date, symbol, low, close
+           FROM daily_prices
+           WHERE trading_date IN (${lbPlaceholders}) AND (low > 0 OR close > 0)`
+        )
+        .all<RawPriceLowRow>(...lookbackDates);
+      for (const r of lowRows) {
+        const sym = r.symbol.toUpperCase();
+        const lowVal = r.low && Number(r.low) > 0 ? Number(r.low) : r.close && Number(r.close) > 0 ? Number(r.close) : 0;
+        if (!(lowVal > 0)) continue;
+        const cur = supportLowBySymbol.get(sym);
+        if (!cur || lowVal < cur.price || (lowVal === cur.price && r.trading_date > cur.date)) {
+          supportLowBySymbol.set(sym, { date: r.trading_date, price: round2(lowVal) });
+        }
       }
     }
   }
@@ -297,8 +349,9 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
     brokers: Map<string, SymBrokerFlow>;
     buyBrokers: Set<string>;
     sellBrokers: Set<string>;
-    // Per-date net buy value per broker for forward ROI scoring
+    // Per-date net buy value per broker for forward ROI scoring & Support→LTP window
     dateBrokerBuy: Map<string, { qty: number; val: number; sellQty: number; sellVal: number }>;
+    dateTotals: Map<string, { qty: number; val: number }>;
   }
 
   const symbolWorkMap = new Map<string, SymbolWork>();
@@ -317,6 +370,7 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
         buyBrokers: new Set(),
         sellBrokers: new Set(),
         dateBrokerBuy: new Map(),
+        dateTotals: new Map(),
       };
       symbolWorkMap.set(sym, w);
     }
@@ -386,6 +440,75 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
     dss.sellQty += qty;
     dss.sellVal += amt;
     w.dateBrokerBuy.set(dsKey, dss);
+
+    const dt = w.dateTotals.get(c.trading_date) ?? { qty: 0, val: 0 };
+    dt.qty += qty;
+    dt.val += amt;
+    w.dateTotals.set(c.trading_date, dt);
+  }
+
+  // If >20 floorsheet sessions are archived, also pull older contract slices (days 21..60)
+  // solely for Support-Low-to-LTP cost basis so longer swing lows stay exact without slowing ring analysis.
+  const loadedDateSet = new Set(sessionDates);
+  const olderFsDates = allFsDatesAsc.filter((d) => !loadedDateSet.has(d));
+  const extraSupportBrokerBySym = new Map<
+    string,
+    Map<string, { qty: number; val: number; sellQty: number; sellVal: number }>
+  >();
+  const extraSupportTotalsBySym = new Map<string, Map<string, { qty: number; val: number }>>();
+  if (olderFsDates.length > 0 && supportLowBySymbol.size > 0) {
+    let minNeededDate = '9999-99-99';
+    for (const sLow of supportLowBySymbol.values()) {
+      if (sLow.date < minNeededDate) minNeededDate = sLow.date;
+    }
+    const neededOlderDates = olderFsDates.filter((d) => d >= minNeededDate);
+    if (neededOlderDates.length > 0) {
+      const oPh = neededOlderDates.map(() => '?').join(',');
+      const olderRows = db
+        .prepare(
+          `SELECT trading_date, symbol, buyer_broker_id, seller_broker_id, quantity, rate, amount
+           FROM floorsheet_contracts
+           WHERE trading_date IN (${oPh})`
+        )
+        .all<RawContractRow>(...neededOlderDates);
+      for (const c of olderRows) {
+        const sym = String(c.symbol || '').toUpperCase().trim();
+        const sLow = supportLowBySymbol.get(sym);
+        if (!sLow || c.trading_date < sLow.date) continue;
+        const buyer = String(c.buyer_broker_id || '').trim();
+        const seller = String(c.seller_broker_id || '').trim();
+        const qty = Number(c.quantity) || 0;
+        const amt = Number(c.amount) || qty * (Number(c.rate) || 0);
+        if (!sym || !buyer || !seller || amt <= 0) continue;
+
+        let bm = extraSupportBrokerBySym.get(sym);
+        if (!bm) {
+          bm = new Map();
+          extraSupportBrokerBySym.set(sym, bm);
+        }
+        const bk = `${c.trading_date}|${buyer}`;
+        const bv = bm.get(bk) ?? { qty: 0, val: 0, sellQty: 0, sellVal: 0 };
+        bv.qty += qty;
+        bv.val += amt;
+        bm.set(bk, bv);
+
+        const sk = `${c.trading_date}|${seller}`;
+        const sv = bm.get(sk) ?? { qty: 0, val: 0, sellQty: 0, sellVal: 0 };
+        sv.sellQty += qty;
+        sv.sellVal += amt;
+        bm.set(sk, sv);
+
+        let tm = extraSupportTotalsBySym.get(sym);
+        if (!tm) {
+          tm = new Map();
+          extraSupportTotalsBySym.set(sym, tm);
+        }
+        const tv = tm.get(c.trading_date) ?? { qty: 0, val: 0 };
+        tv.qty += qty;
+        tv.val += amt;
+        tm.set(c.trading_date, tv);
+      }
+    }
   }
 
   // Evaluate broker forward ROI (multi-session) & single-session execution quality proxy
@@ -756,6 +879,109 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
       else costZoneLabel = 'Near Cost Basis';
     }
 
+    // Support-Low-to-LTP Anchored Broker Cost Basis (lowest daily low in last 60 trading dates -> LTP)
+    const supportLow = supportLowBySymbol.get(w.symbol) ?? null;
+    const supportLowDate = supportLow?.date ?? null;
+    const supportLowPrice = supportLow?.price ?? null;
+    let supportToLtpFromDate: string | null = null;
+    let supportToLtpSessions = 0;
+    let supportToLtpBasis: SupportCostBasisMode = 'no_data';
+    let supportToLtpTop5AvgCost: number | null = null;
+    let supportToLtpTop5PnlPct: number | null = null;
+    let supportToLtpSmartAvgCost: number | null = null;
+    let supportToLtpSmartPnlPct: number | null = null;
+    let supportToLtpAllAvgCost: number | null = null;
+    let supportToLtpAllPnlPct: number | null = null;
+
+    if (supportLowDate) {
+      const winDates = new Set<string>();
+      let winAllQty = 0;
+      let winAllVal = 0;
+      const winBrokerMap = new Map<string, { buyQty: number; buyVal: number; sellQty: number; sellVal: number }>();
+
+      const ingestDateTotals = (tm: Map<string, { qty: number; val: number }>) => {
+        for (const [tDate, tVal] of tm.entries()) {
+          if (tDate < supportLowDate) continue;
+          winDates.add(tDate);
+          winAllQty += tVal.qty;
+          winAllVal += tVal.val;
+        }
+      };
+
+      const ingestBrokerMap = (
+        bm: Map<string, { qty: number; val: number; sellQty: number; sellVal: number }>
+      ) => {
+        for (const [key, dFlow] of bm.entries()) {
+          const sep = key.indexOf('|');
+          const tDate = key.slice(0, sep);
+          if (tDate < supportLowDate) continue;
+          const bId = key.slice(sep + 1);
+          const cur = winBrokerMap.get(bId) ?? { buyQty: 0, buyVal: 0, sellQty: 0, sellVal: 0 };
+          cur.buyQty += dFlow.qty;
+          cur.buyVal += dFlow.val;
+          cur.sellQty += dFlow.sellQty;
+          cur.sellVal += dFlow.sellVal;
+          winBrokerMap.set(bId, cur);
+        }
+      };
+
+      ingestDateTotals(w.dateTotals);
+      ingestBrokerMap(w.dateBrokerBuy);
+      const extraTotals = extraSupportTotalsBySym.get(w.symbol);
+      if (extraTotals) ingestDateTotals(extraTotals);
+      const extraBrokers = extraSupportBrokerBySym.get(w.symbol);
+      if (extraBrokers) ingestBrokerMap(extraBrokers);
+
+      if (winDates.size > 0 && winAllQty > 0) {
+        const sortedWinDates = Array.from(winDates).sort();
+        supportToLtpFromDate = sortedWinDates[0];
+        supportToLtpSessions = sortedWinDates.length;
+        supportToLtpBasis = earliestFsDate && earliestFsDate > supportLowDate ? 'partial_window' : 'exact_swing_low';
+
+        supportToLtpAllAvgCost = round2(winAllVal / winAllQty);
+        supportToLtpAllPnlPct =
+          supportToLtpAllAvgCost > 0 && ltp && ltp > 0
+            ? round2(((ltp - supportToLtpAllAvgCost) / supportToLtpAllAvgCost) * 100)
+            : null;
+
+        const netBuyers = Array.from(winBrokerMap.entries())
+          .map(([bId, f]) => ({ bId, f, netVal: f.buyVal - f.sellVal, netQty: f.buyQty - f.sellQty }))
+          .filter((x) => x.netQty > 0 && x.f.buyQty > 0)
+          .sort((a, b) => b.netVal - a.netVal);
+
+        let supT5Val = 0;
+        let supT5Qty = 0;
+        for (const nb of netBuyers.slice(0, 5)) {
+          supT5Val += nb.f.buyVal;
+          supT5Qty += nb.f.buyQty;
+        }
+        if (supT5Qty > 0) {
+          supportToLtpTop5AvgCost = round2(supT5Val / supT5Qty);
+          supportToLtpTop5PnlPct =
+            supportToLtpTop5AvgCost > 0 && ltp && ltp > 0
+              ? round2(((ltp - supportToLtpTop5AvgCost) / supportToLtpTop5AvgCost) * 100)
+              : null;
+        }
+
+        let supSmVal = 0;
+        let supSmQty = 0;
+        for (const nb of netBuyers) {
+          const info = tierByBroker.get(nb.bId);
+          if (info?.tier === 'Smart Alpha') {
+            supSmVal += nb.f.buyVal;
+            supSmQty += nb.f.buyQty;
+          }
+        }
+        if (supSmQty > 0) {
+          supportToLtpSmartAvgCost = round2(supSmVal / supSmQty);
+          supportToLtpSmartPnlPct =
+            supportToLtpSmartAvgCost > 0 && ltp && ltp > 0
+              ? round2(((ltp - supportToLtpSmartAvgCost) / supportToLtpSmartAvgCost) * 100)
+              : null;
+        }
+      }
+    }
+
     const smartNetValueCr = round2(smartNetVal / 1e7);
     const neutralNetValueCr = round2(neutralNetVal / 1e7);
     const herdNetValueCr = round2(herdNetVal / 1e7);
@@ -803,6 +1029,11 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
     if (scoringMode === 'single_session_proxy') {
       notes.push('Tier badges use 1-session execution proxy; multi-session forward win rate unlocks automatically as more floorsheet dates sync.');
     }
+    if (supportToLtpBasis === 'partial_window' && supportLowDate && supportToLtpFromDate) {
+      notes.push(
+        `Support→LTP cost is partial: swing low was Rs ${supportLowPrice?.toFixed(1) ?? '—'} on ${supportLowDate}, while archived floorsheet starts at ${supportToLtpFromDate} (${supportToLtpSessions}d).`
+      );
+    }
 
     const guard: SmartBrokerSymbolGuard = {
       symbol: w.symbol,
@@ -827,6 +1058,17 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
       smartAlphaAvgCost,
       smartAlphaUnrealizedPnlPct,
       costZoneLabel,
+      supportLowDate,
+      supportLowPrice,
+      supportToLtpFromDate,
+      supportToLtpSessions,
+      supportToLtpBasis,
+      supportToLtpTop5AvgCost,
+      supportToLtpTop5PnlPct,
+      supportToLtpSmartAvgCost,
+      supportToLtpSmartPnlPct,
+      supportToLtpAllAvgCost,
+      supportToLtpAllPnlPct,
       smartNetValueCr,
       neutralNetValueCr,
       herdNetValueCr,
@@ -861,6 +1103,11 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
         herdNetValueCr,
         top5BuyerAvgCost,
         top5UnrealizedPnlPct,
+        supportLowPrice,
+        supportLowDate,
+        supportToLtpTop5AvgCost,
+        supportToLtpTop5PnlPct,
+        supportToLtpBasis,
         divergenceLabel,
         washRiskLevel,
       });

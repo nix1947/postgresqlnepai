@@ -176,9 +176,21 @@ export const SmartBrokerLeaderboardPanel: React.FC<SmartBrokerLeaderboardPanelPr
                       </span>
                     </div>
                     <div className="whitespace-nowrap flex items-center gap-2">
+                      {s.supportToLtpTop5AvgCost !== null && (
+                        <span
+                          title={`Support low Rs ${s.supportLowPrice?.toFixed(1) ?? '—'} (${s.supportLowDate ?? '—'}) → LTP${s.supportToLtpBasis === 'partial_window' ? ' (partial window)' : ''}`}
+                          className="text-[10px] text-violet-700 dark:text-violet-400"
+                        >
+                          Sup {s.supportToLtpTop5AvgCost.toFixed(0)}
+                          {s.supportToLtpBasis === 'partial_window' ? '*' : ''}
+                        </span>
+                      )}
                       {s.top5BuyerAvgCost !== null && (
-                        <span className="text-[10px] text-slate-500">
-                          Cost {s.top5BuyerAvgCost.toFixed(0)}
+                        <span
+                          title={`Last ${data.sessionsAnalyzed}d Top-5 buyer average cost`}
+                          className="text-[10px] text-slate-500"
+                        >
+                          Top5 {s.top5BuyerAvgCost.toFixed(0)}
                         </span>
                       )}
                       <span className="font-semibold text-emerald-700 dark:text-emerald-400">

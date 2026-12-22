@@ -43,6 +43,33 @@ function fmtSignedPct(v: number | null, digits = 2): string {
   return `${v >= 0 ? '+' : ''}${v.toFixed(digits)}%`;
 }
 
+function fmtShortDate(iso: string | null): string {
+  if (!iso) return '—';
+  return iso.length >= 10 ? iso.slice(5, 10) : iso;
+}
+
+function buildSupportTooltip(data: SmartBrokerSymbolGuard): string {
+  const parts: string[] = [];
+  if (data.supportLowPrice !== null && data.supportLowDate) {
+    parts.push(`Swing low: Rs ${data.supportLowPrice.toFixed(1)} on ${data.supportLowDate}`);
+  }
+  if (data.supportToLtpFromDate) {
+    parts.push(
+      `Floorsheet covered: ${data.supportToLtpFromDate} → ${data.asOfDate ?? 'latest'} (${data.supportToLtpSessions}d)`
+    );
+  }
+  if (data.supportToLtpSmartAvgCost !== null) {
+    parts.push(`Smart Alpha cost: Rs ${data.supportToLtpSmartAvgCost.toFixed(1)}`);
+  }
+  if (data.supportToLtpAllAvgCost !== null) {
+    parts.push(`All-broker VWAP: Rs ${data.supportToLtpAllAvgCost.toFixed(1)}`);
+  }
+  if (data.supportToLtpBasis === 'partial_window') {
+    parts.push('Partial window: archived floorsheet does not yet reach back to the swing low date.');
+  }
+  return parts.join(' | ');
+}
+
 export const SmartBrokerTrapCard: React.FC<SmartBrokerTrapCardProps> = ({
   symbol,
   compact = false,
@@ -143,9 +170,33 @@ export const SmartBrokerTrapCard: React.FC<SmartBrokerTrapCardProps> = ({
           <span>
             Herd <strong className={data.herdNetValueCr >= 0 ? 'text-slate-800 dark:text-slate-200' : 'text-slate-500'}>{fmtSignedCr(data.herdNetValueCr)}</strong>
           </span>
+          {data.supportToLtpTop5AvgCost !== null && (
+            <span title={buildSupportTooltip(data)}>
+              Sup→LTP{' '}
+              <strong className="text-violet-700 dark:text-violet-400">
+                Rs {data.supportToLtpTop5AvgCost.toFixed(1)}
+              </strong>{' '}
+              <span
+                className={
+                  data.supportToLtpTop5PnlPct !== null && data.supportToLtpTop5PnlPct >= 0
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-rose-700 dark:text-rose-400'
+                }
+              >
+                ({fmtSignedPct(data.supportToLtpTop5PnlPct, 1)})
+              </span>
+              {data.supportToLtpBasis === 'partial_window' && (
+                <span className="ml-1 font-sans text-[10px] text-amber-600 dark:text-amber-400">
+                  partial
+                </span>
+              )}
+            </span>
+          )}
           {data.top5BuyerAvgCost !== null && (
-            <span>
-              Top-5 Cost <strong>Rs {data.top5BuyerAvgCost.toFixed(1)}</strong>{' '}
+            <span
+              title={`Last ${data.sessionsAnalyzed} archived floorsheet session${data.sessionsAnalyzed === 1 ? '' : 's'} (not swing-low anchored)`}
+            >
+              Top-5 ({data.sessionsAnalyzed}d) <strong>Rs {data.top5BuyerAvgCost.toFixed(1)}</strong>{' '}
               <span className={data.top5UnrealizedPnlPct !== null && data.top5UnrealizedPnlPct >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}>
                 ({fmtSignedPct(data.top5UnrealizedPnlPct, 1)})
               </span>
@@ -190,11 +241,46 @@ export const SmartBrokerTrapCard: React.FC<SmartBrokerTrapCardProps> = ({
         </button>
       </div>
 
-      {/* 3 Compact KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[11px] font-mono tabular-nums">
+      {/* 4 Compact KPIs */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[11px] font-mono tabular-nums">
+        <div title={buildSupportTooltip(data)}>
+          <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1">
+            <span>Sup→LTP Cost Basis</span>
+            {data.supportToLtpBasis === 'partial_window' && (
+              <span className="text-[9px] font-semibold text-amber-600 dark:text-amber-400">
+                partial
+              </span>
+            )}
+          </div>
+          <div className="font-semibold text-violet-700 dark:text-violet-400">
+            {data.supportToLtpTop5AvgCost !== null ? `Rs ${data.supportToLtpTop5AvgCost.toFixed(1)}` : '—'}
+            {data.supportToLtpTop5PnlPct !== null && (
+              <span
+                className={`ml-1.5 ${
+                  data.supportToLtpTop5PnlPct >= 0
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-rose-700 dark:text-rose-400'
+                }`}
+              >
+                {fmtSignedPct(data.supportToLtpTop5PnlPct, 1)}
+              </span>
+            )}
+          </div>
+          <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
+            {data.supportLowPrice !== null && data.supportLowDate
+              ? `Low Rs ${data.supportLowPrice.toFixed(1)} (${fmtShortDate(data.supportLowDate)}) → LTP`
+              : 'No swing low yet'}
+            {data.supportToLtpBasis === 'partial_window' && data.supportToLtpFromDate
+              ? ` · fs ${fmtShortDate(data.supportToLtpFromDate)} (${data.supportToLtpSessions}d)`
+              : data.supportToLtpSessions > 0
+                ? ` · ${data.supportToLtpSessions}d exact`
+                : ''}
+          </div>
+        </div>
+
         <div>
           <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400">
-            Top-5 Buyer Cost Basis
+            Top-5 Buyer Cost ({data.sessionsAnalyzed}d)
           </div>
           <div className="font-semibold text-slate-900 dark:text-slate-100">
             {data.top5BuyerAvgCost !== null ? `Rs ${data.top5BuyerAvgCost.toFixed(1)}` : '—'}

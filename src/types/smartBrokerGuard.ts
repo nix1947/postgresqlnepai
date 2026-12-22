@@ -11,6 +11,8 @@ export type BrokerFlowDivergenceLabel =
 
 export type SmartBrokerScoringMode = 'multi_session_realized' | 'single_session_proxy';
 
+export type SupportCostBasisMode = 'exact_swing_low' | 'partial_window' | 'no_data';
+
 export interface BrokerTierProfile {
   brokerId: string;
   tier: BrokerAlphaTier;
@@ -79,6 +81,19 @@ export interface SmartBrokerSymbolGuard {
   smartAlphaUnrealizedPnlPct: number | null;
   costZoneLabel: 'Profit Cushion' | 'Near Cost Basis' | 'Trapped Underwater' | 'No Data';
 
+  // 2b) Support-Low-to-LTP Anchored Broker Avg Cost
+  supportLowDate: string | null;
+  supportLowPrice: number | null;
+  supportToLtpFromDate: string | null;
+  supportToLtpSessions: number;
+  supportToLtpBasis: SupportCostBasisMode;
+  supportToLtpTop5AvgCost: number | null;
+  supportToLtpTop5PnlPct: number | null;
+  supportToLtpSmartAvgCost: number | null;
+  supportToLtpSmartPnlPct: number | null;
+  supportToLtpAllAvgCost: number | null;
+  supportToLtpAllPnlPct: number | null;
+
   // 3) Smart vs Herd Net Flow Divergence
   smartNetValueCr: number;
   neutralNetValueCr: number;
@@ -123,6 +138,11 @@ export interface SmartBrokerLeaderboardResponse {
     herdNetValueCr: number;
     top5BuyerAvgCost: number | null;
     top5UnrealizedPnlPct: number | null;
+    supportLowPrice: number | null;
+    supportLowDate: string | null;
+    supportToLtpTop5AvgCost: number | null;
+    supportToLtpTop5PnlPct: number | null;
+    supportToLtpBasis: SupportCostBasisMode;
     divergenceLabel: BrokerFlowDivergenceLabel;
     washRiskLevel: WashRiskLevel;
   }>;

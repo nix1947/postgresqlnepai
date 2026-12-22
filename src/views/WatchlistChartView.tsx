@@ -528,31 +528,53 @@ export const WatchlistChartView: React.FC<WatchlistChartViewProps> = ({
   const displayPrice = activeQuote?.ltp ?? latestBar?.close ?? null;
   const displayChgPct = activeQuote?.changePct ?? null;
 
-  // Horizontal lines on chart: Broker Avg Cost, Smart-Alpha VWAP, Alert Buy & Sell Targets
+  // Horizontal lines on chart: Support→LTP Cost, Top-5 Cost, Smart-Alpha VWAP, Support Low, Alert Targets
   const extraPriceLines = useMemo<AnalyzerPriceLine[]>(() => {
     const lines: AnalyzerPriceLine[] = [];
     if (showCostLines && activeGuard) {
-      if (activeGuard.top5BuyerAvgCost && activeGuard.top5BuyerAvgCost > 0) {
+      const supCost = activeGuard.supportToLtpTop5AvgCost;
+      const top5Cost = activeGuard.top5BuyerAvgCost;
+      const smartCost = activeGuard.smartAlphaAvgCost;
+
+      if (supCost && supCost > 0) {
         lines.push({
-          price: activeGuard.top5BuyerAvgCost,
+          price: supCost,
+          title: activeGuard.supportToLtpBasis === 'partial_window' ? 'Sup→LTP Cost*' : 'Sup→LTP Cost',
+          color: '#7c3aed',
+          style: 'dashed',
+        });
+      }
+      if (
+        top5Cost &&
+        top5Cost > 0 &&
+        (!supCost || Math.abs(top5Cost - supCost) / supCost > 0.002)
+      ) {
+        lines.push({
+          price: top5Cost,
           title: 'Top5 Avg Cost',
           color: '#2563eb',
           style: 'dashed',
         });
       }
       if (
-        activeGuard.smartAlphaAvgCost &&
-        activeGuard.smartAlphaAvgCost > 0 &&
-        (!activeGuard.top5BuyerAvgCost ||
-          Math.abs(activeGuard.smartAlphaAvgCost - activeGuard.top5BuyerAvgCost) /
-            activeGuard.top5BuyerAvgCost >
-            0.002)
+        smartCost &&
+        smartCost > 0 &&
+        (!top5Cost || Math.abs(smartCost - top5Cost) / top5Cost > 0.002) &&
+        (!supCost || Math.abs(smartCost - supCost) / supCost > 0.002)
       ) {
         lines.push({
-          price: activeGuard.smartAlphaAvgCost,
+          price: smartCost,
           title: 'Smart VWAP',
           color: '#059669',
           style: 'dashed',
+        });
+      }
+      if (activeGuard.supportLowPrice && activeGuard.supportLowPrice > 0) {
+        lines.push({
+          price: activeGuard.supportLowPrice,
+          title: 'Support Low',
+          color: '#64748b',
+          style: 'dotted',
         });
       }
     }
@@ -1247,7 +1269,7 @@ export const WatchlistChartView: React.FC<WatchlistChartViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowCostLines((v) => !v)}
-                    title="Show/hide Top-5 Buyer Avg Cost & Smart-Alpha VWAP horizontal lines"
+                    title="Show/hide Support→LTP Cost, Top-5 Buyer Avg Cost, Smart-Alpha VWAP & Support Low lines"
                     className={`px-1.5 py-0.5 rounded border font-mono text-[10px] font-medium transition-colors ${
                       showCostLines
                         ? 'border-blue-400 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
@@ -1413,7 +1435,8 @@ export const WatchlistChartView: React.FC<WatchlistChartViewProps> = ({
             <WatchlistNoteAndSizerBar
               symbol={selectedSymbol}
               ltp={displayPrice}
-              brokerAvgCost={activeGuard?.top5BuyerAvgCost ?? null}
+              brokerAvgCost={activeGuard?.supportToLtpTop5AvgCost ?? null}
+              top5BrokerAvgCost={activeGuard?.top5BuyerAvgCost ?? null}
               note={activeNote}
               onSaveNote={setSymbolNote}
             />

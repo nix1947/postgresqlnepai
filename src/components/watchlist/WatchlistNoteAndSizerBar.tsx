@@ -23,6 +23,7 @@ interface WatchlistNoteAndSizerBarProps {
   symbol: string;
   ltp: number | null;
   brokerAvgCost: number | null;
+  top5BrokerAvgCost?: number | null;
   note: string;
   onSaveNote: (symbol: string, note: string) => void;
 }
@@ -31,6 +32,7 @@ export const WatchlistNoteAndSizerBar: React.FC<WatchlistNoteAndSizerBarProps> =
   symbol,
   ltp,
   brokerAvgCost,
+  top5BrokerAvgCost = null,
   note,
   onSaveNote,
 }) => {
@@ -182,22 +184,40 @@ export const WatchlistNoteAndSizerBar: React.FC<WatchlistNoteAndSizerBarProps> =
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex items-center justify-between text-[10px] text-slate-500">
+              <div className="flex items-center justify-between gap-1 text-[10px] text-slate-500">
                 <span>Entry (Rs)</span>
-                {brokerAvgCost && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEntryPrice(brokerAvgCost.toFixed(1));
-                      setStopPrice((brokerAvgCost * 0.95).toFixed(1));
-                      setTargetPrice((brokerAvgCost * 1.1).toFixed(1));
-                    }}
-                    title="Use Top-5 Broker Avg Cost as entry"
-                    className="text-blue-600 dark:text-blue-400 hover:underline"
-                  >
-                    Avg {brokerAvgCost.toFixed(0)}
-                  </button>
-                )}
+                <span className="inline-flex items-center gap-1.5">
+                  {brokerAvgCost && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEntryPrice(brokerAvgCost.toFixed(1));
+                        setStopPrice((brokerAvgCost * 0.95).toFixed(1));
+                        setTargetPrice((brokerAvgCost * 1.1).toFixed(1));
+                      }}
+                      title="Use Support→LTP Broker Avg Cost as entry"
+                      className="text-violet-600 dark:text-violet-400 hover:underline"
+                    >
+                      Sup {brokerAvgCost.toFixed(0)}
+                    </button>
+                  )}
+                  {top5BrokerAvgCost &&
+                    (!brokerAvgCost ||
+                      Math.abs(top5BrokerAvgCost - brokerAvgCost) / brokerAvgCost > 0.002) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEntryPrice(top5BrokerAvgCost.toFixed(1));
+                          setStopPrice((top5BrokerAvgCost * 0.95).toFixed(1));
+                          setTargetPrice((top5BrokerAvgCost * 1.1).toFixed(1));
+                        }}
+                        title="Use Top-5 Broker Avg Cost (20d) as entry"
+                        className="text-blue-600 dark:text-blue-400 hover:underline"
+                      >
+                        Top5 {top5BrokerAvgCost.toFixed(0)}
+                      </button>
+                    )}
+                </span>
               </div>
               <input
                 type="number"
