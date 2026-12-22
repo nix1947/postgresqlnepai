@@ -320,7 +320,15 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
 }) => {
   const [deskFocusMode, setDeskFocusMode] = useState<DeskFocusMode>('focus');
   const [autoLabSummary, setAutoLabSummary] = useState<AutoLabReportResponse | null>(null);
-  const [focusBreakoutFilter, setFocusBreakoutFilter] = useState<HighWinFocusTabId>('profit_10plus');
+  const [syncAlertInfo, setSyncAlertInfo] = useState<{
+    status: string;
+    tradingDate: string | null;
+    nextRunIso: string | null;
+    message: string;
+  } | null>(null);
+  const [focusBreakoutFilter, setFocusBreakoutFilter] = useState<HighWinFocusTabId>('triple_lock');
+  const [showMoreFocusScanners, setShowMoreFocusScanners] = useState<boolean>(false);
+  const [showBenchmarksAndCoach, setShowBenchmarksAndCoach] = useState<boolean>(false);
   const [min10PctOnly, setMin10PctOnly] = useState<boolean>(false);
   const [preSurgeOnly, setPreSurgeOnly] = useState<boolean>(false);
   const [showScannerHelpGuide, setShowScannerHelpGuide] = useState<boolean>(false);
@@ -363,9 +371,33 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     };
   }, [data?.tradingDate]);
 
+  useEffect(() => {
+    let active = true;
+    fetch('/api/scheduler/status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!active || !j) return;
+        setSyncAlertInfo({
+          status: j.lastRun?.status ?? 'idle',
+          tradingDate: j.lastRun?.tradingDate ?? null,
+          nextRunIso: j.nextRunIso ?? null,
+          message: j.lastRun?.message ?? '',
+        });
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      active = false;
+    };
+  }, [data?.generatedAt]);
+
   const handleJumpToPlanTab = (planId: AutoLabPlanId) => {
     setDeskFocusMode('focus');
     setFocusBreakoutFilter(planId);
+    if (!['triple_lock', 'avwap_pullback', 'connors_rsi2'].includes(planId)) {
+      setShowMoreFocusScanners(true);
+    }
   };
 
   const buyScripts = useMemo(() => {
@@ -848,102 +880,144 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
       {/* ===================================================================== */}
       {deskFocusMode === 'focus' && (
         <div className="space-y-4">
-          {/* Separate Stock Recommendations from the Self-Improving Win-Rate Coach */}
-          <CoachPicksPanel
-            onSelectPlanTab={handleJumpToPlanTab}
-            onOpenAutoLab={() => setDeskFocusMode('auto_lab')}
-            onInspectSymbol={onInspectSymbol}
-            refreshSignal={autoLabSummary?.lastRunSummary?.runAt ?? data?.generatedAt}
-          />
-          {/* Win-Rate Coach Strip ("Which Plan Should I Use Today?") */}
-          <div className="rounded-lg border border-blue-200 dark:border-blue-900/70 bg-blue-50/60 dark:bg-blue-950/20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="space-y-0.5 min-w-[260px] flex-1">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-                <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  {autoLabSummary
-                    ? autoLabSummary.recommendation.headline
-                    : 'Win-Rate Tip: Prefer "Triple-Lock WinMax" First in Choppy Markets'}
+          {/* SINGLE CALM STATUS & DISCIPLINE BAR (replaces 5 stacked boxes) */}
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 min-w-0">
+              {marketGate ? (
+                <div className="flex items-center gap-2 font-mono tabular-nums whitespace-nowrap">
+                  <span
+                    className={`font-semibold ${
+                      marketGate.gateStatus === 'RISK_ON_OPEN'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : marketGate.gateStatus === 'DEFENSIVE_HALT'
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    {marketGate.gateStatus === 'RISK_ON_OPEN'
+                      ? 'Market Open'
+                      : marketGate.gateStatus === 'DEFENSIVE_HALT'
+                        ? 'Defensive · Wait'
+                        : 'Selective'}
+                  </span>
+                  <span className="text-slate-300 dark:text-slate-700">·</span>
+                  <span className="text-slate-600 dark:text-slate-300">
+                    {marketGate.advancers}↑/{marketGate.decliners}↓ · Rs {marketGate.dailyMarketTurnoverCr.toFixed(1)} Cr
+                  </span>
+                </div>
+              ) : (
+                <span className="text-slate-500">
+                  {loading ? 'Scanning market…' : 'Sync market data to begin'}
                 </span>
-                {autoLabSummary?.recommendation.winRatePct !== null &&
-                  autoLabSummary?.recommendation.winRatePct !== undefined && (
-                    <span className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                      ({autoLabSummary.recommendation.winRatePct.toFixed(1)}% WR · {autoLabSummary.recommendation.sampleSize} closed)
-                    </span>
-                  )}
+              )}
+
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">|</span>
+
+              <div className="flex items-center gap-1.5 whitespace-nowrap">
+                <span
+                  className={`font-semibold ${
+                    (winRateBoostSummary?.tripleLockQualifiedCount ?? 0) > 0
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {(winRateBoostSummary?.tripleLockQualifiedCount ?? 0) > 0
+                    ? `${winRateBoostSummary?.tripleLockQualifiedCount} Triple-Lock Ready`
+                    : '0 Qualified (Hold Cash)'}
+                </span>
               </div>
-              <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                {autoLabSummary
-                  ? autoLabSummary.recommendation.rationale
-                  : 'Use Triple-Lock (+50% T1 @ +4.5% & +2% BE ratchet) for highest accuracy; use 10%+ Profit or VCP Squeeze when NEPSE Gate is OPEN for bigger swings.'}
-              </p>
+
+              <span className="hidden sm:inline text-slate-300 dark:text-slate-700">|</span>
+
+              <div className="text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                1% Max Risk · 50% @ +4.5% → SL +2%
+              </div>
+
+              {syncAlertInfo && (syncAlertInfo.status === 'error' || syncAlertInfo.status === 'failed') ? (
+                <span className="text-rose-600 dark:text-rose-400 font-semibold whitespace-nowrap inline-flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  Sync {syncAlertInfo.status}
+                </span>
+              ) : syncAlertInfo?.tradingDate ? (
+                <span className="text-slate-500 dark:text-slate-400 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                  Synced {syncAlertInfo.tradingDate}
+                </span>
+              ) : null}
             </div>
-            <div className="flex items-center gap-2 text-xs shrink-0">
+
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={() =>
-                  handleJumpToPlanTab(autoLabSummary?.recommendation.planId ?? 'triple_lock')
-                }
-                className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium whitespace-nowrap"
+                onClick={() => setShowBenchmarksAndCoach((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 font-medium whitespace-nowrap transition-colors"
               >
-                Use Recommended
+                <span>{showBenchmarksAndCoach ? 'Hide Coach & Stats' : 'Coach & Backtests'}</span>
+                {showBenchmarksAndCoach ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
               <button
                 type="button"
                 onClick={() => setDeskFocusMode('auto_lab')}
-                className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium whitespace-nowrap"
+                className="px-3 py-1.5 rounded-md text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 font-medium whitespace-nowrap transition-colors"
               >
-                Win-Rate Help &amp; Auto-Lab
+                Auto-Lab
               </button>
             </div>
           </div>
-          {/* Calm 1-Line Market & Leading Sector Context Bar */}
-          {marketGate ? (
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-mono tabular-nums">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span
-                  className={`font-bold ${
-                    marketGate.gateStatus === 'RISK_ON_OPEN'
-                      ? 'text-emerald-600 dark:text-emerald-400'
-                      : marketGate.gateStatus === 'DEFENSIVE_HALT'
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-amber-600 dark:text-amber-400'
-                  }`}
-                >
-                  {marketGate.gateStatus === 'RISK_ON_OPEN'
-                    ? 'GATE OPEN'
-                    : marketGate.gateStatus === 'DEFENSIVE_HALT'
-                      ? 'DEFENSIVE STANDBY'
-                      : 'SELECTIVE ROTATION'}
-                </span>
-                <span className="text-slate-300 dark:text-slate-700">·</span>
-                <span className="text-slate-700 dark:text-slate-200">
-                  NEPSE {marketGate.nepseIndexValue !== null ? marketGate.nepseIndexValue.toFixed(1) : '—'}{' '}
-                  ({fmtPct(marketGate.nepseIndexChangePct, 2)})
-                </span>
-                <span className="text-slate-300 dark:text-slate-700">·</span>
-                <span className="text-slate-600 dark:text-slate-300">
-                  Turn Rs {marketGate.dailyMarketTurnoverCr.toFixed(1)} Cr · {marketGate.advancers}↑/{marketGate.decliners}↓
-                </span>
-              </div>
 
-              <div className="font-sans text-xs text-slate-600 dark:text-slate-300">
-                <span className="text-slate-400 mr-1.5">Leading Sectors:</span>
-                <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                  {marketGate.leadingSectors.length > 0
-                    ? marketGate.leadingSectors
-                        .slice(0, 3)
-                        .map((s) => `${s.sector} (${fmtPct(s.avgChangePct, 1)})`)
-                        .join(' · ')
-                    : 'No clear leading sector'}
-                </span>
+          {/* COLLAPSIBLE COACH, PROOF & BACKTEST BENCHMARKS (kept intact, hidden by default so eyes rest) */}
+          {showBenchmarksAndCoach && (
+            <div className="space-y-4">
+              {marketGate?.leadingSectors && marketGate.leadingSectors.length > 0 && (
+                <div className="px-1 text-xs text-slate-600 dark:text-slate-300">
+                  <span className="text-slate-400 mr-1.5">Leading Sectors:</span>
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    {marketGate.leadingSectors
+                      .slice(0, 3)
+                      .map((s) => `${s.sector} (${fmtPct(s.avgChangePct, 1)})`)
+                      .join(' · ')}
+                  </span>
+                </div>
+              )}
+
+              <CoachPicksPanel
+                onSelectPlanTab={handleJumpToPlanTab}
+                onOpenAutoLab={() => setDeskFocusMode('auto_lab')}
+                onInspectSymbol={onInspectSymbol}
+                refreshSignal={autoLabSummary?.lastRunSummary?.runAt ?? data?.generatedAt}
+              />
+
+              <div className="rounded-lg border border-blue-200 dark:border-blue-900/70 bg-blue-50/50 dark:bg-blue-950/20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 min-w-[260px] flex-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      {autoLabSummary
+                        ? autoLabSummary.recommendation.headline
+                        : 'Win-Rate Tip: Prefer "Triple-Lock WinMax" First in Choppy Markets'}
+                    </span>
+                    {autoLabSummary?.recommendation.winRatePct !== null &&
+                      autoLabSummary?.recommendation.winRatePct !== undefined && (
+                        <span className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                          ({autoLabSummary.recommendation.winRatePct.toFixed(1)}% WR · {autoLabSummary.recommendation.sampleSize} closed)
+                        </span>
+                      )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    {autoLabSummary
+                      ? autoLabSummary.recommendation.rationale
+                      : 'Use Triple-Lock (+50% T1 @ +4.5% & +2% BE ratchet) for highest accuracy; use 10%+ Profit or VCP Squeeze when NEPSE Gate is OPEN for bigger swings.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleJumpToPlanTab(autoLabSummary?.recommendation.planId ?? 'triple_lock')
+                  }
+                  className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium whitespace-nowrap shrink-0"
+                >
+                  Use Recommended
+                </button>
               </div>
-            </div>
-          ) : (
-            <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5 text-xs text-slate-500">
-              {loading ? 'Scanning consolidation breakouts, leading sectors & broker accumulation…' : 'Sync market data to scan setups.'}
-            </div>
-          )}
 
           {/* WIN-RATE MAXIMIZER ENGINE EMPIRICAL PROOF STRIP */}
           {winRateBoostSummary && winRateBoostSummary.tripleLockTrades > 0 && (
@@ -1104,6 +1178,8 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
               </div>
             </div>
           )}
+            </div>
+          )}
 
           {/* PRECISION MAX 5 BREAKOUT PICKS */}
           <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 overflow-hidden">
@@ -1163,49 +1239,17 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="inline-flex flex-wrap p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]">
+                  {/* Core 3 Proven / Highest-Accuracy Scanners */}
                   <button
                     type="button"
-                    onClick={() => setFocusBreakoutFilter('profit_10plus')}
+                    onClick={() => setFocusBreakoutFilter('triple_lock')}
                     className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'profit_10plus'
+                      focusBreakoutFilter === 'triple_lock'
                         ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs font-semibold'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    10%+ Profit ({profit10PlusTop5Breakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('vcp_squeeze')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'vcp_squeeze'
-                        ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    VCP Squeeze ({vcpSqueezeTop5Breakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('smart_money_base')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'smart_money_base'
-                        ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Broker Base ({smartMoneyBaseTop5Breakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('connors_rsi2')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'connors_rsi2'
-                        ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Connors RSI-2 ({connorsRsi2Top5.length})
+                    Triple-Lock WinMax ({winRateBoostSummary?.tripleLockQualifiedCount ?? 0}Q / {tripleLockTop5Breakouts.length})
                   </button>
                   <button
                     type="button"
@@ -1220,114 +1264,164 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFocusBreakoutFilter('bb_squeeze_bounce')}
+                    onClick={() => setFocusBreakoutFilter('connors_rsi2')}
                     className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'bb_squeeze_bounce'
-                        ? 'bg-white dark:bg-slate-900 text-violet-700 dark:text-violet-400 shadow-xs font-semibold'
+                      focusBreakoutFilter === 'connors_rsi2'
+                        ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs font-semibold'
                         : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    BB Squeeze ({bbSqueezeTop5.length})
+                    Connors RSI-2 ({connorsRsi2Top5.length})
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFocusBreakoutFilter('wyckoff_spring')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'wyckoff_spring'
-                        ? 'bg-white dark:bg-slate-900 text-cyan-700 dark:text-cyan-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    onClick={() => setShowMoreFocusScanners((v) => !v)}
+                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 transition-colors ${
+                      showMoreFocusScanners
+                        ? 'bg-slate-200/80 dark:bg-slate-700 text-slate-900 dark:text-slate-100'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    Wyckoff Spring ({wyckoffSpringTop5.length})
+                    <span>{showMoreFocusScanners ? 'Hide Other' : 'More Scanners (12)'}</span>
+                    {showMoreFocusScanners ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('triple_lock')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'triple_lock'
-                        ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Triple-Lock WinMax ({tripleLockTop5Breakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('sniper_5')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'sniper_5'
-                        ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Max 5 Sniper ({precisionTop5Breakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('accum_explosive')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'accum_explosive'
-                        ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Accum → Explosive ({accumExplosiveBreakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('downtrend_reversal')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'downtrend_reversal'
-                        ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Downtrend Reversal ({downtrendReversalBreakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('bottom_base')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'bottom_base'
-                        ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Bottom Base ({bottomBaseTop5Breakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('support_line')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'support_line'
-                        ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Support Line ({supportLineTop5Breakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('algo_picks')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'algo_picks'
-                        ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Trend Algo ({Math.min(5, positionalTrendPicks.length)})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('all_tight')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'all_tight'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Tight Base ({Math.min(5, focusedBreakouts.length)})
-                  </button>
+
+                  {showMoreFocusScanners && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('profit_10plus')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'profit_10plus'
+                            ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        10%+ Profit ({profit10PlusTop5Breakouts.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('vcp_squeeze')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'vcp_squeeze'
+                            ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        VCP Squeeze ({vcpSqueezeTop5Breakouts.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('smart_money_base')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'smart_money_base'
+                            ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        Broker Base ({smartMoneyBaseTop5Breakouts.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('bb_squeeze_bounce')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'bb_squeeze_bounce'
+                            ? 'bg-white dark:bg-slate-900 text-violet-700 dark:text-violet-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        BB Squeeze ({bbSqueezeTop5.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('wyckoff_spring')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'wyckoff_spring'
+                            ? 'bg-white dark:bg-slate-900 text-cyan-700 dark:text-cyan-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        Wyckoff Spring ({wyckoffSpringTop5.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('sniper_5')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'sniper_5'
+                            ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        Max 5 Sniper ({precisionTop5Breakouts.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('accum_explosive')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'accum_explosive'
+                            ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        Accum → Explosive ({accumExplosiveBreakouts.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('downtrend_reversal')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'downtrend_reversal'
+                            ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        Downtrend Reversal ({downtrendReversalBreakouts.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('bottom_base')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'bottom_base'
+                            ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        Bottom Base ({bottomBaseTop5Breakouts.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('support_line')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'support_line'
+                            ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        Support Line ({supportLineTop5Breakouts.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('algo_picks')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'algo_picks'
+                            ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs font-semibold'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        Trend Algo ({Math.min(5, positionalTrendPicks.length)})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter('all_tight')}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === 'all_tight'
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        Tight Base ({Math.min(5, focusedBreakouts.length)})
+                      </button>
+                    </>
+                  )}
                 </div>
 
                 <button
@@ -1775,50 +1869,28 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                                 {fmtPct(rec.live.changePct)}
                               </span>
                             </span>
-                            {rec.positionalAlgoScore !== undefined && (
-                              <>
-                                <span className="text-xs text-slate-400">·</span>
-                                <span
-                                  className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400 tabular-nums"
-                                  title="Positional Trend Algorithm Score"
-                                >
-                                  Algo {rec.positionalAlgoScore.toFixed(0)}%
-                                </span>
-                              </>
-                            )}
-                            {fe && (
-                              <>
-                                <span className="text-xs text-slate-400">·</span>
-                                <span
-                                  className="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 tabular-nums"
-                                  title="High-Win-Probability Consolidation + 2–3% Breakout Algorithm Score"
-                                >
-                                  Win Edge {fe.winProbabilityScore.toFixed(0)}%
-                                </span>
-                              </>
-                            )}
-                            <span className="text-xs text-slate-400">·</span>
                             <span
-                              className={`font-mono text-xs font-bold tabular-nums ${
+                              className={`font-mono text-xs font-semibold tabular-nums ${
                                 rec.confidencePct >= 90
                                   ? 'text-emerald-600 dark:text-emerald-400'
                                   : isDefensive
                                     ? 'text-amber-600 dark:text-amber-400'
-                                    : 'text-slate-700 dark:text-slate-200'
+                                    : 'text-slate-600 dark:text-slate-300'
                               }`}
                             >
-                              Gate Conf {rec.confidencePct.toFixed(0)}%
+                              Conf {rec.confidencePct.toFixed(0)}%
                             </span>
-                            <span className="text-xs text-slate-400">·</span>
-                            <span
-                              className={`font-mono text-xs font-semibold ${
-                                rec.fundamental.hasData
-                                  ? 'text-emerald-600 dark:text-emerald-400'
-                                  : 'text-amber-600 dark:text-amber-400'
-                              }`}
-                            >
-                              Fund: {rec.fundamental.hasData ? 'Yes' : 'No'}
-                            </span>
+                            {fe && (
+                              <>
+                                <span className="text-xs text-slate-300 dark:text-slate-700">·</span>
+                                <span
+                                  className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums"
+                                  title="High-Win-Probability Consolidation + Breakout Score"
+                                >
+                                  Edge {fe.winProbabilityScore.toFixed(0)}%
+                                </span>
+                              </>
+                            )}
                           </div>
 
                           <div className="text-xs text-slate-600 dark:text-slate-300">
@@ -1867,11 +1939,16 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                               <span className="font-sans font-semibold">{matchedPat.stage}</span>
                             </div>
                           )}
-                          {rec.riskNotes?.some((n) => n.startsWith('Risk Flag:') || n.startsWith('Chart Reversal Caution:')) && (
-                            <div className="text-[11px] font-medium text-amber-700 dark:text-amber-400 leading-snug">
-                              {rec.riskNotes.find((n) => n.startsWith('Risk Flag:') || n.startsWith('Chart Reversal Caution:'))}
+                          {rec.riskNotes?.filter((n) => n.startsWith('Risk Flag:') || n.startsWith('Chart Reversal Caution:')).map((note, idx) => (
+                            <div key={idx} className="text-[11px] font-medium text-amber-700 dark:text-amber-400 leading-snug">
+                              {note}
                             </div>
-                          )}
+                          ))}
+                          {rec.riskNotes?.filter((n) => n.startsWith('Info:')).map((note, idx) => (
+                            <div key={`info-${idx}`} className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                              {note}
+                            </div>
+                          ))}
                         </div>
 
                         <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-2 text-xs font-mono tabular-nums">
@@ -1965,6 +2042,9 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                               </span>{' '}
                               <span className="text-slate-500">({rec.plan.netRr?.toFixed(2) ?? '—'}R)</span>
                             </div>
+                            <div className="font-sans text-[10px] text-blue-700 dark:text-blue-400">
+                              Ratchet 50% @ Rs {(rec.tripleLockEdge?.scaleOutT1Price ?? Math.round(rec.plan.idealEntry * 1.045)).toFixed(0)} → SL +2.0%
+                            </div>
                           </div>
 
                           <div className="col-span-2 lg:col-span-1 flex items-center justify-end gap-2">
@@ -1975,6 +2055,17 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                               <div className="text-[11px] text-slate-500">
                                 {fmtNpr(rec.plan.allocatedCapitalNpr)}
                               </div>
+                              {deployBudget > 0 && rec.plan.maxRiskAtSlNpr > 0 && (
+                                <div
+                                  className={`text-[10px] font-semibold ${
+                                    (rec.plan.maxRiskAtSlNpr / deployBudget) * 100 <= 1.05
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-amber-600 dark:text-amber-400'
+                                  }`}
+                                >
+                                  Risk {fmtNpr(rec.plan.maxRiskAtSlNpr)} ({((rec.plan.maxRiskAtSlNpr / deployBudget) * 100).toFixed(2)}%)
+                                </div>
+                              )}
                             </div>
 
                             {isDefensive ? (
@@ -2012,13 +2103,26 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                               onClick={() => setExpandedFocusSymbol(isOpen ? null : rec.symbol)}
                               className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs whitespace-nowrap"
                             >
-                              {isOpen ? 'Hide' : 'Why'}
+                              {isOpen ? 'Less' : 'More'}
                             </button>
                           </div>
                         </div>
                       </div>
 
-                      {/* ENRICHED N-DAY DECISION TELEMETRY STRIP */}
+                      {/* SPOTLIGHTED 360° STOCK DECISION DASHBOARD */}
+                      <StockDecisionDashboardSection
+                        recommendation={rec}
+                        onInspectSymbol={onInspectSymbol}
+                        lookbackDays={lookbackDays}
+                      />
+
+                      {isPatternFocusTab && matchedPat && (
+                        <PatternSetupCardVisual symbol={rec.symbol} pattern={matchedPat} compact />
+                      )}
+
+                      {/* EXPANDABLE EXTRA DETAILS (moves dense N-day strip here to keep main view calm) */}
+                      {isOpen && (
+                        <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
                       {(() => {
                         const consolAvg = rec.historyN.consolidationAvgPrice ?? accumPx ?? null;
                         const consolSpreadPct =
@@ -2261,19 +2365,7 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                         );
                       })()}
 
-                      {/* STOCK DECISION DASHBOARD: VALUATION, MULTIPLES/PEG, BROKER VOLUME, 3Y EPS/DIV & INDUSTRY RANK */}
-                      <StockDecisionDashboardSection
-                        recommendation={rec}
-                        onInspectSymbol={onInspectSymbol}
-                        lookbackDays={lookbackDays}
-                      />
-
-                      {isPatternFocusTab && matchedPat && (
-                        <PatternSetupCardVisual symbol={rec.symbol} pattern={matchedPat} compact />
-                      )}
-
-                      {isOpen && (
-                        <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 space-y-3 text-xs text-slate-600 dark:text-slate-300">
+                        <div className="space-y-3 text-xs text-slate-600 dark:text-slate-300">
                           {!isPatternFocusTab && matchedPat && (
                             <PatternSetupCardVisual symbol={rec.symbol} pattern={matchedPat} compact />
                           )}
@@ -2336,6 +2428,7 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                               )}
                             </div>
                           </div>
+                        </div>
                         </div>
                       )}
                     </div>

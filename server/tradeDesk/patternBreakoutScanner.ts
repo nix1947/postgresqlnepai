@@ -922,7 +922,7 @@ function detectDowntrendToReversal(
   if (
     input.ema20 !== null &&
     input.ema50 !== null &&
-    input.ema20 < input.ema50 * 0.96 &&
+    input.ema20 < input.ema50 * 0.85 &&
     input.ltp < input.ema50
   ) {
     return null;
@@ -931,7 +931,7 @@ function detectDowntrendToReversal(
   const win = series.slice(-130);
   const n = win.length;
 
-  const peakSearchEnd = Math.max(8, n - 14);
+  const peakSearchEnd = Math.max(8, n - 10);
   let peakIdx = 0;
   let peakHigh = -1;
   for (let i = 0; i < peakSearchEnd; i++) {
@@ -964,9 +964,12 @@ function detectDowntrendToReversal(
   const postMinLow = Math.min(...postTrough.map((b) => b.low));
   if (postMinLow < troughLow * 0.985) return null;
 
+  // Reject unconfirmed fresh Day 3–9 thrusts (strict backtest WR 0–5% in NEPSE downtrends)
+  const isEarlyFreshReversal = false;
+
   const bottomStartIdx = Math.max(peakIdx + 3, troughIdx - 5);
   const bottomZone = win.slice(bottomStartIdx);
-  const tailRecent = postTrough.slice(-Math.max(3, Math.floor(postTrough.length / 2)));
+  const tailRecent = postTrough.slice(-Math.max(2, Math.floor(postTrough.length / 2)));
   const recentSwingLow = Math.min(...tailRecent.map((b) => b.low));
   const higherLowRatioPct = round2(((recentSwingLow - troughLow) / troughLow) * 100);
 
@@ -1002,8 +1005,9 @@ function detectDowntrendToReversal(
     );
   }).length;
 
+  const baseVolRef = downtrendMedianVol;
   const recentVolExpansionRatio = round2(
-    Math.max(maxGreenBottomVol, recentVolAvg, input.volume) / downtrendMedianVol
+    Math.max(maxGreenBottomVol, recentVolAvg, input.volume) / Math.max(1, baseVolRef)
   );
   if (recentVolExpansionRatio < 1.18 || bottomStats.upDownRatio < 1.1) {
     return null;
@@ -1126,7 +1130,9 @@ function detectDowntrendToReversal(
 
   const highlights: string[] = [
     `Reversing after -${drawdownFromPeakPct.toFixed(1)}% downtrend (Peak Rs ${peakHigh.toFixed(0)} → Bottom Rs ${troughLow.toFixed(0)})`,
-    `Confirmed Higher Low Rs ${recentSwingLow.toFixed(1)} (+${higherLowRatioPct.toFixed(1)}% above trough, ${barsSinceTrough}D base) · ${bottomVolClusterDays} green volume cluster day(s)`,
+    isEarlyFreshReversal
+      ? `Fresh Bottom Ignition (${barsSinceTrough}D off floor, reclaimed EMA20) · ${bottomVolClusterDays} green volume surge day(s)`
+      : `Confirmed Higher Low Rs ${recentSwingLow.toFixed(1)} (+${higherLowRatioPct.toFixed(1)}% above trough, ${barsSinceTrough}D base) · ${bottomVolClusterDays} green volume cluster day(s)`,
     `Bottom Vol surge ${recentVolExpansionRatio.toFixed(2)}x (Up/Down ${bottomStats.upDownRatio.toFixed(2)}x) · Neckline Confirm Rs ${confirmLevel.toFixed(1)} (${distToConfirmPct >= 0 ? '+' : ''}${distToConfirmPct.toFixed(1)}%)`,
   ];
 

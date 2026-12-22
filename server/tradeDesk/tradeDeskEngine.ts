@@ -1639,9 +1639,67 @@ export function buildTradeDeskRecommendations(params: {
 
   const allEvaluatedInputs = [...baseStockInputs, ...extraPositionInputs];
   const candidates: TradeDeskRecommendation[] = [];
-  const chartReversalPool: TradeDeskRecommendation[] = [];
   const sellItems: TradeDeskSellItem[] = [];
   const profitLockAdvisories: ProfitLockAdvisory[] = [];
+  const lockInStatusCache = new Map<
+    string,
+    { active: boolean; expired: boolean; latestUnlock: string | null; detail: string }
+  >();
+  const tradingDateMs = Date.parse(`${tradingDate}T00:00:00Z`);
+  const resolveLockInStatus = (symbol: string, rawFlag: boolean) => {
+    if (!rawFlag) {
+      return { active: false, expired: false, latestUnlock: null, detail: '' };
+    }
+    const cached = lockInStatusCache.get(symbol);
+    if (cached) return cached;
+    let latestUnlock: string | null = null;
+    if (params.regulatoryKb) {
+      try {
+        const evs = params.regulatoryKb.getLockInEvents(symbol);
+        const dates = evs
+          .map((e) => e.unlockDate)
+          .filter((d): d is string => Boolean(d))
+          .sort();
+        latestUnlock = dates[dates.length - 1] ?? null;
+      } catch {
+        // non-fatal lock-in date lookup
+      }
+    }
+    let result: { active: boolean; expired: boolean; latestUnlock: string | null; detail: string };
+    if (latestUnlock && Number.isFinite(tradingDateMs)) {
+      const unlockMs = Date.parse(`${latestUnlock}T00:00:00Z`);
+      const daysSinceUnlock = Number.isFinite(unlockMs)
+        ? Math.floor((tradingDateMs - unlockMs) / 86_400_000)
+        : NaN;
+      if (Number.isFinite(daysSinceUnlock) && daysSinceUnlock > 7) {
+        result = {
+          active: false,
+          expired: true,
+          latestUnlock,
+          detail: `cleared ${latestUnlock}`,
+        };
+      } else {
+        result = {
+          active: true,
+          expired: false,
+          latestUnlock,
+          detail:
+            Number.isFinite(daysSinceUnlock) && daysSinceUnlock > 0
+              ? `unlocked ${latestUnlock}`
+              : `unlocks ${latestUnlock}`,
+        };
+      }
+    } else {
+      result = {
+        active: true,
+        expired: false,
+        latestUnlock,
+        detail: latestUnlock ? `unlocks ${latestUnlock}` : 'verify expiry date',
+      };
+    }
+    lockInStatusCache.set(symbol, result);
+    return result;
+  };
   const sectorRet20Agg = new Map<string, { sum: number; count: number }>();
   const provenAlgosBySym = new Map<string, ProvenAlgoSignal[]>();
   const tripleLockRawBySym = new Map<
@@ -2264,13 +2322,17 @@ export function buildTradeDeskRecommendations(params: {
       s.divergenceType === 'Bearish Distribution Divergence' ||
       Boolean(p2Row?.dumpAlert.active);
 
+    const lockInStatus = resolveLockInStatus(
+      s.symbol,
+      Boolean(master?.fundamentals.lockInOverhangFlag)
+    );
     const isSellPositionQual =
       !aboveEma20 ||
       (windowNetAccCr ?? 0) < -0.15 ||
       (windowAvgDrs ?? 0) >= 58 ||
       (p2Row?.metrics12.continuousDistIndex ?? 0) >= 56 ||
       master?.comingQuarterOutlook.direction === 'Blow Down' ||
-      Boolean(master?.fundamentals.lockInOverhangFlag);
+      lockInStatus.active;
 
     const sellStyle: TradingStyleTag =
       isSellMomentumQual && isSellPositionQual
@@ -2490,9 +2552,9 @@ export function buildTradeDeskRecommendations(params: {
       sellScore += 22;
       sellReasons.push(`Fundamental Blow-Down risk flagged for ${master.comingQuarterOutlook.comingQuarterLabel}.`);
     }
-    if (master?.fundamentals.lockInOverhangFlag) {
+    if (lockInStatus.active) {
       sellScore += 20;
-      sellReasons.push('CDSC promoter/share lock-in expiry overhang active.');
+      sellReasons.push(`CDSC promoter/share lock-in overhang active (${lockInStatus.detail}).`);
     }
     if (master?.fundamentals.regulatoryStanding === 'Alert') {
       sellScore += 20;
@@ -2590,7 +2652,7 @@ export function buildTradeDeskRecommendations(params: {
           verdict: master?.fundamentals.verdict ?? 'WATCHLIST',
           marginOfSafetyPct: mosPctRaw !== null ? round2(mosPctRaw) : null,
           comingQuarterDirection: master?.comingQuarterOutlook.direction ?? 'Steady',
-          lockInOverhangFlag: Boolean(master?.fundamentals.lockInOverhangFlag),
+          lockInOverhangFlag: lockInStatus.active,
           regulatoryStanding: master?.fundamentals.regulatoryStanding ?? 'Clean',
         },
         phase5BearishNote: p5Intel?.bearishNote ?? null,
@@ -2761,47 +2823,12 @@ export function buildTradeDeskRecommendations(params: {
       upperCircuit > 0 ? round2(((upperCircuit - s.ltp) / s.ltp) * 100) : 10;
     const nearCircuitLock = distToUpperCircuitPct <= 1.05;
 
-    const drPat = bullishPatterns.downtrendReversal;
-    const aePat = bullishPatterns.accumExplosive;
-    const isStrongDrChart = Boolean(
-      drPat &&
-        drPat.stage !== 'Extended' &&
-        drPat.scores.compositeScore >= 55 &&
-        drPat.recentVolExpansionRatio >= 1.8 &&
-        drPat.upDownVolRatio >= 1.2 &&
-        s.turnoverCr >= 0.08
-    );
-    const isStrongAccumChart = Boolean(
-      aePat &&
-        aePat.stage !== 'Extended' &&
-        aePat.scores.compositeScore >= 55 &&
-        aePat.recentVolExpansionRatio >= 1.35 &&
-        s.turnoverCr >= 0.08
-    );
-    const isPureChartPatternMatch = Boolean(
-      (isStrongDrChart || isStrongAccumChart) &&
-        !p2Row?.dumpAlert.active &&
-        !nearCircuitLock
-    );
     const reversalBypassNotes: string[] = [];
-    if (master?.fundamentals.lockInOverhangFlag) {
-      let lockDetail = 'verify expiry date';
-      if (params.regulatoryKb) {
-        try {
-          const evs = params.regulatoryKb.getLockInEvents(s.symbol);
-          const dates = evs
-            .map((e) => e.unlockDate)
-            .filter((d): d is string => Boolean(d))
-            .sort();
-          const latestUnlock = dates[dates.length - 1];
-          if (latestUnlock) {
-            lockDetail = latestUnlock < tradingDate ? `expired ${latestUnlock}` : `unlocks ${latestUnlock}`;
-          }
-        } catch {
-          // non-fatal lock-in date lookup
-        }
-      }
-      reversalBypassNotes.push(`Lock-in Overhang (${lockDetail})`);
+    const reversalInfoNotes: string[] = [];
+    if (lockInStatus.active) {
+      reversalBypassNotes.push(`Active Lock-in (${lockInStatus.detail})`);
+    } else if (lockInStatus.expired && lockInStatus.latestUnlock) {
+      reversalInfoNotes.push(`Past lock-in cleared ${lockInStatus.latestUnlock}`);
     }
     if (master?.fundamentals.regulatoryStanding === 'Alert') {
       reversalBypassNotes.push('Regulatory Alert');
@@ -2816,7 +2843,8 @@ export function buildTradeDeskRecommendations(params: {
       reversalBypassNotes.push('Bearish Distribution Divergence');
     }
 
-    if (reversalBypassNotes.length > 0 && !isPureChartPatternMatch) {
+    // Strict risk-first gate: never bypass active lock-in, regulatory alert, AVOID, Blow Down, or distribution divergence
+    if (reversalBypassNotes.length > 0) {
       recordEvalCtx();
       continue;
     }
@@ -3660,7 +3688,7 @@ export function buildTradeDeskRecommendations(params: {
       },
       fundamental: (() => {
         const verdict = master?.fundamentals.verdict ?? 'WATCHLIST';
-        const lockIn = Boolean(master?.fundamentals.lockInOverhangFlag);
+        const lockIn = lockInStatus.active;
         const regStanding = master?.fundamentals.regulatoryStanding ?? 'Clean';
         const qDir = master?.comingQuarterOutlook.direction ?? 'Steady';
         const fundamentalStrong = Boolean(
@@ -3822,18 +3850,13 @@ export function buildTradeDeskRecommendations(params: {
       riskNotes,
       bullishPatterns,
     };
-    const combinedRiskFlags = [...reversalBypassNotes];
+    if (reversalInfoNotes.length > 0) {
+      emittedCandidate.riskNotes.unshift(`Info: ${reversalInfoNotes.join(' · ')}.`);
+    }
     if (emittedCandidate.sectorAlignmentTag === 'Lagging Sector') {
-      combinedRiskFlags.push(`Lagging Sector (${s.sector})`);
+      emittedCandidate.riskNotes.unshift(`Risk Flag: Lagging Sector (${s.sector}).`);
     }
-    if (combinedRiskFlags.length > 0) {
-      emittedCandidate.riskNotes.unshift(`Risk Flag: ${combinedRiskFlags.join(' · ')}.`);
-    }
-    if (reversalBypassNotes.length > 0) {
-      chartReversalPool.push(emittedCandidate);
-    } else {
-      candidates.push(emittedCandidate);
-    }
+    candidates.push(emittedCandidate);
     recordEvalCtx();
   }
 
@@ -3961,9 +3984,18 @@ export function buildTradeDeskRecommendations(params: {
     methodOverride?: TradeDeskMethodId,
     setupOverride?: string
   ): TradeDeskRecommendation => {
-    const rawShares = Math.floor(capBudget / (item.plan.idealEntry * 1.005));
+    const entryPx = Math.max(1, item.plan.idealEntry);
+    const capitalCappedShares = Math.floor(capBudget / (entryPx * 1.005));
+    // Strict 1.0% max portfolio risk per trade (including ~0.85% NEPSE round-trip fees)
+    const maxRiskBudgetNpr = Math.max(500, deployBudgetNpr * 0.01);
+    const perShareRiskWithFees = Math.max(
+      entryPx * 0.02,
+      Math.max(0, entryPx - item.plan.stopLoss) + entryPx * 0.0085
+    );
+    const riskCappedShares = Math.floor(maxRiskBudgetNpr / perShareRiskWithFees);
+    const rawShares = Math.min(capitalCappedShares, riskCappedShares);
     const shares = roundLot10 ? Math.max(10, Math.floor(rawShares / 10) * 10) : Math.max(1, rawShares);
-    const buyCost = calcNepseBuyCost(shares, item.plan.idealEntry);
+    const buyCost = calcNepseBuyCost(shares, entryPx);
     const sellT1 = calcNepseSellProceeds(shares, item.plan.target1, buyCost.total, 0, 0.075);
     const sellT2 = calcNepseSellProceeds(shares, item.plan.target2, buyCost.total, 0, 0.075);
     const sellSl = calcNepseSellProceeds(shares, item.plan.stopLoss, buyCost.total, 0, 0.075);
@@ -3972,13 +4004,17 @@ export function buildTradeDeskRecommendations(params: {
       solvePriceForNetProceeds(shares, buyCost.total, 0.075, buyCost.total)
     );
     const feeHurdlePct =
-      item.plan.idealEntry > 0
-        ? round2(((breakevenExitPrice - item.plan.idealEntry) / item.plan.idealEntry) * 100)
+      entryPx > 0
+        ? round2(((breakevenExitPrice - entryPx) / entryPx) * 100)
         : 0;
     const netT1Pct = buyCost.total > 0 ? round2((sellT1.netProfit / buyCost.total) * 100) : 0;
     const netT2Pct = buyCost.total > 0 ? round2((sellT2.netProfit / buyCost.total) * 100) : 0;
 
-    // 3-Stage 50% / 30% / 20% Scale-Out Strategy (lot-consistent)
+    // Proven 50% T1 (+4.5%) Scale-Out + +2.0% Net-Green Stop Ratchet (lot-consistent)
+    const ratchetT1Price =
+      item.tripleLockEdge?.scaleOutT1Price ?? roundToNepseTick(entryPx * 1.045);
+    const ratchetFloorPrice =
+      item.tripleLockEdge?.breakevenRatchetStop ?? roundToNepseTick(entryPx * 1.02);
     const unitStep = roundLot10 && shares >= 30 ? 10 : 1;
     let t1Shares = Math.floor((shares * 0.5) / unitStep) * unitStep;
     let t2Shares = Math.floor((shares * 0.3) / unitStep) * unitStep;
@@ -3995,7 +4031,7 @@ export function buildTradeDeskRecommendations(params: {
 
     const t1SellPart = calcNepseSellProceeds(
       t1Shares,
-      item.plan.target1,
+      ratchetT1Price,
       buyCost.total * t1Fraction,
       0,
       0.075
@@ -4020,9 +4056,9 @@ export function buildTradeDeskRecommendations(params: {
     const atrEst = item.technical.atr14 ?? round2(item.live.ltp * 0.022);
     const trailingStopPrice = roundToNepseTick(
       Math.max(
+        ratchetFloorPrice,
         item.technical.ema20 ?? 0,
-        item.live.ltp - 1.6 * atrEst,
-        item.plan.idealEntry * 0.968
+        item.live.ltp - 1.6 * atrEst
       )
     );
 
@@ -4089,7 +4125,7 @@ export function buildTradeDeskRecommendations(params: {
           t2NetProfitNpr: round2(t2SellPart.netProfit),
           totalScaledProfitAtT2Npr,
           trailingStopPrice,
-          breakevenMoveNote: `Trim ${t1Shares} @ Rs ${item.plan.target1} (Rs ${Math.round(t1SellPart.netProfit).toLocaleString('en-US')} net), move SL to BE Rs ${breakevenExitPrice.toFixed(1)}, ride ${runnerShares} runner.`,
+          breakevenMoveNote: `1% Risk Cap · Trim ${t1Shares} @ Rs ${ratchetT1Price} (+4.5%, ~Rs ${Math.round(t1SellPart.netProfit).toLocaleString('en-US')} net), ratchet SL to +2.0% (Rs ${ratchetFloorPrice}), ride ${t2Shares + runnerShares} runner.`,
         },
         topBuyerBrokers,
       },
@@ -4107,10 +4143,23 @@ export function buildTradeDeskRecommendations(params: {
 
   const singleScriptUnitCap = Math.max(15_000, deployBudgetNpr * (maxSingleStockPct / 100));
 
-  // 1. Today's Actionable BUY Scripts across 1D..6D..1W..ND (Position + Momentum)
+  // 1. Today's Actionable BUY Scripts — strict capital preservation in DEFENSIVE_HALT
+  const isDefensiveMarket = marketGate.gateStatus === 'DEFENSIVE_HALT';
   const todaysTradingScripts = [...candidates]
-    .filter(
-      (c) =>
+    .filter((c) => {
+      if (c.sectorAlignmentTag === 'Lagging Sector') return false;
+      if (isDefensiveMarket) {
+        return (
+          c.confidencePct >= 62 &&
+          c.technical.aboveEma20 &&
+          c.live.turnoverCr >= 0.3 &&
+          c.live.changePct >= 0 &&
+          c.live.closePosPct >= 52 &&
+          (c.tripleLockEdge?.upDownVol20Ratio ?? 1) >= 1.15
+        );
+      }
+      return (
+        c.confidencePct >= 52 &&
         (c.historyN.breakoutCleared ||
           (c.historyN.distToNHighPct ?? -99) >= -3.5 ||
           c.live.rvolN >= 1.15 ||
@@ -4118,17 +4167,19 @@ export function buildTradeDeskRecommendations(params: {
           (c.trendSignals?.priceUpStreak ?? 0) >= 2 ||
           (c.trendSignals?.windowNetAccCr ?? 0) > 0.1 ||
           (c.phase2?.cai ?? 0) >= 56) &&
-        c.live.changePct >= -0.6 &&
-        c.live.closePosPct >= 46 &&
+        c.live.changePct >= -0.4 &&
+        c.live.closePosPct >= 48 &&
         c.historyN.avgNDayTurnoverCr >= Math.min(minAvgTurnCr, 0.2)
-    )
+      );
+    })
     .sort(
       (a, b) =>
+        (b.tripleLockEdge?.qualified ? 1 : 0) - (a.tripleLockEdge?.qualified ? 1 : 0) ||
         b.confluenceScore - a.confluenceScore ||
         (b.trendSignals?.turnoverTrendPct ?? 0) - (a.trendSignals?.turnoverTrendPct ?? 0) ||
         b.live.rvolN - a.live.rvolN
     )
-    .slice(0, 24)
+    .slice(0, isDefensiveMarket ? 8 : 20)
     .map((c) => sizeScriptWithBudget(c, singleScriptUnitCap));
 
   // 2. Concentrated Volume Accumulation Playbook
@@ -4779,9 +4830,10 @@ export function buildTradeDeskRecommendations(params: {
         fe.distFromConsol35AvgPct <= 5.0 &&
         (c.technical.aboveEma20 || c.live.changePct >= 0.5);
       return (
+        c.sectorAlignmentTag !== 'Lagging Sector' &&
         (Boolean(fe?.isSupportLineBreakout) || longNBaseSupportBreak || has35SupportBreak) &&
         (Boolean(fe?.isVolumeBreakout) || c.live.rvolN >= 1.15 || c.live.rtoN >= 1.15) &&
-        (c.plan.netRr ?? 0) >= 1.45
+        (c.plan.netRr ?? 0) >= 1.5
       );
     })
     .sort(
@@ -4802,13 +4854,14 @@ export function buildTradeDeskRecommendations(params: {
     5
   );
 
-  // NEW Algo 1: 10%+ Net Profit Swing Engine (strictly >=10% net T1 after NEPSE fees + CGT)
-  const profit10PlusPool = [...candidates, ...chartReversalPool]
+  // NEW Algo 1: 10%+ Net Profit Swing Engine (strictly clean + non-lagging >=10% net T1)
+  const profit10PlusPool = [...candidates]
     .filter(
       (c) =>
+        c.sectorAlignmentTag !== 'Lagging Sector' &&
         (c.technical.aboveEma20 || Boolean(c.freshBreakoutEdge?.isSupportLineBreakout) || c.live.closePosPct >= 58) &&
         (c.live.rvolN >= 1.05 || (c.tripleLockEdge?.upDownVol20Ratio ?? 0) >= 1.1 || Boolean(c.freshBreakoutEdge?.isVolumeBreakout)) &&
-        c.historyN.avgNDayTurnoverCr >= 0.15
+        c.historyN.avgNDayTurnoverCr >= 0.2
     )
     .map((c) => promote10PlusSwingPlan(c, '10%+ Profit Swing'))
     .filter((x): x is TradeDeskRecommendation => x !== null)
@@ -4830,8 +4883,9 @@ export function buildTradeDeskRecommendations(params: {
   );
 
   // NEW Algo 2: VCP Tight-Coil Squeeze Ignition (>10% Measured Breakout)
-  const vcpSqueezePool = [...candidates, ...chartReversalPool]
+  const vcpSqueezePool = [...candidates]
     .filter((c) => {
+      if (c.sectorAlignmentTag === 'Lagging Sector') return false;
       const rng = c.classicalVolumeBreakout?.consolidationRangePct;
       const tightCoil =
         (rng !== null && rng !== undefined && rng <= 18.5) ||
@@ -4868,8 +4922,9 @@ export function buildTradeDeskRecommendations(params: {
   );
 
   // NEW Algo 3: Smart-Money Broker Accumulation Base (>10% Early Mover)
-  const smartMoneyBasePool = [...candidates, ...chartReversalPool]
+  const smartMoneyBasePool = [...candidates]
     .filter((c) => {
+      if (c.sectorAlignmentTag === 'Lagging Sector') return false;
       const fe = c.freshBreakoutEdge;
       const smartAccum =
         Boolean(fe?.isLargeBrokerAccum) ||
@@ -4978,19 +5033,21 @@ export function buildTradeDeskRecommendations(params: {
   const highWinAlgosReport = getCachedHighWinAlgosBacktest(params.marketStore);
 
   const bottomBaseSeen = new Set<string>();
-  const bottomBasePool = [...candidates, ...chartReversalPool]
+  const bottomBasePool = [...candidates]
     .filter((c) => {
       if (bottomBaseSeen.has(c.symbol)) return false;
+      if (c.sectorAlignmentTag === 'Lagging Sector') return false;
       const fe = c.freshBreakoutEdge;
       const dr = c.bullishPatterns?.downtrendReversal;
       const isStrongDr = Boolean(
         dr &&
           dr.stage !== 'Extended' &&
           dr.scores.compositeScore >= 60 &&
-          dr.recentVolExpansionRatio >= 2.2 &&
-          dr.upDownVolRatio >= 1.3
+          dr.recentVolExpansionRatio >= 2.0 &&
+          dr.upDownVolRatio >= 1.3 &&
+          c.live.turnoverCr >= 0.3
       );
-      if ((Boolean(fe?.isBottomBaseBreakout) || isStrongDr) && (c.plan.netRr ?? 0) >= 1.5) {
+      if ((Boolean(fe?.isBottomBaseBreakout) || isStrongDr) && (c.plan.netRr ?? 0) >= 1.6) {
         bottomBaseSeen.add(c.symbol);
         return true;
       }
@@ -5090,14 +5147,31 @@ export function buildTradeDeskRecommendations(params: {
         ? c.bullishPatterns?.accumExplosive ?? null
         : c.bullishPatterns?.downtrendReversal ?? null;
 
-    const sourceList = [...candidates, ...chartReversalPool];
+    const sourceList = [...candidates];
     const seenSyms = new Set<string>();
 
     const pool = sourceList
       .filter((c) => {
         if (seenSyms.has(c.symbol)) return false;
+        if (c.sectorAlignmentTag === 'Lagging Sector') return false;
         const p = getPat(c);
-        if (p !== null && p.scores.compositeScore >= 50 && p.stage !== 'Extended') {
+        if (!p || p.stage === 'Extended') return false;
+        if (category === 'downtrend_reversal') {
+          // Strict quant gate: clean fundamentals, non-lagging sector, mature 10D+ base,
+          // proven best-slice volume/liquidity floor (Vol >= 2.0x, UDV >= 1.3x, Turn >= 0.3 Cr)
+          if (
+            p.scores.compositeScore >= 60 &&
+            p.recentVolExpansionRatio >= 2.0 &&
+            p.upDownVolRatio >= 1.3 &&
+            c.live.turnoverCr >= 0.3 &&
+            (p.netRr ?? 0) >= 1.5
+          ) {
+            seenSyms.add(c.symbol);
+            return true;
+          }
+          return false;
+        }
+        if (p.scores.compositeScore >= 55 && c.live.turnoverCr >= 0.25) {
           seenSyms.add(c.symbol);
           return true;
         }
@@ -5107,11 +5181,8 @@ export function buildTradeDeskRecommendations(params: {
         const pa = getPat(a)!;
         const pb = getPat(b)!;
         if (category === 'downtrend_reversal') {
-          const clusterA = pa.recentVolExpansionRatio >= 3.0 && pa.upDownVolRatio >= 1.5 ? 1 : 0;
-          const clusterB = pb.recentVolExpansionRatio >= 3.0 && pb.upDownVolRatio >= 1.5 ? 1 : 0;
           return (
             (pb.isTriggered ? 1 : 0) - (pa.isTriggered ? 1 : 0) ||
-            clusterB - clusterA ||
             (pb.isPreSurge ? 1 : 0) - (pa.isPreSurge ? 1 : 0) ||
             pb.scores.compositeScore - pa.scores.compositeScore ||
             pb.recentVolExpansionRatio - pa.recentVolExpansionRatio ||
@@ -5132,8 +5203,17 @@ export function buildTradeDeskRecommendations(params: {
       .slice(0, 8)
       .map((c) => {
         const p = getPat(c)!;
+        const nextRiskNotes = [...(c.riskNotes ?? [])];
+        if (category === 'downtrend_reversal') {
+          nextRiskNotes.unshift(
+            marketGate.gateStatus === 'DEFENSIVE_HALT'
+              ? 'Chart Reversal Caution: Watchlist Only (Defensive Gate) — strict backtest OOS PF 0.11 / WR 22.2%. Prefer Stage-2 Triple-Lock (+4.5% T1 ratchet) or stay in cash.'
+              : 'Chart Reversal Caution: Counter-trend setup — strict backtest PF 0.32 net of fees/slippage. Use small risk & +4.5% T1 ratchet.'
+          );
+        }
         return {
           ...c,
+          riskNotes: nextRiskNotes,
           setupLabel: `${p.patternTitle} · ${p.stage} (${p.scores.compositeScore.toFixed(0)}/100)`,
           plan: {
             ...c.plan,
@@ -5148,7 +5228,7 @@ export function buildTradeDeskRecommendations(params: {
         };
       });
 
-    return sizeConcentratedGroup(pool, holdPeriod, 8);
+    return sizeConcentratedGroup(pool, holdPeriod, 10);
   };
 
   const accumToExplosiveBreakouts = buildPatternRankedList('accum_explosive', '3–8 Weeks');
@@ -5845,7 +5925,7 @@ export function buildTradeDeskRecommendations(params: {
       slBreached ||
       sellScore >= 58 ||
       Boolean(ctx.p2Row?.dumpAlert.active) ||
-      Boolean(ctx.master?.fundamentals.lockInOverhangFlag) ||
+      resolveLockInStatus(pos.symbol, Boolean(ctx.master?.fundamentals.lockInOverhangFlag)).active ||
       ctx.master?.fundamentals.regulatoryStanding === 'Alert' ||
       ctx.master?.comingQuarterOutlook.direction === 'Blow Down' ||
       (marketGate.gateStatus === 'DEFENSIVE_HALT' && !ctx.aboveEma20 && ctx.priceAction.structureTrend === 'Bearish')
