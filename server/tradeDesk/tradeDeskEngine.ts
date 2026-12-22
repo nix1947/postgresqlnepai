@@ -5062,7 +5062,7 @@ export function buildTradeDeskRecommendations(params: {
       .filter((item): item is { c: TradeDeskRecommendation; sig: ProvenAlgoSignal } => {
         if (!item) return false;
         if (skipLaggingSector && item.c.sectorAlignmentTag === 'Lagging Sector') return false;
-        return item.sig.score >= 58;
+        return item.sig.score >= 68;
       })
       .sort(
         (a, b) =>
@@ -5101,7 +5101,7 @@ export function buildTradeDeskRecommendations(params: {
     'connors_rsi2',
     '3–10 Sessions (RSI-2 Dip)',
     'Connors RSI-2 Dip',
-    false
+    true
   );
   const avwapPullbackTop5 = buildProvenAlgoTop5(
     'avwap_pullback',
@@ -5119,19 +5119,19 @@ export function buildTradeDeskRecommendations(params: {
     'wyckoff_spring',
     '5–14 Sessions (Spring Reclaim)',
     'Wyckoff Spring',
-    false
+    true
   );
   const downtrendVolReversalTop5 = buildProvenAlgoTop5(
     'downtrend_vol_reversal',
     '6–16 Sessions (Reversal Breakout)',
     'Downtrend Reversal + Vol',
-    false
+    true
   );
   const steadyStaircaseTop5 = buildProvenAlgoTop5(
     'steady_staircase_vol',
     '5–14 Sessions (Steady Climb)',
     'Steady Climb + Vol',
-    false
+    true
   );
   const highWinAlgosReport = getCachedHighWinAlgosBacktest(params.marketStore);
   const recentRetestWatch = getRecentBreakoutRetestWatch(params.marketStore, 5);
@@ -5180,6 +5180,7 @@ export function buildTradeDeskRecommendations(params: {
 
   const tripleLockPool = [...candidates]
     .filter((c) => {
+      if (c.sectorAlignmentTag === 'Lagging Sector') return false;
       const tl = c.tripleLockEdge;
       return (
         tl !== undefined &&

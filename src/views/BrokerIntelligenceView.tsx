@@ -13,6 +13,7 @@ import {
   formatNprCompact,
   tierBadgeClass,
 } from '../components/floorsheet/FloorSheetHelpers';
+import { SmartBrokerLeaderboardPanel } from '../components/floorsheet/SmartBrokerLeaderboardPanel';
 
 interface BrokerIntelligenceViewProps {
   initialBrokerId?: string | null;
@@ -256,6 +257,8 @@ export const BrokerIntelligenceView: React.FC<BrokerIntelligenceViewProps> = ({
           </button>
         }
       />
+
+      <SmartBrokerLeaderboardPanel onSelectSymbol={onInspectStockFloorSheet} />
 
       {/* Date Range Selection Bar */}
       {(data?.availableDates?.length ?? 0) > 0 && (

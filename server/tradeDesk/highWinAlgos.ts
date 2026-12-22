@@ -90,6 +90,8 @@ export interface OhlcBar {
 }
 
 const ROUND_TRIP_FEE_PCT = 0.85; // SEBON broker + SEBON fee + DP friction
+const ROUND_TRIP_SLIPPAGE_PCT = 0.30; // Realistic bid-ask + next-open slippage
+const TOTAL_FRICTION_PCT = ROUND_TRIP_FEE_PCT + ROUND_TRIP_SLIPPAGE_PCT;
 
 const ALGO_META: Record<
   ProvenAlgoId,
@@ -105,42 +107,42 @@ const ALGO_META: Record<
     name: 'Connors RSI-2 Dip',
     author: 'Larry Connors',
     edgeType: 'Mean Reversion',
-    ruleSummary: 'Close > SMA50 uptrend, sharp 2-day oversold RSI(2) <= 18, buy the panic dip for quick snap-back.',
+    ruleSummary: 'Close > SMA50 rising uptrend, deep panic RSI(2) <= 10 (Wilder) with stabilizing >=45% close location.',
     targetNote: '+7% to +12% swing / EMA10 revert',
   },
   avwap_pullback: {
     name: 'EMA20 / VWAP Pullback',
     author: 'Brian Shannon / Minervini',
     edgeType: 'Trend Pullback',
-    ruleSummary: 'EMA20 >= SMA50 uptrend, quiet retest within -2.5% to +2.8% of EMA20 with positive Up/Down volume.',
+    ruleSummary: 'Strict EMA20 >= SMA50 uptrend, tight hold within -2.0% to +2.5% of EMA20, U/D Vol >=1.15x, no falling red knife.',
     targetNote: '+10% to +18% continuation leg',
   },
   bb_squeeze_bounce: {
     name: 'Bollinger Squeeze',
     author: 'John Bollinger',
     edgeType: 'Volatility Squeeze',
-    ruleSummary: '20D Bollinger Band width compressed into bottom 40% of 60D range with green release candle.',
+    ruleSummary: 'True 20D BB compression (<=25th pctile of 60D) releasing above EMA20 with U/D Vol >=1.10x.',
     targetNote: '+10% to +20% expansion wave',
   },
   wyckoff_spring: {
     name: 'Wyckoff Spring / Turtle Soup',
     author: 'Wyckoff / Linda Raschke',
     edgeType: 'Liquidity Sweep',
-    ruleSummary: 'Brief undercut below prior 20D low that snaps right back above support on strong closing conviction.',
+    ruleSummary: 'Undercut below 20D low reclaimed strongly (+0.5%+, >=65% close, >=1.30x RVOL, U/D >=1.05x).',
     targetNote: '+10% to +18% short-trap rebound',
   },
   downtrend_vol_reversal: {
     name: 'Downtrend Reversal + Vol',
     author: 'Stan Weinstein / Stage-2 Base',
     edgeType: 'Reversal Breakout',
-    ruleSummary: '10%+ prior pullback stabilizes with a higher low, then reclaims 5D high or EMA20 on >=1.35x RVOL.',
+    ruleSummary: '10%+ pullback holds higher low, reclaims 5D high/EMA20 on >=1.80x RVOL, U/D >=1.20x, capped <=+6% chase.',
     targetNote: '+12% to +20% bottom-reversal wave',
   },
   steady_staircase_vol: {
-    name: 'Steady Climb + Vol (2–5D)',
+    name: 'Steady Climb + Vol (3–5D)',
     author: 'Minervini Drift / Accumulation',
     edgeType: 'Steady Climb',
-    ruleSummary: '2–5 consecutive controlled +0.4% to +3.3% green days (cumulative 1.5–11.5%) backed by rising volume.',
+    ruleSummary: '3–5 consecutive controlled +0.4% to +3.3% green days (<=8.5% total) above rising EMA20 with volume.',
     targetNote: '+10.5% to +18% continuation climb',
   },
 };
@@ -159,15 +161,27 @@ function clamp(n: number, min: number, max: number): number {
 
 export function computeRsiAt(closes: number[], endIdx: number, period: number): number | null {
   if (endIdx < period) return null;
+  // Use Wilder's smoothed RSI over a bounded warm-up window for accurate short-period RSI(2)
+  const warmupStart = Math.max(1, endIdx - period * 10 + 1);
+  const seedEnd = Math.min(endIdx, warmupStart + period - 1);
   let gains = 0;
   let losses = 0;
-  for (let i = endIdx - period + 1; i <= endIdx; i++) {
+  let count = 0;
+  for (let i = warmupStart; i <= seedEnd; i++) {
     const delta = closes[i] - closes[i - 1];
     if (delta > 0) gains += delta;
     else losses -= delta;
+    count += 1;
   }
-  const avgGain = gains / period;
-  const avgLoss = losses / period;
+  let avgGain = count > 0 ? gains / count : 0;
+  let avgLoss = count > 0 ? losses / count : 0;
+  for (let i = seedEnd + 1; i <= endIdx; i++) {
+    const delta = closes[i] - closes[i - 1];
+    const gain = delta > 0 ? delta : 0;
+    const loss = delta < 0 ? -delta : 0;
+    avgGain = (avgGain * (period - 1) + gain) / period;
+    avgLoss = (avgLoss * (period - 1) + loss) / period;
+  }
   if (avgLoss === 0) return avgGain === 0 ? 50 : 100;
   const rs = avgGain / avgLoss;
   return 100 - 100 / (1 + rs);
@@ -283,23 +297,25 @@ export function evaluateProvenAlgosAt(params: {
 
   const signals: ProvenAlgoSignal[] = [];
 
-  // 1) Larry Connors RSI-2 Uptrend Pullback (Classic 65–75% equity win-rate mean reversion)
+  // 1) Larry Connors RSI-2 Deep Panic Dip (strictly inside rising SMA50 uptrend + stabilizing close)
   if (
     sma50 !== null &&
-    bar.close > sma50 * 0.995 &&
+    bar.close > sma50 &&
     sma50Rising &&
     rsi2 !== null &&
-    rsi2 <= 18 &&
-    ret3dPct <= -1.2 &&
-    chgPct > -8.5 // exclude circuit-down crashes
+    rsi2 <= 10 &&
+    ret3dPct <= -2.0 &&
+    chgPct > -8.0 && // exclude circuit-down crashes
+    closePosPct >= 45 &&
+    (udv20 === null || udv20 >= 1.05)
   ) {
     const score = clamp(
       Math.round(
-        58 +
-          (18 - rsi2) * 1.4 +
-          (bar.close > sma50 ? 6 : 0) +
-          (closePosPct >= 40 ? 6 : 0) +
-          (udv20 !== null && udv20 >= 1.1 ? 5 : 0)
+        60 +
+          (10 - rsi2) * 2.0 +
+          (closePosPct >= 60 ? 8 : 3) +
+          (udv20 !== null && udv20 >= 1.2 ? 7 : 3) +
+          (ema20 !== null && sma50 < ema20 ? 4 : 0)
       ),
       0,
       98
@@ -307,9 +323,9 @@ export function evaluateProvenAlgosAt(params: {
     signals.push({
       algoId: 'connors_rsi2',
       score,
-      triggerReason: `RSI(2) oversold at ${round1(rsi2)} inside rising SMA50 uptrend (3D ${round1(ret3dPct)}%) — classic mean-reversion dip`,
+      triggerReason: `Deep Wilder RSI(2) at ${round1(rsi2)} inside rising SMA50 uptrend (3D ${round1(ret3dPct)}%, close ${Math.round(closePosPct)}%) — mean-reversion dip`,
       targetPctGross: 8.5,
-      stopPctGross: 6.0,
+      stopPctGross: 5.5,
       maxHoldSessions: 10,
       rsi2: round1(rsi2),
       bbWidthPct: bb ? round1(bb.widthPct) : null,
@@ -319,25 +335,26 @@ export function evaluateProvenAlgosAt(params: {
     });
   }
 
-  // 2) EMA20 / Institutional Pullback (Brian Shannon / Mark Minervini)
+  // 2) EMA20 / Institutional Pullback (strict uptrend EMA20 >= SMA50, no falling red knives)
   if (
     ema20 !== null &&
     sma50 !== null &&
-    ema20 >= sma50 * 0.99 &&
+    ema20 >= sma50 &&
+    sma50Rising &&
     ema20DistPct !== null &&
-    ema20DistPct >= -2.5 &&
-    ema20DistPct <= 2.8 &&
-    (udv20 === null || udv20 >= 1.02) &&
-    ((chgPct >= 0.0 && closePosPct >= 52) || (rvol <= 1.05 && closePosPct >= 48 && chgPct >= -1.8))
+    ema20DistPct >= -2.0 &&
+    ema20DistPct <= 2.5 &&
+    (udv20 === null || udv20 >= 1.15) &&
+    ((chgPct >= 0.0 && closePosPct >= 55) || (rvol <= 0.85 && closePosPct >= 52 && chgPct >= -0.3))
   ) {
-    const isReclaim = chgPct >= 0.1 && closePosPct >= 55;
+    const isReclaim = chgPct >= 0.1 && closePosPct >= 58;
     const score = clamp(
       Math.round(
         60 +
-          (isReclaim ? 10 : 4) +
-          (ema20 > sma50 ? 8 : 0) +
-          ((udv20 ?? 1) >= 1.2 ? 7 : 3) +
-          (2.8 - Math.abs(ema20DistPct)) * 3
+          (isReclaim ? 11 : 5) +
+          (bar.close >= ema20 ? 7 : 2) +
+          ((udv20 ?? 1) >= 1.3 ? 8 : 4) +
+          (2.5 - Math.abs(ema20DistPct)) * 3
       ),
       0,
       98
@@ -345,9 +362,9 @@ export function evaluateProvenAlgosAt(params: {
     signals.push({
       algoId: 'avwap_pullback',
       score,
-      triggerReason: `${isReclaim ? 'Green reclaim' : 'Quiet dry-up retest'} at EMA20 (${round1(ema20DistPct)}% dist) with Uptrend EMA20>=SMA50 & U/D Vol ${(udv20 ?? 1).toFixed(2)}x`,
+      triggerReason: `${isReclaim ? 'Green reclaim' : 'Dry-up hold'} at EMA20 (${round1(ema20DistPct)}% dist), strict EMA20>=SMA50 & U/D Vol ${(udv20 ?? 1).toFixed(2)}x`,
       targetPctGross: 12.0,
-      stopPctGross: 5.5,
+      stopPctGross: 5.0,
       maxHoldSessions: 15,
       rsi2: rsi2 !== null ? round1(rsi2) : null,
       bbWidthPct: bb ? round1(bb.widthPct) : null,
@@ -357,7 +374,7 @@ export function evaluateProvenAlgosAt(params: {
     });
   }
 
-  // 3) John Bollinger Squeeze Release / Band Bounce
+  // 3) John Bollinger True Squeeze Release (bottom 25th pctile compression + EMA20 reclaim + accumulation)
   if (bb !== null) {
     const lookbackStart = Math.max(20, idx - 59);
     const widths: number[] = [];
@@ -367,20 +384,25 @@ export function evaluateProvenAlgosAt(params: {
     }
     const belowCount = widths.filter((w) => w <= bb.widthPct).length;
     const widthPctile = widths.length > 0 ? (belowCount / widths.length) * 100 : 50;
-    const isSqueeze = widthPctile <= 40 || bb.widthPct <= 11.5;
+    const isSqueeze = widthPctile <= 25 || bb.widthPct <= 9.0;
     const bandRelease =
-      bb.pctB >= 0.42 && bb.pctB <= 0.9 && chgPct >= 0.15 && closePosPct >= 52 && rvol >= 0.95;
-    const lowerBounce =
-      bb.pctB >= 0.04 && bb.pctB <= 0.36 && chgPct >= 0.25 && closePosPct >= 58 && (sma50 === null || bar.close >= sma50 * 0.96);
+      bb.pctB >= 0.5 &&
+      bb.pctB <= 0.9 &&
+      chgPct >= 0.4 &&
+      closePosPct >= 58 &&
+      rvol >= 1.15 &&
+      ema20 !== null &&
+      bar.close >= ema20 &&
+      (udv20 === null || udv20 >= 1.1);
 
-    if (isSqueeze && (bandRelease || lowerBounce)) {
+    if (isSqueeze && bandRelease) {
       const score = clamp(
         Math.round(
-          58 +
-            (40 - Math.min(40, widthPctile)) * 0.45 +
-            (closePosPct >= 65 ? 8 : 3) +
-            (rvol >= 1.25 ? 8 : 3) +
-            (bandRelease && ema20 && bar.close > ema20 ? 5 : 0)
+          60 +
+            (25 - Math.min(25, widthPctile)) * 0.6 +
+            (closePosPct >= 68 ? 9 : 4) +
+            (rvol >= 1.4 ? 9 : 4) +
+            ((udv20 ?? 1) >= 1.25 ? 6 : 2)
         ),
         0,
         98
@@ -388,9 +410,9 @@ export function evaluateProvenAlgosAt(params: {
       signals.push({
         algoId: 'bb_squeeze_bounce',
         score,
-        triggerReason: `Bollinger Bandwidth tight at ${round1(bb.widthPct)}% (${Math.round(widthPctile)}th pctile) — ${bandRelease ? 'mid-band release' : 'lower-band bounce'} (%B ${bb.pctB.toFixed(2)})`,
+        triggerReason: `True BB squeeze ${round1(bb.widthPct)}% (${Math.round(widthPctile)}th pctile) releasing above EMA20 on ${rvol.toFixed(2)}x RVOL & U/D ${(udv20 ?? 1).toFixed(2)}x`,
         targetPctGross: 12.5,
-        stopPctGross: 5.5,
+        stopPctGross: 5.0,
         maxHoldSessions: 16,
         rsi2: rsi2 !== null ? round1(rsi2) : null,
         bbWidthPct: round1(bb.widthPct),
@@ -401,7 +423,7 @@ export function evaluateProvenAlgosAt(params: {
     }
   }
 
-  // 4) Wyckoff Spring / Linda Raschke Turtle Soup (Failed Breakdown Sweep)
+  // 4) Wyckoff Spring / Turtle Soup (high-conviction stop-hunt reclaim with real volume)
   const lookbackLowStart = Math.max(0, idx - 20);
   let prior20Low = Infinity;
   for (let j = lookbackLowStart; j < idx; j++) {
@@ -409,26 +431,29 @@ export function evaluateProvenAlgosAt(params: {
     if (jl > 0 && jl < prior20Low) prior20Low = jl;
   }
   if (Number.isFinite(prior20Low) && prior20Low > 0) {
-    const sweptToday = low < prior20Low * 1.003 && bar.close >= prior20Low * 0.998;
+    const sweptToday = low < prior20Low * 1.002 && bar.close >= prior20Low;
     const sweptYesterday =
       prevBar.low > 0 &&
-      prevBar.low < prior20Low * 1.003 &&
-      bar.close > prevBar.high * 0.995 &&
+      prevBar.low < prior20Low * 1.002 &&
+      bar.close > prevBar.high &&
       bar.close >= prior20Low;
     if (
       (sweptToday || sweptYesterday) &&
-      closePosPct >= 56 &&
-      chgPct >= 0.0 &&
-      rvol >= 0.95
+      closePosPct >= 65 &&
+      chgPct >= 0.5 &&
+      chgPct <= 7.0 &&
+      rvol >= 1.3 &&
+      (udv20 === null || udv20 >= 1.05)
     ) {
       const springLow = sweptToday ? low : Math.min(low, prevBar.low);
-      const stopPct = clamp(((bar.close - springLow * 0.99) / bar.close) * 100, 3.0, 7.0);
+      const stopPct = clamp(((bar.close - springLow * 0.99) / bar.close) * 100, 3.0, 6.0);
       const score = clamp(
         Math.round(
           62 +
-            (closePosPct >= 75 ? 10 : 5) +
-            (rvol >= 1.3 ? 10 : 4) +
-            (chgPct >= 1.5 ? 6 : 2)
+            (closePosPct >= 78 ? 10 : 5) +
+            (rvol >= 1.6 ? 10 : 5) +
+            (chgPct >= 1.5 ? 6 : 2) +
+            ((udv20 ?? 1) >= 1.2 ? 5 : 0)
         ),
         0,
         98
@@ -436,7 +461,7 @@ export function evaluateProvenAlgosAt(params: {
       signals.push({
         algoId: 'wyckoff_spring',
         score,
-        triggerReason: `Undercut 20D low (Rs ${round1(prior20Low)}) and reclaimed on ${Math.round(closePosPct)}% close location (${rvol.toFixed(2)}x RVOL) — stop-hunt reversal`,
+        triggerReason: `Undercut 20D low (Rs ${round1(prior20Low)}) reclaimed at ${Math.round(closePosPct)}% close on ${rvol.toFixed(2)}x RVOL — confirmed spring`,
         targetPctGross: 12.0,
         stopPctGross: round1(stopPct),
         maxHoldSessions: 14,
@@ -449,7 +474,7 @@ export function evaluateProvenAlgosAt(params: {
     }
   }
 
-  // 5) Downtrend Reversal + Volume Breakout (higher low + 5D high/EMA20 reclaim on >=1.35x RVOL)
+  // 5) Downtrend Reversal + Volume Breakout (strict institutional volume, no extended chases)
   const lookback20Start = Math.max(0, idx - 20);
   let high20 = 0;
   let low10 = Infinity;
@@ -481,15 +506,16 @@ export function evaluateProvenAlgosAt(params: {
     (pullbackPct >= 10 || hadBelowSma50) &&
     higherLowOk &&
     reclaimOk &&
-    rvol >= 1.35 &&
-    chgPct >= 0.5 &&
-    chgPct <= 8.5 &&
-    closePosPct >= 58
+    rvol >= 1.8 &&
+    (udv20 === null || udv20 >= 1.2) &&
+    chgPct >= 0.8 &&
+    chgPct <= 6.0 &&
+    closePosPct >= 62
   ) {
     const stopPct = clamp(
       Number.isFinite(low10) && low10 > 0 ? ((bar.close - low10 * 0.99) / bar.close) * 100 : 5.5,
       3.5,
-      7.0
+      6.5
     );
     const score = clamp(
       Math.round(
@@ -535,7 +561,7 @@ export function evaluateProvenAlgosAt(params: {
       break;
     }
   }
-  if (climbDays >= 2) {
+  if (climbDays >= 3) {
     const baseBar = bars[idx - climbDays];
     const cumRisePct = baseBar && baseBar.close > 0 ? ((bar.close - baseBar.close) / baseBar.close) * 100 : 0;
     const avgStreakVol = streakVolSum / climbDays;
@@ -549,14 +575,16 @@ export function evaluateProvenAlgosAt(params: {
     }
     const baseAvgVol = baseVolCount > 0 ? baseVolSum / baseVolCount : avgVol20;
     const streakVolRatio = baseAvgVol > 0 ? avgStreakVol / baseAvgVol : 1;
-    const volConfirmed = streakVolRatio >= 1.15 || (rvol >= 1.2 && (udv20 ?? 0) >= 1.15);
+    const volConfirmed = streakVolRatio >= 1.2 || (rvol >= 1.25 && (udv20 ?? 0) >= 1.2);
 
     if (
-      cumRisePct >= 1.5 &&
-      cumRisePct <= 11.5 &&
+      cumRisePct >= 1.8 &&
+      cumRisePct <= 8.5 &&
       volConfirmed &&
-      closePosPct >= 55 &&
-      (ema20 === null || bar.close >= ema20 * 0.985)
+      closePosPct >= 60 &&
+      ema20 !== null &&
+      bar.close >= ema20 &&
+      (sma50 === null || ema20 >= sma50 * 0.995)
     ) {
       const score = clamp(
         Math.round(
@@ -743,7 +771,7 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
       });
       const sigBreadth = dateBreadthPct.get(bars[i].date) ?? 0;
       for (const sig of sigs) {
-        if (i - cooldown[sig.algoId] < 6) continue;
+        if (i - cooldown[sig.algoId] < 10) continue;
         cooldown[sig.algoId] = i;
 
         const entry = bars[i + 1].open > 0 ? bars[i + 1].open : bars[i].close;
@@ -751,7 +779,7 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
         const targetPx = entry * (1 + sig.targetPctGross / 100);
         const stopPx = entry * (1 - sig.stopPctGross / 100);
         const t1Px = entry * 1.045; // +4.5% gross partial exit
-        const ratchetStopPx = entry * 1.015; // +1.5% gross protected runner stop
+        const ratchetStopPx = entry * 1.02; // +2.0% gross protected net-green stop (matches tradeDeskEngine)
         const maxExitIdx = Math.min(bars.length - 1, i + 1 + sig.maxHoldSessions);
 
         // 1) Baseline: single wide target + fixed stop
@@ -770,7 +798,7 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
             break;
           }
         }
-        const netRetPct = ((exitPx - entry) / entry) * 100 - ROUND_TRIP_FEE_PCT;
+        const netRetPct = ((exitPx - entry) / entry) * 100 - TOTAL_FRICTION_PCT;
         record(acc[sig.algoId], netRetPct, holdDays);
 
         // 2) Ratchet: sell 50% @ +4.5% gross T1, move remaining SL to +1.5% gross
@@ -809,7 +837,7 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
         const ratchetGrossPct = tookT1
           ? 0.5 * 4.5 + 0.5 * (((rExitPx - entry) / entry) * 100)
           : ((rExitPx - entry) / entry) * 100;
-        const ratchetNetPct = ratchetGrossPct - ROUND_TRIP_FEE_PCT;
+        const ratchetNetPct = ratchetGrossPct - TOTAL_FRICTION_PCT;
         record(accRatchet[sig.algoId], ratchetNetPct, rHoldDays);
 
         // 3) Ratchet + Healthy Market Regime (>=35% active equities above 20-DMA)
@@ -857,7 +885,7 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
           const tGrossPct = tTookT1
             ? 0.5 * 4.5 + 0.5 * (((tExitPx - entry) / entry) * 100)
             : ((tExitPx - entry) / entry) * 100;
-          record(accTightRs[sig.algoId], tGrossPct - ROUND_TRIP_FEE_PCT, tHoldDays);
+          record(accTightRs[sig.algoId], tGrossPct - TOTAL_FRICTION_PCT, tHoldDays);
         }
       }
     }

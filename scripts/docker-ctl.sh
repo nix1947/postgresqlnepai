@@ -9,7 +9,12 @@
 #   ./scripts/docker-ctl.sh update     # git pull + rebuild & restart
 #   ./scripts/docker-ctl.sh status     # Show container status & access URLs
 #   ./scripts/docker-ctl.sh logs       # Follow live logs (Ctrl+C to exit)
-#   ./scripts/docker-ctl.sh health     # Check app /healthz endpoint
+#   ./scripts/docker-ctl.sh health        # Check app /healthz endpoint
+#   ./scripts/docker-ctl.sh auto-on [min] # Enable cron auto-pull & auto-rebuild (default: every 5 min)
+#   ./scripts/docker-ctl.sh auto-off      # Disable cron auto-pull & auto-rebuild
+#   ./scripts/docker-ctl.sh auto-hook     # Install git hook so manual `git pull` auto-rebuilds
+#   ./scripts/docker-ctl.sh auto-run      # Run one check/pull/rebuild cycle right now
+#   ./scripts/docker-ctl.sh auto-logs     # View auto-update log
 
 set -euo pipefail
 
@@ -110,8 +115,23 @@ case "$ACTION" in
       exit 1
     fi
     ;;
+  auto-on)
+    bash "$SCRIPT_DIR/docker-auto-update.sh" --install-cron "${2:-5}"
+    ;;
+  auto-off)
+    bash "$SCRIPT_DIR/docker-auto-update.sh" --uninstall-cron
+    ;;
+  auto-hook)
+    bash "$SCRIPT_DIR/docker-auto-update.sh" --install-hook
+    ;;
+  auto-run)
+    bash "$SCRIPT_DIR/docker-auto-update.sh"
+    ;;
+  auto-logs)
+    tail -n 100 -f "$APP_DIR/data/auto-update.log"
+    ;;
   *)
-    echo "Usage: $0 {start|stop|restart|build|update|status|logs|health}"
+    echo "Usage: $0 {start|stop|restart|build|update|status|logs|health|auto-on [min]|auto-off|auto-hook|auto-run|auto-logs}"
     exit 1
     ;;
 esac

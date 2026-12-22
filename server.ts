@@ -111,6 +111,10 @@ import { MarginTradeService, type MarginSummaryReport } from './server/margin/ma
 import { createMarginTradeRouter } from './server/routes/marginTradeRoutes.ts';
 import { StrategyAutoLabService } from './server/tradeDesk/strategyAutoLabService.ts';
 import type { AutoLabCloseHorizon, AutoLabPlanId } from './src/types/strategyAutoLab.ts';
+import {
+  getSmartBrokerLeaderboard,
+  getSmartBrokerSymbolGuard,
+} from './server/floorSheet/smartBrokerTrapEngine.ts';
 import { NepseLiveClient } from './server/live/nepseLiveClient.ts';
 import {
   getActiveNepalFiscalQuarter,
@@ -6839,6 +6843,31 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to build stock floor sheet detail',
+      });
+    }
+  });
+
+  app.get('/api/floorsheet/smart-broker-leaderboard', (_req, res) => {
+    try {
+      res.json(getSmartBrokerLeaderboard(DATA_DIR));
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to build Smart Broker leaderboard',
+      });
+    }
+  });
+
+  app.get('/api/floorsheet/smart-broker-guard/:symbol', (req, res) => {
+    try {
+      const symbol = String(req.params.symbol || '').trim().toUpperCase();
+      if (!isValidSymbol(symbol)) {
+        res.status(400).json({ error: 'Invalid symbol parameter' });
+        return;
+      }
+      res.json(getSmartBrokerSymbolGuard(DATA_DIR, symbol));
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to build Smart Broker guard',
       });
     }
   });

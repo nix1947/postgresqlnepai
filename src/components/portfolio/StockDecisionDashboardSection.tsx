@@ -19,6 +19,7 @@ import type {
   StockDecisionDashboard,
   TradeDeskRecommendation,
 } from '../../types/tradeDesk';
+import { SmartBrokerTrapCard } from './SmartBrokerTrapCard';
 
 interface StockDecisionDashboardSectionProps {
   recommendation: TradeDeskRecommendation;
@@ -556,6 +557,7 @@ export const StockDecisionDashboardSection: React.FC<StockDecisionDashboardSecti
           {/* TAB 1: DECISION-MAKING INTELLIGENCE */}
           {activeTab === 'intelligence' && (
             <div className="space-y-3 text-xs">
+              <SmartBrokerTrapCard symbol={recommendation.symbol} compact />
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {/* Key Verdict */}
                 <div className="p-2.5 rounded border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 space-y-1">
@@ -667,6 +669,7 @@ export const StockDecisionDashboardSection: React.FC<StockDecisionDashboardSecti
           {/* TAB 2: N-DAY TRADING VOLUME & BROKER ANALYSIS */}
           {activeTab === 'brokers' && (
             <div className="space-y-2.5 text-xs">
+              <SmartBrokerTrapCard symbol={recommendation.symbol} defaultExpanded />
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 dark:bg-slate-950/60 p-2.5 rounded border border-slate-200/80 dark:border-slate-800">
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-[11px] font-mono tabular-nums flex-1">
                   <div>
