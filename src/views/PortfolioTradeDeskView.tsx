@@ -190,6 +190,7 @@ export const PortfolioTradeDeskView: React.FC<PortfolioTradeDeskViewProps> = ({
   const [maxWeightPct, setMaxWeightPct] = useState<number>(25);
   const [minAvgTurnCr, setMinAvgTurnCr] = useState<number>(0.35);
   const [roundLot10, setRoundLot10] = useState<boolean>(true);
+  const [sessionMode, setSessionMode] = useState<'LIVE' | 'EOD'>('EOD');
   const [positionalAlgoConfig, setPositionalAlgoConfig] = useState<CustomPositionalAlgoConfig>(() =>
     readSavedPositionalAlgoConfig()
   );
@@ -217,8 +218,8 @@ export const PortfolioTradeDeskView: React.FC<PortfolioTradeDeskViewProps> = ({
         roundLot10,
         positionalAlgoConfig,
         holdingsKey: JSON.stringify(heldHoldingsPayload),
-      }),
-    [lookbackDays, deployBudget, deployGoal, maxWeightPct, minAvgTurnCr, roundLot10, positionalAlgoConfig, heldHoldingsPayload]
+      }) + `|mode:${sessionMode}`,
+    [lookbackDays, deployBudget, deployGoal, maxWeightPct, minAvgTurnCr, roundLot10, positionalAlgoConfig, heldHoldingsPayload, sessionMode]
   );
 
   const [tradeDeskData, setTradeDeskData] = useState<TradeDeskResponse | null>(() =>
@@ -286,7 +287,8 @@ export const PortfolioTradeDeskView: React.FC<PortfolioTradeDeskViewProps> = ({
             maxSingleStockPct: maxWeightPct,
             minAvgTurnCr,
             roundLot10,
-            refreshLive,
+            sessionMode,
+            refreshLive: sessionMode === 'EOD' ? false : refreshLive,
             positionalAlgoConfig,
             heldHoldings: heldHoldingsPayload,
           }),
@@ -304,7 +306,7 @@ export const PortfolioTradeDeskView: React.FC<PortfolioTradeDeskViewProps> = ({
         setLoadingTradeDesk(false);
       }
     },
-    [lookbackDays, deployBudget, deployGoal, maxWeightPct, minAvgTurnCr, roundLot10, positionalAlgoConfig, heldHoldingsPayload, tradeDeskCacheKey]
+    [lookbackDays, deployBudget, deployGoal, maxWeightPct, minAvgTurnCr, roundLot10, sessionMode, positionalAlgoConfig, heldHoldingsPayload, tradeDeskCacheKey]
   );
 
   const handleUpdatePositionalAlgoConfig = useCallback((next: CustomPositionalAlgoConfig) => {
@@ -1921,6 +1923,8 @@ export const PortfolioTradeDeskView: React.FC<PortfolioTradeDeskViewProps> = ({
           positionalAlgoConfig={positionalAlgoConfig}
           onPositionalAlgoConfigChange={handleUpdatePositionalAlgoConfig}
           onRefresh={(refreshLive) => void fetchTradeDesk(refreshLive)}
+          sessionMode={sessionMode}
+          onSessionModeChange={setSessionMode}
           onPaperBuy={(rec, shares) => handlePaperBuyRecommendation(rec, shares)}
           onClosePaperPosition={handleClosePaperPosition}
           onUpdatePaperStopLoss={handleUpdatePaperStopLoss}

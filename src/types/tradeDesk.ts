@@ -1136,11 +1136,25 @@ export interface TradeDeskResponse {
   avwapPullbackTop5?: TradeDeskRecommendation[];
   bbSqueezeTop5?: TradeDeskRecommendation[];
   wyckoffSpringTop5?: TradeDeskRecommendation[];
+  downtrendVolReversalTop5?: TradeDeskRecommendation[];
+  steadyStaircaseTop5?: TradeDeskRecommendation[];
   highWinAlgosReport?: Array<{
-    algoId: 'connors_rsi2' | 'avwap_pullback' | 'bb_squeeze_bounce' | 'wyckoff_spring';
+    algoId:
+      | 'connors_rsi2'
+      | 'avwap_pullback'
+      | 'bb_squeeze_bounce'
+      | 'wyckoff_spring'
+      | 'downtrend_vol_reversal'
+      | 'steady_staircase_vol';
     name: string;
     author: string;
-    edgeType: 'Mean Reversion' | 'Trend Pullback' | 'Volatility Squeeze' | 'Liquidity Sweep';
+    edgeType:
+      | 'Mean Reversion'
+      | 'Trend Pullback'
+      | 'Volatility Squeeze'
+      | 'Liquidity Sweep'
+      | 'Reversal Breakout'
+      | 'Steady Climb';
     ruleSummary: string;
     sessionsAnalyzed: number;
     trades: number;
@@ -1151,6 +1165,51 @@ export interface TradeDeskResponse {
     profitFactor: number | null;
     avgHoldSessions: number | null;
     targetNote: string;
+    ratchetStats?: {
+      trades: number;
+      winRatePct: number | null;
+      avgNetReturnPct: number | null;
+      profitFactor: number | null;
+      avgHoldSessions: number | null;
+    };
+    regimeRatchetStats?: {
+      trades: number;
+      winRatePct: number | null;
+      avgNetReturnPct: number | null;
+      profitFactor: number | null;
+      avgHoldSessions: number | null;
+    };
+    tightStopRsStats?: {
+      trades: number;
+      winRatePct: number | null;
+      avgNetReturnPct: number | null;
+      profitFactor: number | null;
+      avgHoldSessions: number | null;
+    };
+  }>;
+  recentRetestWatch?: Array<{
+    symbol: string;
+    algoId:
+      | 'connors_rsi2'
+      | 'avwap_pullback'
+      | 'bb_squeeze_bounce'
+      | 'wyckoff_spring'
+      | 'downtrend_vol_reversal'
+      | 'steady_staircase_vol';
+    algoName: string;
+    triggerDate: string;
+    sessionsAgo: number;
+    triggerClose: number;
+    triggerLow: number;
+    triggerChangePct: number;
+    triggerRvol: number;
+    currentClose: number;
+    distFromTriggerClosePct: number;
+    distFromHighPct: number;
+    todayChangePct: number;
+    todayRvol: number;
+    closePosPct: number;
+    holdStatus: 'Tight Hold' | 'Healthy Retest' | 'Holding Gains';
   }>;
   winRateBoostSummary?: {
     tripleLockQualifiedCount: number;

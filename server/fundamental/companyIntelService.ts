@@ -2040,8 +2040,13 @@ Return ONLY valid JSON:
       ) {
         tailwinds.push(clean.slice(0, 220));
       }
+      const isGenericRoundup =
+        /average interest rates|banks announce dividend|top 10 |margin lending|deposit rates|which bank offers|which stock was bought|comprehensive data compilation/i.test(
+          clean
+        );
       if (
-        /lock[-\s]?in|ownership ratio|selling\s+\d+|arrest|cib|declin|drop|loss|negative|auction|dilution|penalty|notice/i.test(
+        !isGenericRoundup &&
+        /lock[-\s]?in\s*(expiry|end|unlock)|promoter\s+unlock|arrest|cib\b|fraud|penalt|fine\s+imposed|show[-\s]?cause|suspend|suspension|downgrade|default|net\s+loss|negative\s+eps|npl\s+surge|audit\s+qualif/i.test(
           lower
         ) &&
         riskFlags.length < 6

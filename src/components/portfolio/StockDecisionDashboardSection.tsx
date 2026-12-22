@@ -213,13 +213,53 @@ export const StockDecisionDashboardSection: React.FC<StockDecisionDashboardSecti
   const ltpGaugePos = gaugePos(vi.ltp);
   const fairGaugePos = gaugePos(vi.fairValue);
 
+  const fundStrong = Boolean(recommendation.fundamental.fundamentalStrong);
+  const topAccumBrokers = [...vb.brokers]
+    .filter((b) => b.netQty > 0)
+    .sort((a, b) => b.netQty - a.netQty || b.netValueCr - a.netValueCr)
+    .slice(0, 3);
+  const top3WeightedAvgBuy = (() => {
+    const feAvg = recommendation.freshBreakoutEdge?.top3BrokersAvgBuyPrice;
+    if (feAvg && feAvg > 0) return feAvg;
+    const totalQty = topAccumBrokers.reduce((acc, b) => acc + Math.max(0, b.buyQty), 0);
+    if (totalQty <= 0) return null;
+    const weighted = topAccumBrokers.reduce((acc, b) => acc + b.avgBuyRate * Math.max(0, b.buyQty), 0);
+    return weighted / totalQty;
+  })();
+
   return (
     <div className="rounded-md border border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 px-3 py-2.5 space-y-2.5">
-      {/* Compact Decision Snapshot Strip */}
+      {/* Row A: Fundamentals + Clear YES/NO Quality Check (Always Visible) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-4 gap-y-2 text-[11px] font-mono tabular-nums">
-        {/* 1. Valuation Status & Fair/Deep Value */}
+        {/* 1. Fundamental Strong? YES / NO */}
+        <div title={recommendation.fundamental.fundamentalStrongReason ?? ''}>
+          <div className="font-sans text-[10px] tracking-wide text-slate-500 dark:text-slate-400">
+            Fundamental Strong?
+          </div>
+          <div className="flex items-baseline gap-1.5">
+            <span
+              className={`font-sans text-xs font-bold ${
+                fundStrong
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-rose-700 dark:text-rose-400'
+              }`}
+            >
+              {fundStrong ? 'YES' : 'NO'}
+            </span>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+              {recommendation.fundamental.hasData
+                ? `${recommendation.fundamental.overallScore.toFixed(0)} · ${recommendation.fundamental.verdict}`
+                : 'No filing'}
+            </span>
+          </div>
+          <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+            {recommendation.fundamental.fundamentalStrongReason || 'Based on EPS, ROE, P/E & P/B'}
+          </div>
+        </div>
+
+        {/* 2. Valuation Status & Fair/Deep Value */}
         <div>
-          <div className="font-sans text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          <div className="font-sans text-[10px] tracking-wide text-slate-500 dark:text-slate-400">
             Valuation ({vi.asOfDate})
           </div>
           <div className={`font-bold ${valuationTextColor(vi.valuationStatus)}`}>
@@ -229,50 +269,42 @@ export const StockDecisionDashboardSection: React.FC<StockDecisionDashboardSecti
           <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
             {vi.fairValue !== null
               ? `FV Rs ${vi.fairValue.toFixed(0)} · Deep Rs ${vi.deepValue?.toFixed(0) ?? '—'}`
-              : 'Filings Insufficient'}
+              : 'Filings insufficient'}
           </div>
         </div>
 
-        {/* 2. P/E & P/B vs Industry Avg */}
+        {/* 3. P/E Ratio vs Industry Avg */}
         <div>
-          <div className="font-sans text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            P/E · P/B vs Ind Avg
+          <div className="font-sans text-[10px] tracking-wide text-slate-500 dark:text-slate-400">
+            P/E Ratio
           </div>
           <div className="font-semibold text-slate-900 dark:text-slate-100">
-            P/E {fmtNum(fp.peRatio, 1, 'x')} · P/B {fmtNum(fp.pbRatio, 2, 'x')}
+            {fmtNum(fp.peRatio ?? recommendation.fundamental.pe, 1, 'x')}
           </div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400">
-            Ind {fmtNum(fp.industryAverage.avgPe, 1, 'x')} · {fmtNum(fp.industryAverage.avgPb, 2, 'x')}
+            Ind Avg {fmtNum(fp.industryAverage.avgPe, 1, 'x')}
           </div>
         </div>
 
-        {/* 3. PEG Ratio vs Industry Avg */}
-        <div title={fp.pegBasisNote}>
-          <div className="font-sans text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            PEG (P/E ÷ Growth)
+        {/* 4. P/B Value & Book Value (BVPS) */}
+        <div>
+          <div className="font-sans text-[10px] tracking-wide text-slate-500 dark:text-slate-400">
+            P/B Value · BVPS
           </div>
-          <div
-            className={`font-semibold ${
-              fp.pegRatio !== null && fp.pegRatio <= 1.2
-                ? 'text-emerald-700 dark:text-emerald-400'
-                : fp.pegRatio !== null && fp.pegRatio >= 2.8
-                  ? 'text-rose-700 dark:text-rose-400'
-                  : 'text-slate-900 dark:text-slate-100'
-            }`}
-          >
-            {fp.pegRatio !== null ? `${fp.pegRatio.toFixed(2)}x` : 'N/A'}
-            <span className="ml-1 font-normal text-[10px] text-slate-500 dark:text-slate-400">
-              (Ind {fmtNum(fp.industryAverage.avgPeg, 2, 'x')})
+          <div className="font-semibold text-slate-900 dark:text-slate-100">
+            {fmtNum(fp.pbRatio, 2, 'x')}
+            <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
+              {fp.bvps !== null ? `Rs ${fp.bvps.toFixed(0)}` : ''}
             </span>
           </div>
-          <div className="font-sans text-[10px] text-slate-500 dark:text-slate-400 truncate">
-            {fp.pegGrowthBasisPct !== null ? `Gr ${fmtSignedPct(fp.pegGrowthBasisPct, 1)}` : fp.pegBasisNote}
+          <div className="text-[10px] text-slate-500 dark:text-slate-400">
+            Ind P/B {fmtNum(fp.industryAverage.avgPb, 2, 'x')}
           </div>
         </div>
 
-        {/* 4. EPS (TTM) & Latest YoY */}
+        {/* 5. EPS (TTM), Growth & ROE */}
         <div>
-          <div className="font-sans text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          <div className="font-sans text-[10px] tracking-wide text-slate-500 dark:text-slate-400">
             EPS (TTM) · {fp.asOfPeriod ?? 'Latest'}
           </div>
           <div className="font-semibold text-slate-900 dark:text-slate-100">
@@ -291,19 +323,19 @@ export const StockDecisionDashboardSection: React.FC<StockDecisionDashboardSecti
             ) : null}
           </div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400">
-            ROE {fmtNum(fp.roePct, 1, '%')} · Ind EPS {fmtNum(fp.industryAverage.avgEps, 1)}
+            ROE {fmtNum(fp.roePct ?? recommendation.fundamental.roePct, 1, '%')} · Ind EPS {fmtNum(fp.industryAverage.avgEps, 1)}
           </div>
         </div>
 
-        {/* 5. Expected Dividend */}
+        {/* 6. Expected Dividend & Industry Rank */}
         <div title={vi.expectedDividend.basisNote}>
-          <div className="font-sans text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            Exp Div · {vi.expectedDividend.confidence}
+          <div className="font-sans text-[10px] tracking-wide text-slate-500 dark:text-slate-400">
+            Exp Dividend · Rank
           </div>
           <div className="font-semibold text-slate-900 dark:text-slate-100">
             {vi.expectedDividend.expectedTotalPct !== null
               ? `${vi.expectedDividend.expectedTotalPct.toFixed(1)}%`
-              : 'Insuff. Data'}
+              : 'Insuff. data'}
             {vi.expectedDividend.estimatedYieldAtLtpPct !== null ? (
               <span className="ml-1 text-[10px] text-emerald-600 dark:text-emerald-400">
                 ({vi.expectedDividend.estimatedYieldAtLtpPct.toFixed(1)}% Yld)
@@ -311,27 +343,80 @@ export const StockDecisionDashboardSection: React.FC<StockDecisionDashboardSecti
             ) : null}
           </div>
           <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+            {ib.rank !== null ? `#${ib.rank}/${ib.rankedCompaniesCount}` : 'Unranked'}
             {vi.expectedDividend.expectedTotalPct !== null
-              ? `Cash ${vi.expectedDividend.expectedCashPct?.toFixed(1) ?? 0}% + Bon ${vi.expectedDividend.expectedBonusPct?.toFixed(1) ?? 0}%`
-              : vi.expectedDividend.insufficientReason ?? 'Needs EPS & payout history'}
+              ? ` · Cash ${vi.expectedDividend.expectedCashPct?.toFixed(1) ?? 0}% + Bon ${vi.expectedDividend.expectedBonusPct?.toFixed(1) ?? 0}%`
+              : ''}
           </div>
         </div>
+      </div>
 
-        {/* 6. Industry Rank & N-Day Vol */}
+      {/* Row B: Always-Visible Broker Collection & Avg Buy Price Summary */}
+      <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-1.5 text-[11px] font-mono tabular-nums">
         <div>
-          <div className="font-sans text-[10px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            Industry Rank · {vb.sessionsUsed}D Vol
-          </div>
-          <div className="font-semibold text-slate-900 dark:text-slate-100">
-            {ib.rank !== null ? `#${ib.rank} / ${ib.rankedCompaniesCount}` : 'Unranked'}
-            <span className="ml-1.5 text-[10px] font-normal text-slate-500 dark:text-slate-400">
-              · {vb.totalVolumeShares.toLocaleString()} sh
+          <span className="font-sans text-[10px] text-slate-500 dark:text-slate-400 mr-1.5">
+            Top-3 Broker Avg Buy:
+          </span>
+          <span className="font-semibold text-slate-900 dark:text-slate-100">
+            {top3WeightedAvgBuy !== null ? `Rs ${top3WeightedAvgBuy.toFixed(1)}` : '—'}
+          </span>
+          {top3WeightedAvgBuy !== null && (
+            <span className="ml-1 text-[10px] text-slate-500 dark:text-slate-400">
+              (LTP {fmtSignedPct(((vi.ltp - top3WeightedAvgBuy) / top3WeightedAvgBuy) * 100, 1)})
             </span>
-          </div>
-          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-            {ib.topCompany ? `Top ${ib.topCompany.symbol}` : ''}
-            {ib.bottomCompany ? ` · Bot ${ib.bottomCompany.symbol}` : ''}
-          </div>
+          )}
+        </div>
+
+        <div>
+          <span className="font-sans text-[10px] text-slate-500 dark:text-slate-400 mr-1.5">
+            Net Collected Vol ({vb.sessionsUsed}D):
+          </span>
+          <span
+            className={`font-semibold ${
+              vb.netAccumulatedShares >= 0
+                ? 'text-emerald-700 dark:text-emerald-400'
+                : 'text-rose-700 dark:text-rose-400'
+            }`}
+          >
+            {vb.netAccumulatedShares >= 0 ? '+' : ''}
+            {Math.round(vb.netAccumulatedShares).toLocaleString()} sh
+          </span>
+          <span className="ml-1 text-[10px] text-slate-500 dark:text-slate-400">
+            / {vb.totalVolumeShares.toLocaleString()} tot
+          </span>
+        </div>
+
+        <div>
+          <span className="font-sans text-[10px] text-slate-500 dark:text-slate-400 mr-1.5">
+            Broker Net Flow:
+          </span>
+          <span className={`font-semibold ${flowTrendTextColor(vb.netFlowTrend)}`}>
+            {fmtSignedRsCr(vb.netAccumulatedCr)}
+          </span>
+          <span className="font-sans ml-1 text-[10px] text-slate-500 dark:text-slate-400">
+            · {vb.netFlowTrend}
+          </span>
+        </div>
+
+        <div className="truncate" title={topAccumBrokers.map((b) => `#${b.brokerId}: +${Math.round(b.netQty).toLocaleString()} sh @ Rs ${b.avgBuyRate.toFixed(1)}`).join(' | ')}>
+          <span className="font-sans text-[10px] text-slate-500 dark:text-slate-400 mr-1.5">
+            Top Buyers:
+          </span>
+          {topAccumBrokers.length > 0 ? (
+            <span className="text-slate-800 dark:text-slate-200">
+              {topAccumBrokers
+                .map((b) => {
+                  const qtyStr =
+                    b.netQty >= 1000
+                      ? `${(b.netQty / 1000).toFixed(1)}k`
+                      : `${Math.round(b.netQty)}`;
+                  return `#${b.brokerId} (${qtyStr} @ ${b.avgBuyRate.toFixed(0)})`;
+                })
+                .join(' · ')}
+            </span>
+          ) : (
+            <span className="font-sans text-slate-400">No floorsheet buyers</span>
+          )}
         </div>
       </div>
 

@@ -1,0 +1,77 @@
+name: PostgreSQL Rolling Backup (2-Day Retention to postgresql branch)
+
+on:
+  schedule:
+    # Daily post-sync backup at 5:42 PM NPT (11:57 UTC) Mon-Fri (after EOD & PG sync)
+    - cron: '57 11 * * 1-5'
+    # Daily evening reconciliation backup at 9:17 PM NPT (15:32 UTC)
+    - cron: '32 15 * * *'
+  workflow_dispatch:
+    inputs:
+      keep_days:
+        description: 'Number of latest backup days to retain on the postgresql branch'
+        required: false
+        default: '2'
+        type: string
+
+env:
+  TZ: Asia/Kathmandu
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nepse-postgres-rolling-backup
+  cancel-in-progress: false
+
+jobs:
+  backup-postgres:
+    name: Backup PostgreSQL & Keep Latest 2 Days
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install --no-package-lock --legacy-peer-deps --no-audit --no-fund
+
+      - name: Ensure pg_dump is available
+        run: |
+          if ! command -v pg_dump >/dev/null 2>&1; then
+            sudo apt-get update -y && sudo apt-get install -y postgresql-client
+          fi
+          pg_dump --version
+
+      - name: Create compressed PostgreSQL backup & push to postgresql branch (keep latest 2 days)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DIRECT_URL: ${{ secrets.DIRECT_URL }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -z "${DATABASE_URL:-}" ] && [ -z "${DIRECT_URL:-}" ]; then
+            echo "DATABASE_URL/DIRECT_URL is not configured; skipping PostgreSQL backup."
+            exit 0
+          fi
+          KEEP_DAYS="${{ github.event.inputs.keep_days || '2' }}"
+          npx tsx scripts/backup-postgres-to-branch.ts --keep-days="$KEEP_DAYS" --branch=postgresql --require-db | tee pg_backup_summary.json
+
+      - name: Write Workflow Step Summary
+        if: always()
+        run: |
+          if [ -f pg_backup_summary.json ]; then
+            {
+              echo "### PostgreSQL Rolling Backup (2-Day Retention)"
+              echo '```json'
+              cat pg_backup_summary.json
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

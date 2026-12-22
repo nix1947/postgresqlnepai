@@ -5,7 +5,9 @@ export type ProvenAlgoId =
   | 'connors_rsi2'
   | 'avwap_pullback'
   | 'bb_squeeze_bounce'
-  | 'wyckoff_spring';
+  | 'wyckoff_spring'
+  | 'downtrend_vol_reversal'
+  | 'steady_staircase_vol';
 
 export interface ProvenAlgoSignal {
   algoId: ProvenAlgoId;
@@ -21,11 +23,25 @@ export interface ProvenAlgoSignal {
   springLow: number | null;
 }
 
+export interface AlgoVariantStat {
+  trades: number;
+  winRatePct: number | null;
+  avgNetReturnPct: number | null;
+  profitFactor: number | null;
+  avgHoldSessions: number | null;
+}
+
 export interface ProvenAlgoBacktestStat {
   algoId: ProvenAlgoId;
   name: string;
   author: string;
-  edgeType: 'Mean Reversion' | 'Trend Pullback' | 'Volatility Squeeze' | 'Liquidity Sweep';
+  edgeType:
+    | 'Mean Reversion'
+    | 'Trend Pullback'
+    | 'Volatility Squeeze'
+    | 'Liquidity Sweep'
+    | 'Reversal Breakout'
+    | 'Steady Climb';
   ruleSummary: string;
   sessionsAnalyzed: number;
   trades: number;
@@ -36,6 +52,31 @@ export interface ProvenAlgoBacktestStat {
   profitFactor: number | null;
   avgHoldSessions: number | null;
   targetNote: string;
+  /** 50% exit @ +4.5% gross T1, ratchet remaining 50% SL to +1.5% gross */
+  ratchetStats?: AlgoVariantStat;
+  /** Same +4.5% ratchet, taken only when >=35% of active equities > 20-DMA */
+  regimeRatchetStats?: AlgoVariantStat;
+  /** Tighter -3.2% SL + +4.5% partial ratchet + positive 20D RS/momentum filter */
+  tightStopRsStats?: AlgoVariantStat;
+}
+
+export interface RecentBreakoutRetestItem {
+  symbol: string;
+  algoId: ProvenAlgoId;
+  algoName: string;
+  triggerDate: string;
+  sessionsAgo: number;
+  triggerClose: number;
+  triggerLow: number;
+  triggerChangePct: number;
+  triggerRvol: number;
+  currentClose: number;
+  distFromTriggerClosePct: number;
+  distFromHighPct: number;
+  todayChangePct: number;
+  todayRvol: number;
+  closePosPct: number;
+  holdStatus: 'Tight Hold' | 'Healthy Retest' | 'Holding Gains';
 }
 
 export interface OhlcBar {
@@ -87,6 +128,20 @@ const ALGO_META: Record<
     edgeType: 'Liquidity Sweep',
     ruleSummary: 'Brief undercut below prior 20D low that snaps right back above support on strong closing conviction.',
     targetNote: '+10% to +18% short-trap rebound',
+  },
+  downtrend_vol_reversal: {
+    name: 'Downtrend Reversal + Vol',
+    author: 'Stan Weinstein / Stage-2 Base',
+    edgeType: 'Reversal Breakout',
+    ruleSummary: '10%+ prior pullback stabilizes with a higher low, then reclaims 5D high or EMA20 on >=1.35x RVOL.',
+    targetNote: '+12% to +20% bottom-reversal wave',
+  },
+  steady_staircase_vol: {
+    name: 'Steady Climb + Vol (2–5D)',
+    author: 'Minervini Drift / Accumulation',
+    edgeType: 'Steady Climb',
+    ruleSummary: '2–5 consecutive controlled +0.4% to +3.3% green days (cumulative 1.5–11.5%) backed by rising volume.',
+    targetNote: '+10.5% to +18% continuation climb',
   },
 };
 
@@ -394,6 +449,143 @@ export function evaluateProvenAlgosAt(params: {
     }
   }
 
+  // 5) Downtrend Reversal + Volume Breakout (higher low + 5D high/EMA20 reclaim on >=1.35x RVOL)
+  const lookback20Start = Math.max(0, idx - 20);
+  let high20 = 0;
+  let low10 = Infinity;
+  let hadBelowSma50 = false;
+  for (let j = lookback20Start; j < idx; j++) {
+    const jh = bars[j].high > 0 ? bars[j].high : bars[j].close;
+    if (jh > high20) high20 = jh;
+    if (j >= idx - 10) {
+      const jl = bars[j].low > 0 ? bars[j].low : bars[j].close;
+      if (jl > 0 && jl < low10) low10 = jl;
+      const smaAtJ = computeSmaAt(closes, j, 50);
+      if (smaAtJ !== null && bars[j].close < smaAtJ * 0.995) {
+        hadBelowSma50 = true;
+      }
+    }
+  }
+  let prior5High = 0;
+  for (let j = Math.max(0, idx - 5); j < idx; j++) {
+    const jh = bars[j].high > 0 ? bars[j].high : bars[j].close;
+    if (jh > prior5High) prior5High = jh;
+  }
+  const pullbackPct = high20 > 0 && Number.isFinite(low10) ? ((high20 - low10) / high20) * 100 : 0;
+  const higherLowOk = Number.isFinite(low10) && low10 > 0 && low >= low10 * 1.005;
+  const reclaimOk =
+    (prior5High > 0 && bar.close > prior5High) ||
+    (ema20 !== null && prevBar.close <= ema20 * 1.005 && bar.close > ema20);
+
+  if (
+    (pullbackPct >= 10 || hadBelowSma50) &&
+    higherLowOk &&
+    reclaimOk &&
+    rvol >= 1.35 &&
+    chgPct >= 0.5 &&
+    chgPct <= 8.5 &&
+    closePosPct >= 58
+  ) {
+    const stopPct = clamp(
+      Number.isFinite(low10) && low10 > 0 ? ((bar.close - low10 * 0.99) / bar.close) * 100 : 5.5,
+      3.5,
+      7.0
+    );
+    const score = clamp(
+      Math.round(
+        58 +
+          Math.min(12, (rvol - 1.2) * 10) +
+          (closePosPct >= 75 ? 9 : 4) +
+          (pullbackPct >= 14 ? 6 : 2) +
+          (ema20 !== null && bar.close > ema20 ? 7 : 0) +
+          ((udv20 ?? 1) >= 1.2 ? 5 : 0)
+      ),
+      0,
+      98
+    );
+    signals.push({
+      algoId: 'downtrend_vol_reversal',
+      score,
+      triggerReason: `Reversal after ${round1(pullbackPct)}% pullback: higher low held, reclaimed ${prior5High > 0 && bar.close > prior5High ? '5D high' : 'EMA20'} on ${rvol.toFixed(2)}x RVOL (${Math.round(closePosPct)}% close)`,
+      targetPctGross: 12.0,
+      stopPctGross: round1(stopPct),
+      maxHoldSessions: 16,
+      rsi2: rsi2 !== null ? round1(rsi2) : null,
+      bbWidthPct: bb ? round1(bb.widthPct) : null,
+      bbPctB: bb ? round2(bb.pctB) : null,
+      ema20DistPct: ema20DistPct !== null ? round1(ema20DistPct) : null,
+      springLow: Number.isFinite(low10) ? round1(low10) : null,
+    });
+  }
+
+  // 6) Steady Climb + Volume (consistent 0.4% to 3.3% incremental rise across 2–5 consecutive days)
+  let climbDays = 0;
+  let streakVolSum = 0;
+  const maxCheck = Math.min(6, idx);
+  for (let k = 0; k < maxCheck; k++) {
+    const cur = bars[idx - k];
+    const prv = bars[idx - k - 1];
+    if (!(cur.close > 0) || !(prv.close > 0)) break;
+    const dChg = ((cur.close - prv.close) / prv.close) * 100;
+    const notDumped = cur.open <= 0 || cur.close >= cur.open * 0.995;
+    if (dChg >= 0.4 && dChg <= 3.3 && notDumped) {
+      climbDays += 1;
+      streakVolSum += cur.volume || 0;
+    } else {
+      break;
+    }
+  }
+  if (climbDays >= 2) {
+    const baseBar = bars[idx - climbDays];
+    const cumRisePct = baseBar && baseBar.close > 0 ? ((bar.close - baseBar.close) / baseBar.close) * 100 : 0;
+    const avgStreakVol = streakVolSum / climbDays;
+    // Compare streak volume against the 20D baseline preceding the streak
+    const baseStart = Math.max(0, idx - climbDays - 19);
+    let baseVolSum = 0;
+    let baseVolCount = 0;
+    for (let j = baseStart; j < idx - climbDays + 1; j++) {
+      baseVolSum += bars[j].volume || 0;
+      baseVolCount += 1;
+    }
+    const baseAvgVol = baseVolCount > 0 ? baseVolSum / baseVolCount : avgVol20;
+    const streakVolRatio = baseAvgVol > 0 ? avgStreakVol / baseAvgVol : 1;
+    const volConfirmed = streakVolRatio >= 1.15 || (rvol >= 1.2 && (udv20 ?? 0) >= 1.15);
+
+    if (
+      cumRisePct >= 1.5 &&
+      cumRisePct <= 11.5 &&
+      volConfirmed &&
+      closePosPct >= 55 &&
+      (ema20 === null || bar.close >= ema20 * 0.985)
+    ) {
+      const score = clamp(
+        Math.round(
+          60 +
+            (climbDays === 3 || climbDays === 4 ? 12 : climbDays === 2 ? 7 : 5) +
+            Math.min(12, Math.max(0, (Math.max(streakVolRatio, rvol) - 1.0) * 10)) +
+            (closePosPct >= 70 ? 6 : 2) +
+            ((udv20 ?? 1) >= 1.25 ? 6 : 0) +
+            (ema20 !== null && sma50 !== null && ema20 >= sma50 ? 4 : 0)
+        ),
+        0,
+        98
+      );
+      signals.push({
+        algoId: 'steady_staircase_vol',
+        score,
+        triggerReason: `${climbDays}D steady climb (+${round1(cumRisePct)}% total, 0.4–3.3%/day) with ${Math.max(streakVolRatio, rvol).toFixed(2)}x volume confirmation & ${Math.round(closePosPct)}% close`,
+        targetPctGross: 10.5,
+        stopPctGross: 5.0,
+        maxHoldSessions: 14,
+        rsi2: rsi2 !== null ? round1(rsi2) : null,
+        bbWidthPct: bb ? round1(bb.widthPct) : null,
+        bbPctB: bb ? round2(bb.pctB) : null,
+        ema20DistPct: ema20DistPct !== null ? round1(ema20DistPct) : null,
+        springLow: baseBar ? round1(baseBar.low > 0 ? baseBar.low : baseBar.close) : null,
+      });
+    }
+  }
+
   return signals;
 }
 
@@ -434,14 +626,97 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
     }
   }
 
-  const acc: Record<
-    ProvenAlgoId,
-    { wins: number; losses: number; sumNet: number; sumWin: number; sumLoss: number; sumHold: number; trades: number }
-  > = {
-    connors_rsi2: { wins: 0, losses: 0, sumNet: 0, sumWin: 0, sumLoss: 0, sumHold: 0, trades: 0 },
-    avwap_pullback: { wins: 0, losses: 0, sumNet: 0, sumWin: 0, sumLoss: 0, sumHold: 0, trades: 0 },
-    bb_squeeze_bounce: { wins: 0, losses: 0, sumNet: 0, sumWin: 0, sumLoss: 0, sumHold: 0, trades: 0 },
-    wyckoff_spring: { wins: 0, losses: 0, sumNet: 0, sumWin: 0, sumLoss: 0, sumHold: 0, trades: 0 },
+  interface Bucket {
+    wins: number;
+    losses: number;
+    sumNet: number;
+    sumWin: number;
+    sumLoss: number;
+    sumHold: number;
+    trades: number;
+  }
+  const makeBucket = (): Bucket => ({
+    wins: 0,
+    losses: 0,
+    sumNet: 0,
+    sumWin: 0,
+    sumLoss: 0,
+    sumHold: 0,
+    trades: 0,
+  });
+  const record = (b: Bucket, netRetPct: number, holdDays: number) => {
+    b.trades += 1;
+    b.sumNet += netRetPct;
+    b.sumHold += holdDays;
+    if (netRetPct > 0) {
+      b.wins += 1;
+      b.sumWin += netRetPct;
+    } else {
+      b.losses += 1;
+      b.sumLoss += Math.abs(netRetPct);
+    }
+  };
+  const toVariant = (b: Bucket): AlgoVariantStat => ({
+    trades: b.trades,
+    winRatePct: b.trades > 0 ? round1((b.wins / b.trades) * 100) : null,
+    avgNetReturnPct: b.trades > 0 ? round2(b.sumNet / b.trades) : null,
+    profitFactor: b.sumLoss > 0 ? round2(b.sumWin / b.sumLoss) : b.sumWin > 0 ? 9.99 : null,
+    avgHoldSessions: b.trades > 0 ? round1(b.sumHold / b.trades) : null,
+  });
+
+  // Precompute strictly causal market breadth (% of active stocks above 20-DMA) per date
+  const breadthTotal = new Map<string, number>();
+  const breadthAbove20 = new Map<string, number>();
+  for (const bars of seriesBySymbol.values()) {
+    const closes = bars.map((b) => b.close);
+    for (let i = 19; i < bars.length; i++) {
+      const sma20 = computeSmaAt(closes, i, 20);
+      if (sma20 === null) continue;
+      const d = bars[i].date;
+      breadthTotal.set(d, (breadthTotal.get(d) ?? 0) + 1);
+      if (bars[i].close > sma20) {
+        breadthAbove20.set(d, (breadthAbove20.get(d) ?? 0) + 1);
+      }
+    }
+  }
+  const dateBreadthPct = new Map<string, number>();
+  for (const [d, tot] of breadthTotal.entries()) {
+    if (tot >= 20) {
+      dateBreadthPct.set(d, ((breadthAbove20.get(d) ?? 0) / tot) * 100);
+    }
+  }
+
+  const acc: Record<ProvenAlgoId, Bucket> = {
+    connors_rsi2: makeBucket(),
+    avwap_pullback: makeBucket(),
+    bb_squeeze_bounce: makeBucket(),
+    wyckoff_spring: makeBucket(),
+    downtrend_vol_reversal: makeBucket(),
+    steady_staircase_vol: makeBucket(),
+  };
+  const accRatchet: Record<ProvenAlgoId, Bucket> = {
+    connors_rsi2: makeBucket(),
+    avwap_pullback: makeBucket(),
+    bb_squeeze_bounce: makeBucket(),
+    wyckoff_spring: makeBucket(),
+    downtrend_vol_reversal: makeBucket(),
+    steady_staircase_vol: makeBucket(),
+  };
+  const accRegimeRatchet: Record<ProvenAlgoId, Bucket> = {
+    connors_rsi2: makeBucket(),
+    avwap_pullback: makeBucket(),
+    bb_squeeze_bounce: makeBucket(),
+    wyckoff_spring: makeBucket(),
+    downtrend_vol_reversal: makeBucket(),
+    steady_staircase_vol: makeBucket(),
+  };
+  const accTightRs: Record<ProvenAlgoId, Bucket> = {
+    connors_rsi2: makeBucket(),
+    avwap_pullback: makeBucket(),
+    bb_squeeze_bounce: makeBucket(),
+    wyckoff_spring: makeBucket(),
+    downtrend_vol_reversal: makeBucket(),
+    steady_staircase_vol: makeBucket(),
   };
 
   for (const bars of seriesBySymbol.values()) {
@@ -453,6 +728,8 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
       avwap_pullback: -99,
       bb_squeeze_bounce: -99,
       wyckoff_spring: -99,
+      downtrend_vol_reversal: -99,
+      steady_staircase_vol: -99,
     };
 
     // Leave >= 2 forward sessions for realistic exit evaluation
@@ -464,6 +741,7 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
         idx: i,
         minAvgTurnCr: 0.25,
       });
+      const sigBreadth = dateBreadthPct.get(bars[i].date) ?? 0;
       for (const sig of sigs) {
         if (i - cooldown[sig.algoId] < 6) continue;
         cooldown[sig.algoId] = i;
@@ -472,10 +750,13 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
         if (!(entry > 0)) continue;
         const targetPx = entry * (1 + sig.targetPctGross / 100);
         const stopPx = entry * (1 - sig.stopPctGross / 100);
+        const t1Px = entry * 1.045; // +4.5% gross partial exit
+        const ratchetStopPx = entry * 1.015; // +1.5% gross protected runner stop
         const maxExitIdx = Math.min(bars.length - 1, i + 1 + sig.maxHoldSessions);
+
+        // 1) Baseline: single wide target + fixed stop
         let exitPx = bars[maxExitIdx].close;
         let holdDays = maxExitIdx - (i + 1) + 1;
-
         for (let j = i + 1; j <= maxExitIdx; j++) {
           const b = bars[j];
           if (b.low <= stopPx) {
@@ -490,22 +771,101 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
           }
         }
         const netRetPct = ((exitPx - entry) / entry) * 100 - ROUND_TRIP_FEE_PCT;
-        const st = acc[sig.algoId];
-        st.trades += 1;
-        st.sumNet += netRetPct;
-        st.sumHold += holdDays;
-        if (netRetPct > 0) {
-          st.wins += 1;
-          st.sumWin += netRetPct;
-        } else {
-          st.losses += 1;
-          st.sumLoss += Math.abs(netRetPct);
+        record(acc[sig.algoId], netRetPct, holdDays);
+
+        // 2) Ratchet: sell 50% @ +4.5% gross T1, move remaining SL to +1.5% gross
+        let tookT1 = false;
+        let rExitPx = bars[maxExitIdx].close;
+        let rHoldDays = maxExitIdx - (i + 1) + 1;
+        for (let j = i + 1; j <= maxExitIdx; j++) {
+          const b = bars[j];
+          if (!tookT1) {
+            if (b.low <= stopPx) {
+              rExitPx = stopPx;
+              rHoldDays = j - (i + 1) + 1;
+              break;
+            }
+            if (b.high >= t1Px) {
+              tookT1 = true;
+              if (b.high >= targetPx) {
+                rExitPx = targetPx;
+                rHoldDays = j - (i + 1) + 1;
+                break;
+              }
+            }
+          } else {
+            if (b.low <= ratchetStopPx) {
+              rExitPx = ratchetStopPx;
+              rHoldDays = j - (i + 1) + 1;
+              break;
+            }
+            if (b.high >= targetPx) {
+              rExitPx = targetPx;
+              rHoldDays = j - (i + 1) + 1;
+              break;
+            }
+          }
+        }
+        const ratchetGrossPct = tookT1
+          ? 0.5 * 4.5 + 0.5 * (((rExitPx - entry) / entry) * 100)
+          : ((rExitPx - entry) / entry) * 100;
+        const ratchetNetPct = ratchetGrossPct - ROUND_TRIP_FEE_PCT;
+        record(accRatchet[sig.algoId], ratchetNetPct, rHoldDays);
+
+        // 3) Ratchet + Healthy Market Regime (>=35% active equities above 20-DMA)
+        if (sigBreadth >= 35) {
+          record(accRegimeRatchet[sig.algoId], ratchetNetPct, rHoldDays);
+        }
+
+        // 4) Tight Stop (-3.2% gross) + 50% @ +4.5% Ratchet + positive 20D return (RS/trend filter)
+        const c20Ago = i >= 20 ? bars[i - 20].close : 0;
+        const ret20Pct = c20Ago > 0 ? ((bars[i].close - c20Ago) / c20Ago) * 100 : -99;
+        if (ret20Pct > 0) {
+          const tightStopPx = entry * 0.968; // -3.2% gross stop
+          let tTookT1 = false;
+          let tExitPx = bars[maxExitIdx].close;
+          let tHoldDays = maxExitIdx - (i + 1) + 1;
+          for (let j = i + 1; j <= maxExitIdx; j++) {
+            const b = bars[j];
+            if (!tTookT1) {
+              if (b.low <= tightStopPx) {
+                tExitPx = tightStopPx;
+                tHoldDays = j - (i + 1) + 1;
+                break;
+              }
+              if (b.high >= t1Px) {
+                tTookT1 = true;
+                if (b.high >= targetPx) {
+                  tExitPx = targetPx;
+                  tHoldDays = j - (i + 1) + 1;
+                  break;
+                }
+              }
+            } else {
+              if (b.low <= ratchetStopPx) {
+                tExitPx = ratchetStopPx;
+                tHoldDays = j - (i + 1) + 1;
+                break;
+              }
+              if (b.high >= targetPx) {
+                tExitPx = targetPx;
+                tHoldDays = j - (i + 1) + 1;
+                break;
+              }
+            }
+          }
+          const tGrossPct = tTookT1
+            ? 0.5 * 4.5 + 0.5 * (((tExitPx - entry) / entry) * 100)
+            : ((tExitPx - entry) / entry) * 100;
+          record(accTightRs[sig.algoId], tGrossPct - ROUND_TRIP_FEE_PCT, tHoldDays);
         }
       }
     }
   }
 
   const order: ProvenAlgoId[] = [
+    'steady_staircase_vol',
+    'downtrend_vol_reversal',
     'connors_rsi2',
     'avwap_pullback',
     'bb_squeeze_bounce',
@@ -530,10 +890,158 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
       profitFactor: st.sumLoss > 0 ? round2(st.sumWin / st.sumLoss) : st.sumWin > 0 ? 9.99 : null,
       avgHoldSessions: st.trades > 0 ? round1(st.sumHold / st.trades) : null,
       targetNote: meta.targetNote,
+      ratchetStats: toVariant(accRatchet[id]),
+      regimeRatchetStats: toVariant(accRegimeRatchet[id]),
+      tightStopRsStats: toVariant(accTightRs[id]),
     };
   });
 
   cachedBacktestKey = key;
   cachedBacktestStats = stats;
   return stats;
+}
+
+/**
+ * Finds stocks that fired a reversal/breakout/climb signal 1–5 sessions ago
+ * and are holding tightly today (quiet pause / retest near highs, like CKHL).
+ */
+export function getRecentBreakoutRetestWatch(
+  marketStore: MarketStore,
+  maxLookbackDays = 5
+): RecentBreakoutRetestItem[] {
+  const dates = marketStore.getDates();
+  if (dates.length < 35) return [];
+  const evalDates = dates.slice(-65);
+  const seriesBySymbol = new Map<string, OhlcBar[]>();
+
+  for (const d of evalDates) {
+    const rows: PriceRow[] = marketStore.getDayPrices(d, true);
+    for (const r of rows) {
+      if (!(r.close > 0)) continue;
+      const sym = r.symbol.toUpperCase();
+      let arr = seriesBySymbol.get(sym);
+      if (!arr) {
+        arr = [];
+        seriesBySymbol.set(sym, arr);
+      }
+      arr.push({
+        date: d,
+        open: r.open > 0 ? r.open : r.close,
+        high: r.high > 0 ? r.high : r.close,
+        low: r.low > 0 ? r.low : r.close,
+        close: r.close,
+        volume: r.volume || 0,
+        turnover: r.turnover || 0,
+      });
+    }
+  }
+
+  const latestDate = dates[dates.length - 1];
+  const watchAlgos = new Set<ProvenAlgoId>([
+    'downtrend_vol_reversal',
+    'steady_staircase_vol',
+    'wyckoff_spring',
+    'bb_squeeze_bounce',
+  ]);
+  const out: RecentBreakoutRetestItem[] = [];
+
+  for (const [symbol, bars] of seriesBySymbol.entries()) {
+    if (bars.length < 35) continue;
+    const lastIdx = bars.length - 1;
+    const today = bars[lastIdx];
+    const prev = bars[lastIdx - 1];
+    if (today.date !== latestDate || !(prev.close > 0)) continue;
+
+    const closes = bars.map((b) => b.close);
+    const ema20Series = computeEmaSeries(closes, 20);
+    const todayChangePct = ((today.close - prev.close) / prev.close) * 100;
+    let avgVolSum = 0;
+    let avgVolCnt = 0;
+    for (let j = Math.max(0, lastIdx - 20); j < lastIdx; j++) {
+      avgVolSum += bars[j].volume || 0;
+      avgVolCnt += 1;
+    }
+    const todayAvgVol20 = avgVolCnt > 0 ? avgVolSum / avgVolCnt : 0;
+    const todayRvol = todayAvgVol20 > 0 ? today.volume / todayAvgVol20 : 1;
+    const rng = Math.max(0.01, today.high - today.low);
+    const closePosPct = ((today.close - today.low) / rng) * 100;
+
+    // Look for most recent qualifying trigger within 1..maxLookbackDays sessions ago
+    for (let ago = 1; ago <= Math.min(maxLookbackDays, lastIdx - 28); ago++) {
+      const tIdx = lastIdx - ago;
+      const sigs = evaluateProvenAlgosAt({
+        bars,
+        closes,
+        ema20Series,
+        idx: tIdx,
+        minAvgTurnCr: 0.35,
+      }).filter((s) => watchAlgos.has(s.algoId));
+      if (sigs.length === 0) continue;
+
+      const bestSig = sigs.sort((a, b) => b.score - a.score)[0];
+      const trig = bars[tIdx];
+      const trigPrev = bars[tIdx - 1];
+      if (!(trigPrev.close > 0)) continue;
+
+      const trigMid = (trig.open + trig.close) / 2;
+      const distFromTriggerClosePct = ((today.close - trig.close) / trig.close) * 100;
+      let postHigh = trig.high;
+      for (let j = tIdx + 1; j <= lastIdx; j++) {
+        if (bars[j].high > postHigh) postHigh = bars[j].high;
+      }
+      const distFromHighPct = postHigh > 0 ? ((today.close - postHigh) / postHigh) * 100 : 0;
+
+      // Must still hold breakout integrity (above trigger midpoint, not crashed or wildly overextended)
+      const holdingIntact =
+        today.close >= trigMid * 0.995 &&
+        distFromTriggerClosePct >= -3.5 &&
+        distFromTriggerClosePct <= 11.5 &&
+        distFromHighPct >= -5.0 &&
+        closePosPct >= 40;
+      if (!holdingIntact) continue;
+
+      let tvSum = 0;
+      let tvCnt = 0;
+      for (let j = Math.max(0, tIdx - 20); j < tIdx; j++) {
+        tvSum += bars[j].volume || 0;
+        tvCnt += 1;
+      }
+      const trigRvol = tvCnt > 0 && tvSum > 0 ? trig.volume / (tvSum / tvCnt) : 1;
+      const trigChgPct = ((trig.close - trigPrev.close) / trigPrev.close) * 100;
+      const holdStatus: RecentBreakoutRetestItem['holdStatus'] =
+        distFromHighPct >= -1.8 && closePosPct >= 55
+          ? 'Tight Hold'
+          : distFromTriggerClosePct <= 1.5
+            ? 'Healthy Retest'
+            : 'Holding Gains';
+
+      out.push({
+        symbol,
+        algoId: bestSig.algoId,
+        algoName: ALGO_META[bestSig.algoId].name,
+        triggerDate: trig.date,
+        sessionsAgo: ago,
+        triggerClose: round1(trig.close),
+        triggerLow: round1(trig.low),
+        triggerChangePct: round2(trigChgPct),
+        triggerRvol: round2(trigRvol),
+        currentClose: round1(today.close),
+        distFromTriggerClosePct: round2(distFromTriggerClosePct),
+        distFromHighPct: round2(distFromHighPct),
+        todayChangePct: round2(todayChangePct),
+        todayRvol: round2(todayRvol),
+        closePosPct: Math.round(closePosPct),
+        holdStatus,
+      });
+      break;
+    }
+  }
+
+  return out
+    .sort((a, b) => {
+      const rank = (s: RecentBreakoutRetestItem['holdStatus']) =>
+        s === 'Tight Hold' ? 3 : s === 'Healthy Retest' ? 2 : 1;
+      return rank(b.holdStatus) - rank(a.holdStatus) || b.triggerRvol - a.triggerRvol;
+    })
+    .slice(0, 8);
 }

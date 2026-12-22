@@ -1222,6 +1222,14 @@ export class StrategyAutoLabService {
           minAvgTurnCr: 0.25,
         });
         for (const sig of pSigs) {
+          if (
+            sig.algoId !== 'connors_rsi2' &&
+            sig.algoId !== 'avwap_pullback' &&
+            sig.algoId !== 'bb_squeeze_bounce' &&
+            sig.algoId !== 'wyckoff_spring'
+          ) {
+            continue;
+          }
           const entry = bars[i + 1].open > 0 ? bars[i + 1].open : b.close;
           signalsToOpen.push({
             planId: sig.algoId,

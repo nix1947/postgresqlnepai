@@ -42,20 +42,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout repository (data-archive if present, else main)
+      - name: Checkout main branch
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
-
-      - name: Switch to data-archive branch if it exists
-        run: |
-          if git ls-remote --exit-code --heads origin data-archive >/dev/null 2>&1; then
-            git fetch origin data-archive:data-archive
-            git checkout data-archive
-            echo "Checked out existing data-archive branch."
-          else
-            echo "data-archive branch not found on origin; staying on $(git rev-parse --abbrev-ref HEAD) (data-archive will be created on first data push)."
-          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -79,9 +70,8 @@ jobs:
             echo "PostgreSQL direct mode ACTIVE — skipping flat CSV/JSON Git commits and enabling post-sync cleanup."
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "No DATABASE_URL configured — keeping data-archive Git fallback active."
+            echo "No DATABASE_URL configured — keeping main branch Git fallback active."
           fi
-
 
       - name: Collect Company Profiles, Financials, Announcements, Dividends, AGMs & Right Shares
         env:
@@ -136,7 +126,7 @@ jobs:
             exit 0
           fi
           npx tsx scripts/sync-sqlite-to-postgres.ts --verify-only --require-db | tee pg_verify_summary.json
-          npx tsx scripts/cleanup-synced-data.ts --apply --verify-pg --include-bundle
+          npx tsx scripts/cleanup-synced-data.ts --apply --verify-pg --keep-days=2 --include-bundle
 
       - name: Write Workflow Step Summary
         if: always()
@@ -168,19 +158,19 @@ jobs:
           retention-days: 14
 
       - name: Commit Updated Archive & Sync Unified SQLite Bundle to main
-                if: steps.pg_mode.outputs.enabled != 'true'
-run: |
+        if: steps.pg_mode.outputs.enabled != 'true'
+        run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/knowledge-archive data/financial 2>/dev/null || true
           if ! git diff --staged --quiet; then
-            git commit -m "chore(data): comprehensive company, annual report & macro update"
+            git commit -m "chore(data): comprehensive company, annual report & macro update [skip ci]"
             for attempt in 1 2 3 4; do
-              if git push origin HEAD:data-archive; then
+              if git push origin HEAD:main; then
                 break
               fi
               git rebase --abort 2>/dev/null || true
-              git fetch origin data-archive 2>/dev/null && git rebase -X ours origin/data-archive || true
+              git fetch origin main 2>/dev/null && git rebase -X ours origin/main || true
             done
           fi
           npx tsx scripts/sync-sqlite-bundle.ts
@@ -194,6 +184,6 @@ run: |
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f data/nepse.sqlite.gz data/nepse.sqlite.gz.sha256
           if ! git diff --staged --quiet; then
-            git commit -m "chore(db): sync unified nepse.sqlite.gz after comprehensive collection"
+            git commit -m "chore(db): sync unified nepse.sqlite.gz after comprehensive collection [skip ci]"
             git push origin HEAD:main || true
           fi

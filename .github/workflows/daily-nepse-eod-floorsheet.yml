@@ -41,20 +41,11 @@ jobs:
     timeout-minutes: 50
 
     steps:
-      - name: Checkout repository (data-archive if present, else main)
+      - name: Checkout main branch
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 0
-
-      - name: Switch to data-archive branch if it exists
-        run: |
-          if git ls-remote --exit-code --heads origin data-archive >/dev/null 2>&1; then
-            git fetch origin data-archive:data-archive
-            git checkout data-archive
-            echo "Checked out existing data-archive branch."
-          else
-            echo "data-archive branch not found on origin; staying on $(git rev-parse --abbrev-ref HEAD) (data-archive will be created on first data push)."
-          fi
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -76,9 +67,8 @@ jobs:
             echo "PostgreSQL direct mode ACTIVE — skipping flat CSV/JSON Git commits and enabling post-sync cleanup."
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "No DATABASE_URL configured — keeping data-archive Git fallback active."
+            echo "No DATABASE_URL configured — keeping main branch Git fallback active."
           fi
-
 
       - name: Pull Official NEPSE Today Price & Floor Sheet (with retry & ShareSansar fallback)
         env:
@@ -92,7 +82,7 @@ jobs:
             npx tsx scripts/pull-daily-eod-floorsheet.ts --wait-minutes "$WAIT_MIN" --poll-seconds 75 --skip-raw --gzip --skip-if-leased
           fi
 
-      - name: Commit and push updated EOD CSVs & Floor Sheet snapshots to data-archive
+      - name: Commit and push updated EOD CSVs & Floor Sheet snapshots to main
         id: archive_push
         if: steps.pg_mode.outputs.enabled != 'true'
         run: |
@@ -105,22 +95,21 @@ jobs:
             exit 0
           fi
           echo "changed=true" >> "$GITHUB_OUTPUT"
-          git commit -m "chore(data): daily NEPSE EOD & floor sheet snapshot"
+          git commit -m "chore(data): daily NEPSE EOD & floor sheet snapshot [skip ci]"
           git checkout -- . 2>/dev/null || true
           rm -f package-lock.json
           for attempt in 1 2 3 4; do
-            if git push origin HEAD:data-archive; then
+            if git push origin HEAD:main; then
               exit 0
             fi
             echo "Push attempt $attempt conflicted with remote update; rebasing cleanly..."
             git rebase --abort 2>/dev/null || true
-            git fetch origin data-archive 2>/dev/null && git rebase -X ours origin/data-archive || true
+            git fetch origin main 2>/dev/null && git rebase -X ours origin/main || true
           done
-          git push origin HEAD:data-archive
+          git push origin HEAD:main
 
       - name: Build & sync unified nepse.sqlite.gz bundle to main
-                if: steps.pg_mode.outputs.enabled != 'true'
-if: steps.archive_push.outputs.changed == 'true'
+        if: steps.pg_mode.outputs.enabled != 'true' && steps.archive_push.outputs.changed == 'true'
         run: |
           npx tsx scripts/sync-sqlite-bundle.ts
           TMP_WT=$(mktemp -d)
@@ -136,14 +125,14 @@ if: steps.archive_push.outputs.changed == 'true'
             echo "main SQLite bundle already up to date."
             exit 0
           fi
-          git commit -m "chore(db): sync unified nepse.sqlite.gz from EOD & FloorSheet collector"
+          git commit -m "chore(db): sync unified nepse.sqlite.gz from EOD & FloorSheet collector [skip ci]"
           for attempt in 1 2 3 4; do
             if git push origin HEAD:main; then
               exit 0
             fi
             git fetch origin main
             git reset --soft origin/main
-            git commit -m "chore(db): sync unified nepse.sqlite.gz from EOD & FloorSheet collector" || true
+            git commit -m "chore(db): sync unified nepse.sqlite.gz from EOD & FloorSheet collector [skip ci]" || true
           done
           git push origin HEAD:main
 
@@ -165,4 +154,4 @@ if: steps.archive_push.outputs.changed == 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           DIRECT_URL: ${{ secrets.DIRECT_URL }}
-        run: npx tsx scripts/cleanup-synced-data.ts --apply --verify-pg --include-bundle
+        run: npx tsx scripts/cleanup-synced-data.ts --apply --verify-pg --keep-days=2 --include-bundle

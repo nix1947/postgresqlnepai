@@ -64,6 +64,7 @@ import {
   computeEmaSeries,
   evaluateProvenAlgosAt,
   getCachedHighWinAlgosBacktest,
+  getRecentBreakoutRetestWatch,
   type OhlcBar,
   type ProvenAlgoId,
   type ProvenAlgoSignal,
@@ -1571,33 +1572,91 @@ export function buildTradeDeskRecommendations(params: {
           hasVwapReclaim: s.intradayPatterns.some((p) => p.id === 'vwap_reclaim'),
           hasHighCloseAccum: s.intradayPatterns.some((p) => p.id === 'high_close_accum'),
         }))
-      : params.masterScreener.rows.map((r) => ({
-          symbol: r.symbol.toUpperCase(),
-          companyName: r.companyName,
-          sector: r.sector,
-          ltp: r.ltp ?? 0,
-          prevClose: r.ltp ?? 0,
-          changePct: r.changePct ?? 0,
-          open: r.ltp ?? 0,
-          high: r.ltp ?? 0,
-          low: r.ltp ?? 0,
-          volume: r.liquidity.latestVolume,
-          turnoverCr: r.liquidity.latestTurnoverCr,
-          transactions: 0,
-          vwap: r.ltp ?? null,
-          vwapSpreadPct: r.technical.vwapPct,
-          closePosPct: 60,
-          rvol20: r.liquidity.volumeSpikeMult ?? 1,
-          rto20: r.liquidity.turnoverSpikeMult ?? 1,
-          rvol1d: r.liquidity.volumeSpikeMult ?? 1,
-          compositeOpportunityScore: r.liquidity.playerInterestScore,
-          directionalPressureScore: (r.changePct ?? 0) * 10,
-          breakoutStage: r.technical.breakout20d ? 'Breaking Out' : 'None',
-          divergenceType: 'None',
-          hasOrb: false,
-          hasVwapReclaim: false,
-          hasHighCloseAccum: r.liquidity.accumulationFlag,
-        }));
+      : (() => {
+          const allDbDates = params.marketStore.getDates();
+          const eodDate =
+            allDbDates.includes(tradingDate)
+              ? tradingDate
+              : allDbDates[allDbDates.length - 1] ?? '';
+          const eodRows = eodDate ? params.marketStore.getDayPrices(eodDate, true) : [];
+          if (eodRows.length > 0) {
+            return eodRows
+              .filter((r) => r.close > 0)
+              .map((r) => {
+                const sym = r.symbol.toUpperCase();
+                const master = masterMap.get(sym);
+                const high = r.high > 0 ? r.high : r.close;
+                const low = r.low > 0 ? r.low : r.close;
+                const open = r.open > 0 ? r.open : r.close;
+                const prevClose = r.prev_close > 0 ? r.prev_close : r.close;
+                const changePct =
+                  prevClose > 0
+                    ? round2(((r.close - prevClose) / prevClose) * 100)
+                    : r.diff_pct ?? 0;
+                const rng = Math.max(0.01, high - low);
+                const closePosPct = high > low ? round2(((r.close - low) / rng) * 100) : 50;
+                const avgTurn = master?.liquidity.avgTurnover20Cr ?? r.turnover / 1e7;
+                const rto = avgTurn > 0 ? round2((r.turnover / 1e7) / avgTurn) : 1;
+                return {
+                  symbol: sym,
+                  companyName: master?.companyName ?? r.name ?? sym,
+                  sector: master?.sector ?? 'Others',
+                  ltp: r.close,
+                  prevClose,
+                  changePct,
+                  open,
+                  high,
+                  low,
+                  volume: r.volume || 0,
+                  turnoverCr: (r.turnover || 0) / 1e7,
+                  transactions: 0,
+                  vwap: r.volume > 0 ? round2(r.turnover / r.volume) : r.close,
+                  vwapSpreadPct:
+                    r.volume > 0
+                      ? round2(((r.close - r.turnover / r.volume) / (r.turnover / r.volume)) * 100)
+                      : 0,
+                  closePosPct,
+                  rvol20: master?.liquidity.volumeSpikeMult ?? rto,
+                  rto20: rto,
+                  rvol1d: master?.liquidity.volumeSpikeMult ?? rto,
+                  compositeOpportunityScore: master?.liquidity.playerInterestScore ?? 0,
+                  directionalPressureScore: changePct * 10,
+                  breakoutStage: master?.technical.breakout20d ? 'Breaking Out' : 'None',
+                  divergenceType: 'None',
+                  hasOrb: false,
+                  hasVwapReclaim: false,
+                  hasHighCloseAccum: Boolean(master?.liquidity.accumulationFlag),
+                };
+              });
+          }
+          return params.masterScreener.rows.map((r) => ({
+            symbol: r.symbol.toUpperCase(),
+            companyName: r.companyName,
+            sector: r.sector,
+            ltp: r.ltp ?? 0,
+            prevClose: r.ltp ?? 0,
+            changePct: r.changePct ?? 0,
+            open: r.ltp ?? 0,
+            high: r.ltp ?? 0,
+            low: r.ltp ?? 0,
+            volume: r.liquidity.latestVolume,
+            turnoverCr: r.liquidity.latestTurnoverCr,
+            transactions: 0,
+            vwap: r.ltp ?? null,
+            vwapSpreadPct: r.technical.vwapPct,
+            closePosPct: 60,
+            rvol20: r.liquidity.volumeSpikeMult ?? 1,
+            rto20: r.liquidity.turnoverSpikeMult ?? 1,
+            rvol1d: r.liquidity.volumeSpikeMult ?? 1,
+            compositeOpportunityScore: r.liquidity.playerInterestScore,
+            directionalPressureScore: (r.changePct ?? 0) * 10,
+            breakoutStage: r.technical.breakout20d ? 'Breaking Out' : 'None',
+            divergenceType: 'None',
+            hasOrb: false,
+            hasVwapReclaim: false,
+            hasHighCloseAccum: r.liquidity.accumulationFlag,
+          }));
+        })();
 
   const inputSymSet = new Set(baseStockInputs.map((i) => i.symbol));
   const extraPositionInputs: StockInputItem[] = [];
@@ -1814,13 +1873,33 @@ export function buildTradeDeskRecommendations(params: {
       if (ohlcBars.length >= 26) {
         const closesArr = ohlcBars.map((b) => b.close);
         const ema20Arr = computeEmaSeries(closesArr, 20);
-        const pSigs = evaluateProvenAlgosAt({
+        let pSigs = evaluateProvenAlgosAt({
           bars: ohlcBars,
           closes: closesArr,
           ema20Series: ema20Arr,
           idx: ohlcBars.length - 1,
           minAvgTurnCr: 0.15,
         });
+        const avg5dTurn = marketGate.avg5dMarketTurnoverCr ?? 0;
+        const isPartialIntraday =
+          avg5dTurn > 0 &&
+          marketGate.dailyMarketTurnoverCr > 0 &&
+          marketGate.dailyMarketTurnoverCr < avg5dTurn * 0.55;
+        if (isPartialIntraday && ohlcBars.length >= 27) {
+          const prevCompleted = ohlcBars[ohlcBars.length - 2];
+          const eodSigs = evaluateProvenAlgosAt({
+            bars: ohlcBars,
+            closes: closesArr,
+            ema20Series: ema20Arr,
+            idx: ohlcBars.length - 2,
+            minAvgTurnCr: 0.15,
+          }).map((sig) => ({
+            ...sig,
+            triggerReason: `[EOD ${prevCompleted.date}] ${sig.triggerReason}`,
+          }));
+          const existingIds = new Set(pSigs.map((x) => x.algoId));
+          pSigs = [...pSigs, ...eodSigs.filter((x) => !existingIds.has(x.algoId))];
+        }
         if (pSigs.length > 0) provenAlgosBySym.set(s.symbol, pSigs);
       }
     }
@@ -2809,9 +2888,14 @@ export function buildTradeDeskRecommendations(params: {
     // =========================================================================
     // B. BUY / CONFLUENCE CANDIDATE EVALUATION (Aaja Kinnu Parne)
     // =========================================================================
+    const avg5dTurnGate = marketGate.avg5dMarketTurnoverCr ?? 0;
+    const isEarlyPartialSession =
+      avg5dTurnGate > 0 &&
+      marketGate.dailyMarketTurnoverCr > 0 &&
+      marketGate.dailyMarketTurnoverCr < avg5dTurnGate * 0.55;
     if (
-      s.volume <= 0 ||
-      s.turnoverCr < 0.04 ||
+      (!isEarlyPartialSession && (s.volume <= 0 || s.turnoverCr < 0.04)) ||
+      (isEarlyPartialSession && Math.max(s.turnoverCr, avgNDayTurnCr) < 0.08) ||
       /\b(Promoter|Debenture|Mutual Fund|Preference|Yojana|Bond|Rinpatra|Balanced Fund|Growth Fund|Growth Scheme|Investment Fund|Equity Fund|Hybrid Fund)\b/i.test(s.companyName) ||
       /^(?:[A-Z]{2,8}(?:20)?[89]\d(?:\/\d{2,4})?[A-Z/]*|[A-Z]{1,5}(?:MF|SY|EF|HF|BF|GF|SF|VF|GS|IF)\d+|C30MF|H8020|NMB50|RBBF40|LSH12)$|MF\d+$|DEB\d*$/i.test(s.symbol)
     ) {
@@ -3695,14 +3779,21 @@ export function buildTradeDeskRecommendations(params: {
           hasFund &&
             (fundOverall >= 60 || verdict === 'STRONG BUY' || verdict === 'BUY') &&
             !lockIn &&
-            regStanding !== 'Watch' &&
+            regStanding !== 'Alert' &&
             qDir !== 'Downside Risk'
         );
+        const failReasons: string[] = [];
+        if (fundOverall < 60 && verdict !== 'STRONG BUY' && verdict !== 'BUY') {
+          failReasons.push('Score < 60');
+        }
+        if (lockIn) failReasons.push('Lock-in Overhang');
+        if (regStanding === 'Alert') failReasons.push('Reg Alert');
+        if (qDir === 'Downside Risk') failReasons.push('Qtr Downside');
         const fundamentalStrongReason = !hasFund
           ? 'No fundamental filing loaded'
           : fundamentalStrong
-            ? `Score ${Math.round(fundOverall)} · ${verdict}${master?.fundamentals.roePct !== null && master?.fundamentals.roePct !== undefined ? ` · ROE ${master.fundamentals.roePct.toFixed(1)}%` : ''}`
-            : `Score ${Math.round(fundOverall)} · ${verdict}${lockIn ? ' · Lock-in Overhang' : ''}${regStanding === 'Watch' ? ' · Reg Watch' : ''}`;
+            ? `Score ${Math.round(fundOverall)} · ${verdict}${master?.fundamentals.roePct !== null && master?.fundamentals.roePct !== undefined ? ` · ROE ${master.fundamentals.roePct.toFixed(1)}%` : ''}${regStanding === 'Watch' ? ' · Reg Watch (info)' : ''}`
+            : `Score ${Math.round(fundOverall)} · ${verdict}${failReasons.length > 0 ? ` · ${failReasons.join(' · ')}` : ''}`;
         return {
           hasData: hasFund,
           masterScore: round2(master?.masterScore ?? 0),
@@ -5030,7 +5121,20 @@ export function buildTradeDeskRecommendations(params: {
     'Wyckoff Spring',
     false
   );
+  const downtrendVolReversalTop5 = buildProvenAlgoTop5(
+    'downtrend_vol_reversal',
+    '6–16 Sessions (Reversal Breakout)',
+    'Downtrend Reversal + Vol',
+    false
+  );
+  const steadyStaircaseTop5 = buildProvenAlgoTop5(
+    'steady_staircase_vol',
+    '5–14 Sessions (Steady Climb)',
+    'Steady Climb + Vol',
+    false
+  );
   const highWinAlgosReport = getCachedHighWinAlgosBacktest(params.marketStore);
+  const recentRetestWatch = getRecentBreakoutRetestWatch(params.marketStore, 5);
 
   const bottomBaseSeen = new Set<string>();
   const bottomBasePool = [...candidates]
@@ -6105,7 +6209,10 @@ export function buildTradeDeskRecommendations(params: {
     avwapPullbackTop5,
     bbSqueezeTop5,
     wyckoffSpringTop5,
+    downtrendVolReversalTop5,
+    steadyStaircaseTop5,
     highWinAlgosReport,
+    recentRetestWatch,
     winRateBoostSummary,
     accumToExplosiveBreakouts,
     downtrendReversalBreakouts,

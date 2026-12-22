@@ -73,7 +73,7 @@ const DEFAULT_CONFIG: SchedulerConfig = {
   retryDelayMinutes: 8,
   sourceMode: 'both',
   githubRepo: 'nix1947/nepai',
-  githubBranch: 'data-archive',
+  githubBranch: 'main',
   githubDataPath: 'data',
   pushToGitHub: true,
   crawlKbDaily: true,
@@ -167,6 +167,7 @@ export class DailyScheduler {
   private onEodSavedHandler: ((date: string, rowCount: number) => void) | null = null;
   private onGitHubSyncedHandler: ((res: GitHubSyncResult) => void | Promise<void>) | null = null;
   private dailyFundamentalHandler: (() => Promise<string | null>) | null = null;
+  private postSyncBackupHandler: ((opts: { tradingDate: string; trigger: string }) => Promise<string | null>) | null = null;
   private needsStartupFundamentalSyncChecker: (() => boolean) | null = null;
   private todaySearchedCounter: (() => number) | null = null;
   private task: ScheduledTask | null = null;
@@ -241,6 +242,12 @@ export class DailyScheduler {
 
   public setDailyFundamentalHandler(handler: () => Promise<string | null>): void {
     this.dailyFundamentalHandler = handler;
+  }
+
+  public setPostSyncBackupHandler(
+    handler: (opts: { tradingDate: string; trigger: string }) => Promise<string | null>
+  ): void {
+    this.postSyncBackupHandler = handler;
   }
 
   public setNeedsStartupFundamentalSyncChecker(checker: () => boolean): void {
@@ -329,6 +336,10 @@ export class DailyScheduler {
     if (!isValidTimezone(cfg.timezone)) cfg.timezone = DEFAULT_CONFIG.timezone;
     if (!Array.isArray(cfg.days) || cfg.days.length === 0) cfg.days = [...DEFAULT_CONFIG.days];
     if (!VALID_MODES.has(cfg.sourceMode)) cfg.sourceMode = DEFAULT_CONFIG.sourceMode;
+    // Automatically migrate retired 'data-archive' branch configs to 'main'
+    if (!cfg.githubBranch?.trim() || cfg.githubBranch.trim() === 'data-archive') {
+      cfg.githubBranch = 'main';
+    }
     return cfg;
   }
 
@@ -1314,6 +1325,23 @@ export class DailyScheduler {
           }
         } else {
           notes.push('GitHub push pending (add GITHUB_TOKEN secret to enable auto-push)');
+        }
+      }
+
+      // 5. Post-sync PostgreSQL migration, 2-day rolling backup to 'postgresql' branch, and verified flat-file cleanup
+      if ((didWork || totalRows > 0) && this.postSyncBackupHandler) {
+        try {
+          const backupNote = await this.postSyncBackupHandler({
+            tradingDate: latestDate ?? todayNpt,
+            trigger,
+          });
+          if (backupNote) {
+            notes.push(backupNote);
+          }
+        } catch (bakErr) {
+          notes.push(
+            `PG backup skipped: ${bakErr instanceof Error ? bakErr.message : String(bakErr)}`
+          );
         }
       }
 

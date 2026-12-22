@@ -2011,7 +2011,17 @@ function buildDeterministicFeedDistillation(
     if (/launch|growth|profit|dividend|bonus|approv|expansion|dividend/i.test(hay) && tailwinds.length < 5) {
       tailwinds.push(`[${item.publishedDate}] ${item.title}`);
     }
-    if (/lock[-\s]?in|unlock|decline|loss|downgrade|action|fine|auction/i.test(hay) && riskFlags.length < 5) {
+    const isGenericRoundup =
+      /average interest rates|banks announce dividend|top 10 |margin lending|deposit rates|which bank offers|which stock was bought|comprehensive data compilation/i.test(
+        item.title
+      );
+    if (
+      !isGenericRoundup &&
+      /lock[-\s]?in\s*(expiry|end|unlock)|promoter\s+unlock|downgrade|penalt|fine\s+imposed|show[-\s]?cause|suspend|suspension|default|fraud|arrest|cib\b|audit\s+qualif|pca\b|prompt\s+corrective|net\s+loss|negative\s+eps/i.test(
+        hay
+      ) &&
+      riskFlags.length < 5
+    ) {
       riskFlags.push(`[${item.publishedDate}] ${item.title}`);
     }
   }

@@ -62,6 +62,8 @@ interface TodayTradeScriptsPanelProps {
   onInspectInAnalyzer: (symbol: string) => void;
   onOpenValuation: (symbol: string) => void;
   onOpenRiskModal?: (symbol: string) => void;
+  sessionMode?: 'LIVE' | 'EOD';
+  onSessionModeChange?: (mode: 'LIVE' | 'EOD') => void;
 }
 
 type DeskFocusMode = 'focus' | 'auto_lab' | 'full';
@@ -170,6 +172,8 @@ type HighWinFocusTabId =
   | 'avwap_pullback'
   | 'bb_squeeze_bounce'
   | 'wyckoff_spring'
+  | 'downtrend_vol_reversal'
+  | 'steady_staircase_vol'
   | 'support_line'
   | 'triple_lock'
   | 'sniper_5'
@@ -236,6 +240,20 @@ const HIGH_WIN_TAB_HELP: Record<
       'Catches institutional stop-hunts: price briefly undercuts the prior 20D low to shake out weak hands, then snaps back above support closing in the upper half on >= 0.95x RVOL.',
     entryRule: 'Enter on reclaim of the 20D low with tight stop just below the spring wick.',
     idealFor: 'High-reward failed-breakdown reversals where retail panic turns into fuel',
+  },
+  downtrend_vol_reversal: {
+    title: 'Downtrend Reversal + Volume Breakout',
+    howItWorks:
+      'Finds stocks recovering after a >=10% pullback (or recent dip below SMA50) that hold a higher low and reclaim either the prior 5D high or EMA20 on >=1.35x RVOL with upper-half green close.',
+    entryRule: 'Wait for closing confirmation above 5D high/EMA20 on volume; stop tucked just below the 10D swing low.',
+    idealFor: 'Confirmed bottom reversals (avoiding falling knives)',
+  },
+  steady_staircase_vol: {
+    title: 'Steady Climb + Volume (0.5–3% × 2–5D)',
+    howItWorks:
+      'Avoids 1-day fake spikes by requiring 2–5 consecutive controlled green days (+0.4% to +3.3% each, +1.5% to +11.5% cumulative) backed by expanding volume (>=1.15x baseline or >=1.20x RVOL + U/D Vol >=1.15).',
+    entryRule: 'Enter near close or mild pullback after day 2–3 of the staircase; stop below the climb base.',
+    idealFor: 'Quiet institutional accumulation climbs instead of volatile circuit pumps',
   },
   triple_lock: {
     title: 'Triple-Lock WinMax (+50% T1 Ratchet)',
@@ -317,6 +335,8 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
   onInspectInAnalyzer,
   onOpenValuation,
   onOpenRiskModal,
+  sessionMode = 'EOD',
+  onSessionModeChange,
 }) => {
   const [deskFocusMode, setDeskFocusMode] = useState<DeskFocusMode>('focus');
   const [autoLabSummary, setAutoLabSummary] = useState<AutoLabReportResponse | null>(null);
@@ -327,6 +347,7 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     message: string;
   } | null>(null);
   const [focusBreakoutFilter, setFocusBreakoutFilter] = useState<HighWinFocusTabId>('triple_lock');
+  const [focusSortBy, setFocusSortBy] = useState<'confidence' | 'edge' | 'score'>('confidence');
   const [showMoreFocusScanners, setShowMoreFocusScanners] = useState<boolean>(false);
   const [showBenchmarksAndCoach, setShowBenchmarksAndCoach] = useState<boolean>(false);
   const [min10PctOnly, setMin10PctOnly] = useState<boolean>(false);
@@ -475,7 +496,15 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     });
   }, [data, methodFilter, alphaFilter, buySortMode, minConfluence, breakoutOnly, styleFilter]);
 
-  const concentratedList = data?.concentratedVolumeBuys ?? [];
+  const concentratedList = useMemo(
+    () =>
+      [...(data?.concentratedVolumeBuys ?? [])].sort(
+        (a, b) =>
+          (b.confidencePct ?? 0) - (a.confidencePct ?? 0) ||
+          b.confluenceScore - a.confluenceScore
+      ),
+    [data?.concentratedVolumeBuys]
+  );
 
   const sellList = useMemo(() => {
     const raw = data?.todaysSellScripts ?? [];
@@ -658,8 +687,20 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
 
   const profitLockList = data?.profitLockAdvisories ?? [];
   const marketGate = data?.marketGate;
-  const highConviction90Plus = data?.highConviction90Plus ?? [];
-  const activeScannerList = data?.strategyScanners?.[activeScannerId] ?? [];
+  const sortByConfDesc = (list: TradeDeskRecommendation[]) =>
+    [...list].sort(
+      (a, b) =>
+        (b.confidencePct ?? 0) - (a.confidencePct ?? 0) ||
+        b.confluenceScore - a.confluenceScore
+    );
+  const highConviction90Plus = useMemo(
+    () => sortByConfDesc(data?.highConviction90Plus ?? []),
+    [data?.highConviction90Plus]
+  );
+  const activeScannerList = useMemo(
+    () => sortByConfDesc(data?.strategyScanners?.[activeScannerId] ?? []),
+    [data?.strategyScanners, activeScannerId]
+  );
   const focusedBreakouts =
     data?.focusedPositionBreakouts ??
     data?.strategyScanners?.concentrated_positional ??
@@ -676,7 +717,10 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
   const avwapPullbackTop5 = data?.avwapPullbackTop5 ?? [];
   const bbSqueezeTop5 = data?.bbSqueezeTop5 ?? [];
   const wyckoffSpringTop5 = data?.wyckoffSpringTop5 ?? [];
+  const downtrendVolReversalTop5 = data?.downtrendVolReversalTop5 ?? [];
+  const steadyStaircaseTop5 = data?.steadyStaircaseTop5 ?? [];
   const highWinAlgosReport = data?.highWinAlgosReport ?? [];
+  const recentRetestWatch = data?.recentRetestWatch ?? [];
   const tripleLockTop5Breakouts = data?.tripleLockTop5Breakouts ?? [];
   const winRateBoostSummary = data?.winRateBoostSummary;
   const accumExplosiveBreakouts = data?.accumToExplosiveBreakouts ?? [];
@@ -694,6 +738,8 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     else if (focusBreakoutFilter === 'avwap_pullback') raw = avwapPullbackTop5;
     else if (focusBreakoutFilter === 'bb_squeeze_bounce') raw = bbSqueezeTop5;
     else if (focusBreakoutFilter === 'wyckoff_spring') raw = wyckoffSpringTop5;
+    else if (focusBreakoutFilter === 'downtrend_vol_reversal') raw = downtrendVolReversalTop5;
+    else if (focusBreakoutFilter === 'steady_staircase_vol') raw = steadyStaircaseTop5;
     else if (focusBreakoutFilter === 'triple_lock') raw = tripleLockTop5Breakouts;
     else if (focusBreakoutFilter === 'accum_explosive') {
       raw = preSurgeOnly
@@ -716,9 +762,29 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
         (c) => (c.profitEdge?.netT1Pct ?? 0) >= 10 || (c.profitEdge?.netT2Pct ?? 0) >= 18
       );
     }
-    return raw.slice(0, isPatternFocusTab ? 8 : 5);
+    const sorted = [...raw].sort((a, b) => {
+      if (focusSortBy === 'edge') {
+        return (
+          (b.freshBreakoutEdge?.winProbabilityScore ?? 0) -
+            (a.freshBreakoutEdge?.winProbabilityScore ?? 0) ||
+          (b.confidencePct ?? 0) - (a.confidencePct ?? 0)
+        );
+      }
+      if (focusSortBy === 'score') {
+        return (
+          b.confluenceScore - a.confluenceScore ||
+          (b.confidencePct ?? 0) - (a.confidencePct ?? 0)
+        );
+      }
+      return (
+        (b.confidencePct ?? 0) - (a.confidencePct ?? 0) ||
+        b.confluenceScore - a.confluenceScore
+      );
+    });
+    return sorted.slice(0, isPatternFocusTab ? 8 : 5);
   }, [
     focusBreakoutFilter,
+    focusSortBy,
     profit10PlusTop5Breakouts,
     vcpSqueezeTop5Breakouts,
     smartMoneyBaseTop5Breakouts,
@@ -726,6 +792,8 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     avwapPullbackTop5,
     bbSqueezeTop5,
     wyckoffSpringTop5,
+    downtrendVolReversalTop5,
+    steadyStaircaseTop5,
     tripleLockTop5Breakouts,
     preSurgeOnly,
     min10PctOnly,
@@ -738,6 +806,232 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     positionalTrendPicks,
     focusedBreakouts,
   ]);
+
+  // Rank winner algorithms dynamically from real NEPSE backtest stats (using Ratchet if available)
+  const rankedHighWinAlgos = useMemo(() => {
+    const score = (stat: (typeof highWinAlgosReport)[number]): number => {
+      const wr = stat.ratchetStats?.winRatePct ?? stat.winRatePct ?? 0;
+      const pfRaw = stat.ratchetStats?.profitFactor ?? stat.profitFactor;
+      const pf = pfRaw !== null && pfRaw !== undefined ? Math.min(pfRaw, 3) : 0;
+      const avg = stat.ratchetStats?.avgNetReturnPct ?? stat.avgNetReturnPct ?? 0;
+      if (!stat.trades || stat.trades < 3) return -999;
+      return wr * 0.65 + pf * 18 + avg * 4;
+    };
+    return [...highWinAlgosReport].sort((a, b) => score(b) - score(a) || b.trades - a.trades);
+  }, [highWinAlgosReport]);
+
+  // One-screen Action Sheet: deduplicated top 3 highest-Conf setups across all winner algos + Triple-Lock
+  const actionSheetTopPicks = useMemo(() => {
+    const bySymbol = new Map<string, TradeDeskRecommendation>();
+    const pools = [
+      tripleLockTop5Breakouts,
+      connorsRsi2Top5,
+      avwapPullbackTop5,
+      steadyStaircaseTop5,
+      downtrendVolReversalTop5,
+      bbSqueezeTop5,
+      wyckoffSpringTop5,
+    ];
+    for (const pool of pools) {
+      for (const rec of pool) {
+        const existing = bySymbol.get(rec.symbol);
+        if (
+          !existing ||
+          (rec.confidencePct ?? 0) > (existing.confidencePct ?? 0) ||
+          ((rec.confidencePct ?? 0) === (existing.confidencePct ?? 0) &&
+            (rec.freshBreakoutEdge?.winProbabilityScore ?? 0) >
+              (existing.freshBreakoutEdge?.winProbabilityScore ?? 0))
+        ) {
+          bySymbol.set(rec.symbol, rec);
+        }
+      }
+    }
+    return [...bySymbol.values()]
+      .sort(
+        (a, b) =>
+          (b.confidencePct ?? 0) - (a.confidencePct ?? 0) ||
+          (b.freshBreakoutEdge?.winProbabilityScore ?? 0) -
+            (a.freshBreakoutEdge?.winProbabilityScore ?? 0)
+      )
+      .slice(0, 3);
+  }, [
+    tripleLockTop5Breakouts,
+    connorsRsi2Top5,
+    avwapPullbackTop5,
+    steadyStaircaseTop5,
+    downtrendVolReversalTop5,
+    bbSqueezeTop5,
+    wyckoffSpringTop5,
+  ]);
+
+  const rankedPrimaryScannerTabs = useMemo(() => {
+    const items: Array<{
+      id: HighWinFocusTabId;
+      label: string;
+      countText: string;
+      activeClass: string;
+      rankScore: number;
+      trades: number;
+      wrPct: number | null;
+    }> = [];
+
+    const tlWr = winRateBoostSummary?.tripleLockWinRatePct ?? null;
+    const tlPf = winRateBoostSummary?.tripleLockProfitFactor ?? null;
+    const tlTrades = winRateBoostSummary?.tripleLockTrades ?? 0;
+    const tlScore =
+      tlTrades >= 3 && tlWr !== null
+        ? tlWr * 0.65 + (tlPf !== null ? Math.min(tlPf, 3) * 18 : 0)
+        : 55; // default anchor when sample is collecting
+    items.push({
+      id: 'triple_lock',
+      label: 'Triple-Lock WinMax',
+      countText: `${winRateBoostSummary?.tripleLockQualifiedCount ?? 0} ready / ${tripleLockTop5Breakouts.length}`,
+      activeClass: 'text-emerald-700 dark:text-emerald-400',
+      rankScore: tlScore,
+      trades: tlTrades,
+      wrPct: tlWr,
+    });
+
+    const algoMeta: Record<
+      string,
+      { id: HighWinFocusTabId; label: string; count: number; activeClass: string }
+    > = {
+      avwap_pullback: {
+        id: 'avwap_pullback',
+        label: 'EMA20 Pullback',
+        count: avwapPullbackTop5.length,
+        activeClass: 'text-blue-700 dark:text-blue-400',
+      },
+      connors_rsi2: {
+        id: 'connors_rsi2',
+        label: 'Connors RSI-2',
+        count: connorsRsi2Top5.length,
+        activeClass: 'text-amber-700 dark:text-amber-400',
+      },
+      bb_squeeze_bounce: {
+        id: 'bb_squeeze_bounce',
+        label: 'BB Squeeze',
+        count: bbSqueezeTop5.length,
+        activeClass: 'text-violet-700 dark:text-violet-400',
+      },
+      wyckoff_spring: {
+        id: 'wyckoff_spring',
+        label: 'Wyckoff Spring',
+        count: wyckoffSpringTop5.length,
+        activeClass: 'text-cyan-700 dark:text-cyan-400',
+      },
+      downtrend_vol_reversal: {
+        id: 'downtrend_vol_reversal',
+        label: 'Reversal + Vol',
+        count: downtrendVolReversalTop5.length,
+        activeClass: 'text-rose-700 dark:text-rose-400',
+      },
+      steady_staircase_vol: {
+        id: 'steady_staircase_vol',
+        label: 'Steady Climb',
+        count: steadyStaircaseTop5.length,
+        activeClass: 'text-teal-700 dark:text-teal-400',
+      },
+    };
+
+    for (const stat of rankedHighWinAlgos) {
+      const m = algoMeta[stat.algoId];
+      if (!m) continue;
+      const sc =
+        stat.trades >= 3
+          ? (stat.winRatePct ?? 0) * 0.65 +
+            (stat.profitFactor !== null ? Math.min(stat.profitFactor, 3) * 18 : 0) +
+            (stat.avgNetReturnPct ?? 0) * 4
+          : -999;
+      items.push({
+        id: m.id,
+        label: m.label,
+        countText: `${m.count}`,
+        activeClass: m.activeClass,
+        rankScore: sc,
+        trades: stat.trades,
+        wrPct: stat.winRatePct,
+      });
+    }
+
+    items.sort((a, b) => b.rankScore - a.rankScore || b.trades - a.trades);
+    return items.slice(0, 3);
+  }, [
+    winRateBoostSummary,
+    tripleLockTop5Breakouts.length,
+    rankedHighWinAlgos,
+    avwapPullbackTop5.length,
+    connorsRsi2Top5.length,
+    bbSqueezeTop5.length,
+    wyckoffSpringTop5.length,
+    downtrendVolReversalTop5.length,
+    steadyStaircaseTop5.length,
+  ]);
+
+  const computeCardVerdict = (
+    rec: TradeDeskRecommendation,
+    defensive: boolean
+  ): {
+    label: 'BUY NOW' | 'WAIT' | 'SKIP';
+    toneClass: string;
+    reason: string;
+  } => {
+    const btVerdict = rec.decisionDashboard?.backtestCheck?.verdict;
+    const fundStrong = Boolean(rec.fundamental.fundamentalStrong);
+    const rvol = rec.live.rvolN;
+    const conf = rec.confidencePct;
+    const isWeakBt = btVerdict === 'Weak Historical Edge';
+
+    if (
+      !defensive &&
+      conf >= 70 &&
+      !isWeakBt &&
+      (rec.tripleLockEdge?.qualified || (rec.technical.aboveEma20 && rvol >= 1.0))
+    ) {
+      return {
+        label: 'BUY NOW',
+        toneClass: 'text-emerald-700 dark:text-emerald-400',
+        reason: `Conf ${conf.toFixed(0)}%${rec.tripleLockEdge?.qualified ? ' · Triple-Lock passed' : ''}`,
+      };
+    }
+
+    if (isWeakBt && !fundStrong && conf < 50) {
+      return {
+        label: 'SKIP',
+        toneClass: 'text-rose-700 dark:text-rose-400',
+        reason: `Weak backtest · Low conf (${conf.toFixed(0)}%) · Weak fundamental`,
+      };
+    }
+
+    const waitReasons: string[] = [];
+    if (defensive) waitReasons.push('Defensive market');
+    if (conf < 70) waitReasons.push(`Low conf ${conf.toFixed(0)}%`);
+    if (rvol < 1.0) waitReasons.push(`Low vol ${rvol.toFixed(2)}x`);
+    if (isWeakBt) waitReasons.push('Weak backtest');
+    if (!rec.tripleLockEdge?.qualified && focusBreakoutFilter === 'triple_lock') {
+      waitReasons.push('Setup not ready');
+    }
+    return {
+      label: 'WAIT',
+      toneClass: 'text-amber-700 dark:text-amber-400',
+      reason: waitReasons.slice(0, 2).join(' · ') || 'Wait for confirmation',
+    };
+  };
+
+  const focusVerdictSummary = useMemo(() => {
+    const defensive = marketGate?.gateStatus === 'DEFENSIVE_HALT';
+    let buy = 0;
+    let wait = 0;
+    let skip = 0;
+    for (const rec of displayedFocusedBreakouts) {
+      const v = computeCardVerdict(rec, defensive).label;
+      if (v === 'BUY NOW') buy++;
+      else if (v === 'SKIP') skip++;
+      else wait++;
+    }
+    return { buy, wait, skip };
+  }, [displayedFocusedBreakouts, marketGate?.gateStatus, focusBreakoutFilter]);
+
   const urgentPortfolioEvals = (data?.portfolioEvaluations ?? []).filter(
     (ev) => ev.action === 'EXIT' || ev.action === 'PARTIAL SELL' || ev.action === 'BUY MORE'
   );
@@ -1090,19 +1384,205 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
             </div>
           )}
 
+          {/* 1-SCREEN ACTION SHEET: "Aaja K Garne?" + Recent Breakout Retest Watch */}
+          {(actionSheetTopPicks.length > 0 || recentRetestWatch.length > 0) && (() => {
+            const gateStatus = marketGate?.gateStatus ?? 'SELECTIVE_CAUTION';
+            const isDef = gateStatus === 'DEFENSIVE_HALT';
+            const cashTarget = isDef
+              ? '70%+ Cash'
+              : gateStatus === 'RISK_ON_OPEN'
+                ? '10–20% Cash'
+                : '35–50% Cash';
+            const bestAlgo = rankedHighWinAlgos[0] ?? null;
+            const actionEvaluated = actionSheetTopPicks.map((rec) => ({
+              rec,
+              verdict: computeCardVerdict(rec, isDef),
+            }));
+            const readyBuys = actionEvaluated.filter((x) => x.verdict.label === 'BUY NOW').length;
+            return (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 space-y-3">
+                {/* Summary Header */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-2">
+                      <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        Today&apos;s Action Sheet (Aaja K Garne?)
+                      </h4>
+                      <span
+                        className={`text-[11px] font-mono font-semibold ${
+                          isDef
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : gateStatus === 'RISK_ON_OPEN'
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-amber-600 dark:text-amber-400'
+                        }`}
+                      >
+                        {gateStatus.replace(/_/g, ' ')}
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        · Target Reserve <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{cashTarget}</span>
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      {readyBuys === 0
+                        ? '0 BUY NOW setups meet full confidence & volume gates — hold cash and monitor top retests below.'
+                        : `${readyBuys} high-conviction setup${readyBuys > 1 ? 's' : ''} ready — use 50% T1 (+4.5%) + BE stop ratchet.`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {onSessionModeChange && (
+                      <div
+                        className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-sans"
+                        title="EOD uses the last completed full trading session for consistent RVOL, Market Gate & Algos. Live uses real-time intraday quotes."
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onSessionModeChange('EOD')}
+                          className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                            sessionMode === 'EOD'
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          EOD Full
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSessionModeChange('LIVE')}
+                          className={`px-2 py-0.5 rounded font-semibold transition-colors ${
+                            sessionMode === 'LIVE'
+                              ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                          }`}
+                        >
+                          Live
+                        </button>
+                      </div>
+                    )}
+                    {bestAlgo && (
+                      <div className="text-right text-[11px] font-mono tabular-nums">
+                        <div className="font-sans text-[10px] text-slate-400">Best Backtest Edge</div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {bestAlgo.name}
+                        </div>
+                        <div className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                          {bestAlgo.ratchetStats?.winRatePct ?? bestAlgo.winRatePct ?? '—'}% WR (Ratchet)
+                          {bestAlgo.tightStopRsStats?.profitFactor !== null &&
+                          bestAlgo.tightStopRsStats?.profitFactor !== undefined
+                            ? ` · PF ${bestAlgo.tightStopRsStats.profitFactor.toFixed(2)} (-3.2%+RS)`
+                            : ''}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Top 3 Highest-Conf Setups Across All Winner Scanners */}
+                {actionEvaluated.length > 0 && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    {actionEvaluated.map(({ rec, verdict }) => {
+                      const fundStrong = Boolean(rec.fundamental.fundamentalStrong);
+                      const t1Ratchet = rec.tripleLockEdge?.scaleOutT1Price ?? Math.round(rec.plan.idealEntry * 1.045);
+                      return (
+                        <div
+                          key={`action-${rec.symbol}`}
+                          className="rounded-md border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 px-3 py-2 flex flex-col justify-between gap-1.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex items-baseline gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => onInspectSymbol(rec.symbol)}
+                                  className="text-xs font-bold text-blue-700 dark:text-blue-400 hover:underline"
+                                >
+                                  {rec.symbol}
+                                </button>
+                                <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
+                                  Rs {rec.live.ltp.toFixed(1)}
+                                </span>
+                                <span className={`font-sans text-[10px] font-bold ${verdict.toneClass}`}>
+                                  · {verdict.label}
+                                </span>
+                              </div>
+                              <div className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                                Conf <strong className="text-slate-800 dark:text-slate-200">{rec.confidencePct.toFixed(0)}%</strong>
+                                {' · '}Edge {rec.freshBreakoutEdge?.winProbabilityScore.toFixed(0) ?? '—'}
+                                {' · '}RVOL {rec.live.rvolN.toFixed(2)}x
+                                {' · '}Fund{' '}
+                                <span className={fundStrong ? 'font-bold text-emerald-600 dark:text-emerald-400' : 'font-bold text-rose-600 dark:text-rose-400'}>
+                                  {fundStrong ? 'YES' : 'NO'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="text-[10px] font-mono tabular-nums text-slate-600 dark:text-slate-300 border-t border-slate-200/60 dark:border-slate-800/80 pt-1">
+                            E {rec.plan.entryZoneLow.toFixed(0)}–{rec.plan.entryZoneHigh.toFixed(0)}
+                            {' · '}SL <span className="text-rose-600 dark:text-rose-400">{rec.plan.stopLoss.toFixed(0)}</span>
+                            {' · '}T1 <span className="text-emerald-600 dark:text-emerald-400">{t1Ratchet.toFixed(0)}</span>
+                            {' · '}{rec.plan.suggestedShares.toLocaleString()} kitta
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Recent Breakout Retest Watch (1–5D Ago) — catches tight holds like CKHL */}
+                {recentRetestWatch.length > 0 && (
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                        Recent Breakout Retest Watch (Triggered 1–5D Ago · Holding Tight)
+                      </span>
+                      <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        Catches pause / retest holds after volume breakout (click symbol for chart)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] font-mono tabular-nums">
+                      {recentRetestWatch.slice(0, 4).map((w) => (
+                        <button
+                          key={`retest-${w.symbol}`}
+                          type="button"
+                          onClick={() => onInspectSymbol(w.symbol)}
+                          className="text-left rounded border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-400 dark:hover:border-blue-500 px-2.5 py-1.5 transition-colors"
+                        >
+                          <div className="flex items-baseline justify-between gap-1">
+                            <span className="font-sans font-bold text-slate-900 dark:text-slate-100">
+                              {w.symbol}
+                            </span>
+                            <span className="font-sans text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                              {w.holdStatus}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {w.sessionsAgo}D ago ({w.triggerDate.slice(5)}) · +{w.triggerChangePct.toFixed(1)}% · {w.triggerRvol.toFixed(1)}x
+                          </div>
+                          <div className="text-[10px] text-slate-700 dark:text-slate-300">
+                            Rs {w.currentClose.toFixed(1)} · {w.distFromHighPct.toFixed(1)}% vs hi
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* WORLD-PROVEN HIGH-WIN-RATE ALGOS (REAL NEPSE WALK-FORWARD BACKTEST) */}
           {highWinAlgosReport.length > 0 && (
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                  World-Proven High-Win-Rate Algos · Real NEPSE Backtest ({highWinAlgosReport[0]?.sessionsAnalyzed ?? 0} sessions, net of 0.85% fees)
+                <span className="text-[11px] font-semibold tracking-wide text-slate-600 dark:text-slate-400">
+                  Winner Algorithms Ranked (Real NEPSE Backtest · {rankedHighWinAlgos[0]?.sessionsAnalyzed ?? 0} sessions, net of 0.85% fees)
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Click any card to inspect today&apos;s live setups
+                  1st &amp; 2nd winners appear first — click any card to view setups
                 </span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                {highWinAlgosReport.map((stat) => {
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {rankedHighWinAlgos.map((stat, algoIdx) => {
                   const liveCount =
                     stat.algoId === 'connors_rsi2'
                       ? connorsRsi2Top5.length
@@ -1110,8 +1590,24 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                         ? avwapPullbackTop5.length
                         : stat.algoId === 'bb_squeeze_bounce'
                           ? bbSqueezeTop5.length
-                          : wyckoffSpringTop5.length;
+                          : stat.algoId === 'downtrend_vol_reversal'
+                            ? downtrendVolReversalTop5.length
+                            : stat.algoId === 'steady_staircase_vol'
+                              ? steadyStaircaseTop5.length
+                              : wyckoffSpringTop5.length;
                   const active = focusBreakoutFilter === stat.algoId;
+                  const rankLabel =
+                    algoIdx === 0
+                      ? '1st Winner'
+                      : algoIdx === 1
+                        ? '2nd Winner'
+                        : `#${algoIdx + 1}`;
+                  const rankColor =
+                    algoIdx === 0
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : algoIdx === 1
+                        ? 'text-blue-700 dark:text-blue-400'
+                        : 'text-slate-400 dark:text-slate-500';
                   const wrColor =
                     stat.winRatePct === null
                       ? 'text-slate-500'
@@ -1139,6 +1635,9 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
+                          <div className={`text-[10px] font-semibold tracking-wide ${rankColor}`}>
+                            {rankLabel}
+                          </div>
                           <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {stat.name}
                           </div>
@@ -1172,6 +1671,65 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                           </div>
                         </div>
                       </div>
+                      {stat.ratchetStats && stat.ratchetStats.trades > 0 && (
+                        <div className="mt-1.5 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 text-[10px] font-mono tabular-nums space-y-0.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-sans text-slate-500 dark:text-slate-400">+4.5% Ratchet</span>
+                            <span className="text-slate-800 dark:text-slate-200">
+                              <strong className={
+                                (stat.ratchetStats.winRatePct ?? 0) >= 50
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : (stat.ratchetStats.winRatePct ?? 0) >= 42
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-rose-600 dark:text-rose-400'
+                              }>
+                                {stat.ratchetStats.winRatePct?.toFixed(1)}%
+                              </strong>
+                              {' · '}
+                              <span className={(stat.ratchetStats.avgNetReturnPct ?? 0) > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
+                                {(stat.ratchetStats.avgNetReturnPct ?? 0) >= 0 ? '+' : ''}
+                                {stat.ratchetStats.avgNetReturnPct?.toFixed(2)}%
+                              </span>
+                            </span>
+                          </div>
+                          {stat.regimeRatchetStats && stat.regimeRatchetStats.trades >= 10 && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-sans text-slate-500 dark:text-slate-400">Breadth ≥35%</span>
+                              <span className="text-slate-700 dark:text-slate-300">
+                                <strong className={
+                                  (stat.regimeRatchetStats.winRatePct ?? 0) >= 50
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-slate-700 dark:text-slate-200'
+                                }>
+                                  {stat.regimeRatchetStats.winRatePct?.toFixed(1)}%
+                                </strong>
+                                {' · '}
+                                {(stat.regimeRatchetStats.avgNetReturnPct ?? 0) >= 0 ? '+' : ''}
+                                {stat.regimeRatchetStats.avgNetReturnPct?.toFixed(2)}%
+                                {' · '}PF {stat.regimeRatchetStats.profitFactor?.toFixed(2)}
+                              </span>
+                            </div>
+                          )}
+                          {stat.tightStopRsStats && stat.tightStopRsStats.trades >= 10 && (
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-sans text-slate-500 dark:text-slate-400">Tight -3.2%+RS</span>
+                              <span className="text-slate-800 dark:text-slate-200">
+                                <strong className={
+                                  (stat.tightStopRsStats.profitFactor ?? 0) >= 0.72
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-slate-700 dark:text-slate-200'
+                                }>
+                                  {stat.tightStopRsStats.winRatePct?.toFixed(1)}%
+                                </strong>
+                                {' · '}
+                                {(stat.tightStopRsStats.avgNetReturnPct ?? 0) >= 0 ? '+' : ''}
+                                {stat.tightStopRsStats.avgNetReturnPct?.toFixed(2)}%
+                                {' · '}PF {stat.tightStopRsStats.profitFactor?.toFixed(2)}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </button>
                   );
                 })}
@@ -1200,7 +1758,11 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                               ? `Bollinger Squeeze Release (${displayedFocusedBreakouts.length} / 5 Max)`
                               : focusBreakoutFilter === 'wyckoff_spring'
                                 ? `Wyckoff Spring / Turtle Soup (${displayedFocusedBreakouts.length} / 5 Max)`
-                                : focusBreakoutFilter === 'support_line'
+                                : focusBreakoutFilter === 'downtrend_vol_reversal'
+                                  ? `Downtrend Reversal + Volume Breakout (${displayedFocusedBreakouts.length} / 5 Max)`
+                                  : focusBreakoutFilter === 'steady_staircase_vol'
+                                    ? `Steady Climb + Volume · 0.5–3% × 2–5D (${displayedFocusedBreakouts.length} / 5 Max)`
+                                    : focusBreakoutFilter === 'support_line'
                                   ? `Support-Line Long Base (${lookbackDays}D) Volume Breakouts (${displayedFocusedBreakouts.length} / 5 Max)`
                                   : focusBreakoutFilter === 'triple_lock'
                                     ? `Win-Rate Triple-Lock + 50% T1 Ratchet (${displayedFocusedBreakouts.length} / 5 Max)`
@@ -1225,7 +1787,11 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                               ? 'John Bollinger volatility compression: bottom-40% bandwidth squeeze firing a green mid-band release or lower-band bounce.'
                               : focusBreakoutFilter === 'wyckoff_spring'
                                 ? 'Wyckoff / Linda Raschke Turtle Soup: brief sweep below prior 20D low immediately reclaimed on strong close location and RVOL.'
-                                : focusBreakoutFilter === 'support_line'
+                                : focusBreakoutFilter === 'downtrend_vol_reversal'
+                                  ? '10%+ prior pullback stabilizes with a higher low, then reclaims 5D high or EMA20 on >=1.35x RVOL with strong close.'
+                                  : focusBreakoutFilter === 'steady_staircase_vol'
+                                    ? '2–5 consecutive controlled +0.4% to +3.3% green days (+1.5% to +11.5% total) backed by rising volume (avoids 1-day fake spikes).'
+                                    : focusBreakoutFilter === 'support_line'
                                   ? `Early movers bouncing off the support line of a ${lookbackDays}D consolidation with volume breakout and >10% measured targets.`
                                   : focusBreakoutFilter === 'triple_lock'
                                     ? 'Institutional Stage-2 leaders (Rs 1 Cr+ avg turnover, RS20 >= +2%, Up/Down Vol >= 1.25x, quiet coil) paired with 50% T1 (+4.5%) partial take-profit and +2.0% breakeven stop ratchet.'
@@ -1238,41 +1804,97 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <div className="text-xs font-mono tabular-nums px-2.5 py-1 rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 whitespace-nowrap">
+                  <span className="font-sans text-slate-500 dark:text-slate-400 mr-1.5">Today:</span>
+                  <span className={focusVerdictSummary.buy > 0 ? 'font-bold text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}>
+                    {focusVerdictSummary.buy} Buy
+                  </span>
+                  <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
+                  <span className={focusVerdictSummary.wait > 0 ? 'font-semibold text-amber-700 dark:text-amber-400' : 'text-slate-500 dark:text-slate-400'}>
+                    {focusVerdictSummary.wait} Wait
+                  </span>
+                  {focusVerdictSummary.skip > 0 && (
+                    <>
+                      <span className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
+                      <span className="font-semibold text-rose-700 dark:text-rose-400">
+                        {focusVerdictSummary.skip} Skip
+                      </span>
+                    </>
+                  )}
+                  {focusVerdictSummary.buy === 0 && (
+                    <span className="ml-1.5 font-sans font-semibold text-amber-700 dark:text-amber-400">
+                      (Hold Cash)
+                    </span>
+                  )}
+                  <span className="ml-2 inline-flex items-center gap-0.5 border-l border-slate-300 dark:border-slate-600 pl-2 font-sans text-[10px]">
+                    {(
+                      [
+                        { id: 'confidence', label: 'Conf ↓' },
+                        { id: 'edge', label: 'Edge ↓' },
+                        { id: 'score', label: 'Score ↓' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setFocusSortBy(opt.id)}
+                        className={`px-1.5 py-0.5 rounded font-medium transition-colors ${
+                          focusSortBy === opt.id
+                            ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                            : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </span>
+                </div>
+
                 <div className="inline-flex flex-wrap p-0.5 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px]">
-                  {/* Core 3 Proven / Highest-Accuracy Scanners */}
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('triple_lock')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'triple_lock'
-                        ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Triple-Lock WinMax ({winRateBoostSummary?.tripleLockQualifiedCount ?? 0}Q / {tripleLockTop5Breakouts.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('avwap_pullback')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'avwap_pullback'
-                        ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    EMA20 Pullback ({avwapPullbackTop5.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFocusBreakoutFilter('connors_rsi2')}
-                    className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                      focusBreakoutFilter === 'connors_rsi2'
-                        ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs font-semibold'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    Connors RSI-2 ({connorsRsi2Top5.length})
-                  </button>
+                  {/* All Core User Algos Unified Together in One Clean Bar */}
+                  {rankedPrimaryScannerTabs.map((tab, tIdx) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFocusBreakoutFilter(tab.id)}
+                      className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        focusBreakoutFilter === tab.id
+                          ? `bg-white dark:bg-slate-900 ${tab.activeClass} shadow-xs font-semibold`
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      }`}
+                      title={
+                        tab.wrPct !== null
+                          ? `Real backtest win rate: ${tab.wrPct.toFixed(1)}% (${tab.trades} trades)`
+                          : 'Active scanner'
+                      }
+                    >
+                      {tIdx === 0 ? '#1 ' : tIdx === 1 ? '#2 ' : '#3 '}
+                      {tab.label} ({tab.countText})
+                    </button>
+                  ))}
+                  {(
+                    [
+                      { id: 'bb_squeeze_bounce' as HighWinFocusTabId, label: 'BB Squeeze', count: bbSqueezeTop5.length, cls: 'text-violet-700 dark:text-violet-400' },
+                      { id: 'wyckoff_spring' as HighWinFocusTabId, label: 'Wyckoff Spring', count: wyckoffSpringTop5.length, cls: 'text-sky-700 dark:text-sky-400' },
+                      { id: 'downtrend_vol_reversal' as HighWinFocusTabId, label: 'Reversal + Vol', count: downtrendVolReversalTop5.length, cls: 'text-emerald-700 dark:text-emerald-400' },
+                      { id: 'steady_staircase_vol' as HighWinFocusTabId, label: 'Steady Climb', count: steadyStaircaseTop5.length, cls: 'text-teal-700 dark:text-teal-400' },
+                    ]
+                  )
+                    .filter((item) => !rankedPrimaryScannerTabs.some((t) => t.id === item.id))
+                    .map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setFocusBreakoutFilter(item.id)}
+                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
+                          focusBreakoutFilter === item.id
+                            ? `bg-white dark:bg-slate-900 ${item.cls} shadow-xs font-semibold`
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {item.label} ({item.count})
+                      </button>
+                    ))}
                   <button
                     type="button"
                     onClick={() => setShowMoreFocusScanners((v) => !v)}
@@ -1282,7 +1904,7 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                         : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
                     }`}
                   >
-                    <span>{showMoreFocusScanners ? 'Hide Other' : 'More Scanners (12)'}</span>
+                    <span>{showMoreFocusScanners ? 'Hide Legacy' : 'More Scanners'}</span>
                     {showMoreFocusScanners ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                   </button>
 
@@ -1320,28 +1942,6 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                         }`}
                       >
                         Broker Base ({smartMoneyBaseTop5Breakouts.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFocusBreakoutFilter('bb_squeeze_bounce')}
-                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                          focusBreakoutFilter === 'bb_squeeze_bounce'
-                            ? 'bg-white dark:bg-slate-900 text-violet-700 dark:text-violet-400 shadow-xs font-semibold'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                        }`}
-                      >
-                        BB Squeeze ({bbSqueezeTop5.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setFocusBreakoutFilter('wyckoff_spring')}
-                        className={`px-2.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors ${
-                          focusBreakoutFilter === 'wyckoff_spring'
-                            ? 'bg-white dark:bg-slate-900 text-cyan-700 dark:text-cyan-400 shadow-xs font-semibold'
-                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                        }`}
-                      >
-                        Wyckoff Spring ({wyckoffSpringTop5.length})
                       </button>
                       <button
                         type="button"
@@ -1850,11 +2450,20 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                   const accumMove = fe?.distFromAccumPct ?? fe?.nDayMovePct ?? rec.historyN.nDayMovePct;
                   const accumSource = fe?.brokerAccumSource ?? `${lookbackDays}D Anchor`;
                   const isDefensive = marketGate?.gateStatus === 'DEFENSIVE_HALT';
+                  const verdict = computeCardVerdict(rec, isDefensive);
+                  const vbCard = rec.decisionDashboard?.volumeBrokerAnalysis;
+                  const netCollectedShares = vbCard?.netAccumulatedShares ?? rec.floorSheetEdge.brokerAccumTotalShares ?? null;
+                  const brokerAvgPrice = fe?.top3BrokersAvgBuyPrice ?? fe?.top3SupportBuyAvgPrice ?? accumPx ?? null;
+                  const brokerSpreadPct =
+                    brokerAvgPrice && brokerAvgPrice > 0
+                      ? ((rec.live.ltp - brokerAvgPrice) / brokerAvgPrice) * 100
+                      : accumMove;
                   return (
-                    <div key={`focus-${rec.symbol}`} className="px-5 py-4 space-y-2.5 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors">
-                      <div className="flex flex-wrap items-start justify-between gap-4">
-                        <div className="space-y-1 min-w-[230px]">
-                          <div className="flex flex-wrap items-center gap-2">
+                    <div key={`focus-${rec.symbol}`} className="px-5 py-4 space-y-3 hover:bg-slate-50/40 dark:hover:bg-slate-800/20 transition-colors">
+                      {/* Row 1: Symbol + Clear BUY/WAIT/SKIP Verdict (Left) · Position Sizing & Actions (Right, zero overlap) */}
+                      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                             <span className="font-mono text-xs text-slate-400">0{idx + 1}.</span>
                             <button
                               type="button"
@@ -1869,20 +2478,28 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                                 {fmtPct(rec.live.changePct)}
                               </span>
                             </span>
+                            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
+                            <span className={`font-sans text-xs font-bold tracking-wide ${verdict.toneClass}`}>
+                              {verdict.label}
+                            </span>
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                              ({verdict.reason})
+                            </span>
+                            <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
                             <span
                               className={`font-mono text-xs font-semibold tabular-nums ${
-                                rec.confidencePct >= 90
+                                rec.confidencePct >= 75
                                   ? 'text-emerald-600 dark:text-emerald-400'
-                                  : isDefensive
+                                  : isDefensive || rec.confidencePct < 55
                                     ? 'text-amber-600 dark:text-amber-400'
-                                    : 'text-slate-600 dark:text-slate-300'
+                                    : 'text-slate-700 dark:text-slate-300'
                               }`}
                             >
                               Conf {rec.confidencePct.toFixed(0)}%
                             </span>
                             {fe && (
                               <>
-                                <span className="text-xs text-slate-300 dark:text-slate-700">·</span>
+                                <span className="text-xs text-slate-300 dark:text-slate-700" aria-hidden="true">·</span>
                                 <span
                                   className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums"
                                   title="High-Win-Probability Consolidation + Breakout Score"
@@ -1939,25 +2556,103 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                               <span className="font-sans font-semibold">{matchedPat.stage}</span>
                             </div>
                           )}
-                          {rec.riskNotes?.filter((n) => n.startsWith('Risk Flag:') || n.startsWith('Chart Reversal Caution:')).map((note, idx) => (
-                            <div key={idx} className="text-[11px] font-medium text-amber-700 dark:text-amber-400 leading-snug">
+                          {rec.riskNotes?.filter((n) => n.startsWith('Risk Flag:') || n.startsWith('Chart Reversal Caution:')).map((note, rIdx) => (
+                            <div key={rIdx} className="text-[11px] font-medium text-amber-700 dark:text-amber-400 leading-snug">
                               {note}
                             </div>
                           ))}
-                          {rec.riskNotes?.filter((n) => n.startsWith('Info:')).map((note, idx) => (
-                            <div key={`info-${idx}`} className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                          {rec.riskNotes?.filter((n) => n.startsWith('Info:')).map((note, iIdx) => (
+                            <div key={`info-${iIdx}`} className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
                               {note}
                             </div>
                           ))}
                         </div>
 
-                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-2 text-xs font-mono tabular-nums">
-                          <div>
-                            <div className="font-sans text-[11px] text-slate-500">
-                              {accumSource} → LTP
+                        {/* Right Zone: Position Sizing + Actions (cleanly separated so text never overlaps) */}
+                        <div className="flex flex-wrap items-center gap-2 shrink-0 lg:justify-end">
+                          <div className="text-left lg:text-right font-mono tabular-nums mr-2">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                              {rec.plan.suggestedShares} kitta · {fmtNpr(rec.plan.allocatedCapitalNpr)}
                             </div>
-                            <div className="font-semibold text-slate-900 dark:text-slate-100">
-                              {accumPx !== null ? `Rs ${accumPx.toFixed(0)}` : '—'} → {rec.live.ltp.toFixed(0)}{' '}
+                            {deployBudget > 0 && rec.plan.maxRiskAtSlNpr > 0 && (
+                              <div
+                                className={`text-[11px] font-semibold whitespace-nowrap ${
+                                  (rec.plan.maxRiskAtSlNpr / deployBudget) * 100 <= 1.05
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                }`}
+                              >
+                                Risk {fmtNpr(rec.plan.maxRiskAtSlNpr)} ({((rec.plan.maxRiskAtSlNpr / deployBudget) * 100).toFixed(2)}%)
+                              </div>
+                            )}
+                          </div>
+
+                          {isDefensive || verdict.label !== 'BUY NOW' ? (
+                            <button
+                              type="button"
+                              onClick={() => onInspectInAnalyzer(rec.symbol)}
+                              className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap shrink-0"
+                            >
+                              Chart &amp; Wait
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={buyingSymbol === rec.symbol}
+                              onClick={() => void handleOneClickPaperBuy(rec)}
+                              className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap shrink-0"
+                            >
+                              {buyingSymbol === rec.symbol ? 'Buying…' : 'Paper Buy'}
+                            </button>
+                          )}
+
+                          {onOpenRiskModal && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenRiskModal(rec.symbol)}
+                              className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs whitespace-nowrap shrink-0"
+                              title="View company risk analysis and recent news"
+                            >
+                              Risk &amp; News
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setExpandedFocusSymbol(isOpen ? null : rec.symbol)}
+                            className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs whitespace-nowrap shrink-0"
+                          >
+                            {isOpen ? 'Less' : 'More'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Row 2: Collision-Free 4-Column Trade Plan & Broker Summary */}
+                      <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-5 gap-y-2.5 text-xs font-mono tabular-nums">
+                        <div className="min-w-0">
+                          <div className="font-sans text-[11px] text-slate-500 dark:text-slate-400">Entry · Stop Loss · Targets</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            E {rec.plan.entryZoneLow.toFixed(0)}–{rec.plan.entryZoneHigh.toFixed(0)} ·{' '}
+                            <span className="text-rose-600 dark:text-rose-400">SL {rec.plan.stopLoss}</span>
+                          </div>
+                          <div className="text-[11px]">
+                            <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
+                              T1 {rec.plan.target1} / T2 {rec.plan.target2}
+                            </span>{' '}
+                            <span className="text-slate-500">({rec.plan.netRr?.toFixed(2) ?? '—'}R)</span>
+                          </div>
+                          <div className="font-sans text-[11px] text-blue-700 dark:text-blue-400">
+                            50% exit @ Rs {(rec.tripleLockEdge?.scaleOutT1Price ?? Math.round(rec.plan.idealEntry * 1.045)).toFixed(0)} → SL +2.0%
+                          </div>
+                        </div>
+
+                        <div className="min-w-0">
+                          <div className="font-sans text-[11px] text-slate-500 dark:text-slate-400">
+                            Broker Avg Buy Price → LTP
+                          </div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {brokerAvgPrice !== null ? `Rs ${brokerAvgPrice.toFixed(1)}` : '—'} → Rs {rec.live.ltp.toFixed(1)}{' '}
+                            {brokerSpreadPct !== null && (
                               <span
                                 className={
                                   fe?.sweetSpotBand === 'EXACT_2_3_PCT'
@@ -1967,144 +2662,87 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                                       : 'text-slate-500'
                                 }
                               >
-                                ({fmtPct(accumMove, 2)})
+                                ({fmtPct(brokerSpreadPct, 2)})
                               </span>
-                            </div>
-                            <div
-                              className={`font-sans text-[11px] ${
-                                fe?.sweetSpotBand === 'EXACT_2_3_PCT'
-                                  ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                                  : fe?.sweetSpotBand === 'NEAR_1_5_4_PCT'
-                                    ? 'text-blue-600 dark:text-blue-400'
-                                    : 'text-slate-500'
-                              }`}
-                            >
-                              {fe?.sweetSpotBand === 'EXACT_2_3_PCT'
-                                ? '2–3% Accum Sweet Spot'
-                                : fe?.sweetSpotBand === 'NEAR_1_5_4_PCT'
-                                  ? 'Near Accum Zone'
-                                  : (accumMove ?? 0) > 4.8
-                                    ? 'Extended vs Accum'
-                                    : 'Pre-Breakout Coil'}
-                            </div>
+                            )}
                           </div>
+                          <div className="font-sans text-[11px] text-slate-500 dark:text-slate-400">
+                            {accumSource} ·{' '}
+                            {fe?.sweetSpotBand === 'EXACT_2_3_PCT'
+                              ? 'In 2–3% sweet spot'
+                              : fe?.sweetSpotBand === 'NEAR_1_5_4_PCT'
+                                ? 'Near broker cost'
+                                : (brokerSpreadPct ?? 0) > 4.8
+                                  ? 'Above broker cost'
+                                  : 'Pre-breakout coil'}
+                          </div>
+                        </div>
 
-                          <div>
-                            <div className="font-sans text-[11px] text-slate-500">Base · Support · Volume · Broker</div>
-                            <div className="font-semibold text-slate-900 dark:text-slate-100">
-                              {fe?.isBottomBaseBreakout && fe.baseFloorPrice && fe.baseCeilingPrice ? (
-                                <>
-                                  Base {fe.baseFloorPrice.toFixed(0)}–{fe.baseCeilingPrice.toFixed(0)} ·{' '}
-                                  <span className="text-amber-600 dark:text-amber-400">
-                                    {(fe.volClusterSurgeRatio ?? rec.live.rvolN).toFixed(1)}x Vol
-                                  </span>
-                                </>
-                              ) : fe?.isSupportLineBreakout && fe.supportLinePrice ? (
-                                <>
-                                  Sup Rs {fe.supportLinePrice.toFixed(0)} ({fmtPct(fe.distFromSupportPct, 1)}) ·{' '}
-                                  <span className="text-amber-600 dark:text-amber-400">{rec.live.rvolN.toFixed(2)}x RVOL</span>
-                                </>
-                              ) : (
-                                <>
-                                  {fe?.consolidationDaysUsed ?? lookbackDays}D ({rng !== null && rng !== undefined ? `${rng.toFixed(1)}%` : 'Tight'}) ·{' '}
-                                  <span className="text-amber-600 dark:text-amber-400">{rec.live.rvolN.toFixed(2)}x RVOL</span>
-                                </>
-                              )}
-                            </div>
-                            <div className="font-sans text-[11px] text-slate-500 truncate max-w-[260px]">
-                              {fe?.isBottomBaseBreakout && fe.macroPositionPct !== null && fe.macroPositionPct !== undefined
-                                ? `${fe.macroPositionPct.toFixed(0)}% macro zone · `
-                                : ''}
+                        <div className="min-w-0">
+                          <div className="font-sans text-[11px] text-slate-500 dark:text-slate-400">
+                            Broker Net Collected Volume
+                          </div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {netCollectedShares !== null
+                              ? `${netCollectedShares >= 0 ? '+' : ''}${Math.round(netCollectedShares).toLocaleString()} sh`
+                              : '—'}{' '}
+                            <span
+                              className={
+                                (vbCard?.netAccumulatedCr ?? rec.trendSignals?.windowNetAccCr ?? 0) >= 0
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-rose-600 dark:text-rose-400'
+                              }
+                            >
                               {rec.trendSignals?.windowNetAccCr !== null && rec.trendSignals?.windowNetAccCr !== undefined
-                                ? `Net ${fmtFlowCr(rec.trendSignals.windowNetAccCr)}`
-                                : `NAS ${rec.floorSheetEdge.nas ?? '—'}`}
-                              {rec.floorSheetEdge.topAccumPctOfFloat !== null &&
-                              rec.floorSheetEdge.topAccumPctOfFloat !== undefined
-                                ? ` · ${rec.floorSheetEdge.topAccumPctOfFloat.toFixed(2)}% Flt`
-                                : ''}
-                              {rec.floorSheetEdge.topAccumPctOfPaidUp !== null &&
-                              rec.floorSheetEdge.topAccumPctOfPaidUp !== undefined
-                                ? ` / ${rec.floorSheetEdge.topAccumPctOfPaidUp.toFixed(2)}% PU`
-                                : ''}
-                              {fe?.topAccumBrokersNote ? ` · ${fe.topAccumBrokersNote}` : ''}
-                            </div>
+                                ? `(${fmtFlowCr(rec.trendSignals.windowNetAccCr)})`
+                                : vbCard
+                                  ? `(${vbCard.netAccumulatedCr >= 0 ? '+' : ''}Rs ${vbCard.netAccumulatedCr.toFixed(2)} Cr)`
+                                  : ''}
+                            </span>
                           </div>
-
-                          <div>
-                            <div className="font-sans text-[11px] text-slate-500">Entry · Stop · Targets</div>
-                            <div className="text-slate-900 dark:text-slate-100">
-                              E {rec.plan.entryZoneLow.toFixed(0)}–{rec.plan.entryZoneHigh.toFixed(0)} ·{' '}
-                              <span className="text-rose-600 dark:text-rose-400">SL {rec.plan.stopLoss}</span>
-                            </div>
-                            <div className="text-[11px]">
-                              <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                                T1 {rec.plan.target1} / T2 {rec.plan.target2}
-                              </span>{' '}
-                              <span className="text-slate-500">({rec.plan.netRr?.toFixed(2) ?? '—'}R)</span>
-                            </div>
-                            <div className="font-sans text-[10px] text-blue-700 dark:text-blue-400">
-                              Ratchet 50% @ Rs {(rec.tripleLockEdge?.scaleOutT1Price ?? Math.round(rec.plan.idealEntry * 1.045)).toFixed(0)} → SL +2.0%
-                            </div>
+                          <div className="font-sans text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {rec.floorSheetEdge.topAccumPctOfFloat !== null &&
+                            rec.floorSheetEdge.topAccumPctOfFloat !== undefined
+                              ? `${rec.floorSheetEdge.topAccumPctOfFloat.toFixed(2)}% Flt`
+                              : `NAS ${rec.floorSheetEdge.nas ?? '—'}`}
+                            {rec.floorSheetEdge.topAccumPctOfPaidUp !== null &&
+                            rec.floorSheetEdge.topAccumPctOfPaidUp !== undefined
+                              ? ` / ${rec.floorSheetEdge.topAccumPctOfPaidUp.toFixed(2)}% PU`
+                              : ''}
+                            {fe?.topAccumBrokersNote ? ` · ${fe.topAccumBrokersNote}` : ''}
                           </div>
+                        </div>
 
-                          <div className="col-span-2 lg:col-span-1 flex items-center justify-end gap-2">
-                            <div className="text-right mr-1">
-                              <div className="font-semibold text-slate-900 dark:text-slate-100">
-                                {rec.plan.suggestedShares} kitta
-                              </div>
-                              <div className="text-[11px] text-slate-500">
-                                {fmtNpr(rec.plan.allocatedCapitalNpr)}
-                              </div>
-                              {deployBudget > 0 && rec.plan.maxRiskAtSlNpr > 0 && (
-                                <div
-                                  className={`text-[10px] font-semibold ${
-                                    (rec.plan.maxRiskAtSlNpr / deployBudget) * 100 <= 1.05
-                                      ? 'text-emerald-600 dark:text-emerald-400'
-                                      : 'text-amber-600 dark:text-amber-400'
-                                  }`}
-                                >
-                                  Risk {fmtNpr(rec.plan.maxRiskAtSlNpr)} ({((rec.plan.maxRiskAtSlNpr / deployBudget) * 100).toFixed(2)}%)
-                                </div>
-                              )}
-                            </div>
-
-                            {isDefensive ? (
-                              <button
-                                type="button"
-                                onClick={() => onInspectInAnalyzer(rec.symbol)}
-                                className="px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium whitespace-nowrap"
-                              >
-                                Chart &amp; Wait
-                              </button>
+                        <div className="min-w-0">
+                          <div className="font-sans text-[11px] text-slate-500 dark:text-slate-400">Base · Volume (RVOL)</div>
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">
+                            {fe?.isBottomBaseBreakout && fe.baseFloorPrice && fe.baseCeilingPrice ? (
+                              <>
+                                Base {fe.baseFloorPrice.toFixed(0)}–{fe.baseCeilingPrice.toFixed(0)} ·{' '}
+                                <span className="text-amber-600 dark:text-amber-400">
+                                  {(fe.volClusterSurgeRatio ?? rec.live.rvolN).toFixed(1)}x Vol
+                                </span>
+                              </>
+                            ) : fe?.isSupportLineBreakout && fe.supportLinePrice ? (
+                              <>
+                                Sup Rs {fe.supportLinePrice.toFixed(0)} ({fmtPct(fe.distFromSupportPct, 1)}) ·{' '}
+                                <span className="text-amber-600 dark:text-amber-400">{rec.live.rvolN.toFixed(2)}x RVOL</span>
+                              </>
                             ) : (
-                              <button
-                                type="button"
-                                disabled={buyingSymbol === rec.symbol}
-                                onClick={() => void handleOneClickPaperBuy(rec)}
-                                className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-medium whitespace-nowrap"
-                              >
-                                {buyingSymbol === rec.symbol ? 'Buying…' : 'Paper Buy'}
-                              </button>
+                              <>
+                                {fe?.consolidationDaysUsed ?? lookbackDays}D ({rng !== null && rng !== undefined ? `${rng.toFixed(1)}%` : 'Tight'}) ·{' '}
+                                <span className={rec.live.rvolN >= 1.2 ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+                                  {rec.live.rvolN.toFixed(2)}x RVOL
+                                </span>
+                              </>
                             )}
-
-                            {onOpenRiskModal && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenRiskModal(rec.symbol)}
-                                className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs whitespace-nowrap"
-                                title="View company risk analysis and recent news"
-                              >
-                                Risk &amp; News
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => setExpandedFocusSymbol(isOpen ? null : rec.symbol)}
-                              className="px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs whitespace-nowrap"
-                            >
-                              {isOpen ? 'Less' : 'More'}
-                            </button>
+                          </div>
+                          <div className="font-sans text-[11px] text-slate-500 dark:text-slate-400">
+                            {rec.live.rvolN >= 1.2
+                              ? 'Volume breakout active'
+                              : rec.live.rvolN >= 0.9
+                                ? 'Normal volume'
+                                : 'Low volume — wait for surge'}
                           </div>
                         </div>
                       </div>

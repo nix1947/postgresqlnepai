@@ -1154,6 +1154,64 @@ async function startServer() {
     await scheduler.triggerAutoGitHubPush('kb', `chore(financials): ${msg}`);
   });
 
+  // Post-sync pipeline: migrate to PostgreSQL -> push 2-day rolling backup to 'postgresql' branch -> prune verified flat files (>2 days)
+  const runScriptAsync = promisify(execFile);
+  let postSyncPipelineRunning = false;
+  scheduler.setPostSyncBackupHandler(async ({ tradingDate }) => {
+    if (!isPostgresConfigured()) return null;
+    if (postSyncPipelineRunning) return 'PG backup/cleanup already running';
+    postSyncPipelineRunning = true;
+    const localTsx = path.resolve(process.cwd(), 'node_modules', '.bin', 'tsx');
+    const runner = fs.existsSync(localTsx) ? localTsx : 'npx';
+    const prefixArgs = fs.existsSync(localTsx) ? [] : ['tsx'];
+    const summary: string[] = [];
+    try {
+      await runScriptAsync(
+        runner,
+        [...prefixArgs, 'scripts/sync-sqlite-to-postgres.ts', '--deploy-schema', '--require-db'],
+        { cwd: process.cwd(), timeout: 10 * 60 * 1000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      summary.push(`PG synced (${tradingDate})`);
+    } catch (syncErr) {
+      summary.push(`PG sync warning: ${syncErr instanceof Error ? syncErr.message.slice(0, 120) : 'failed'}`);
+      postSyncPipelineRunning = false;
+      return summary.join(' · ');
+    }
+    try {
+      const { stdout } = await runScriptAsync(
+        runner,
+        [...prefixArgs, 'scripts/backup-postgres-to-branch.ts', '--keep-days=2', '--branch=postgresql'],
+        { cwd: process.cwd(), timeout: 10 * 60 * 1000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      const parsed = JSON.parse(stdout.trim() || '{}') as {
+        pushedToBranch?: boolean;
+        fileName?: string;
+        sizeMB?: number;
+        message?: string;
+      };
+      if (parsed.pushedToBranch) {
+        summary.push(`Backup pushed to 'postgresql' (${parsed.fileName ?? 'snapshot'}, ${parsed.sizeMB ?? 0} MB, 2d retention)`);
+      } else {
+        summary.push(parsed.message || 'PG backup saved locally (2d retention)');
+      }
+    } catch (bakErr) {
+      summary.push(`PG backup warning: ${bakErr instanceof Error ? bakErr.message.slice(0, 120) : 'failed'}`);
+    }
+    try {
+      await runScriptAsync(
+        runner,
+        [...prefixArgs, 'scripts/cleanup-synced-data.ts', '--apply', '--verify-pg', '--keep-days=2'],
+        { cwd: process.cwd(), timeout: 5 * 60 * 1000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      summary.push('Cleaned synced flat files (>2d)');
+    } catch {
+      summary.push('Flat-file cleanup skipped');
+    } finally {
+      postSyncPipelineRunning = false;
+    }
+    return summary.join(' · ');
+  });
+
   function parseBenchmarkFdRate(): number {
     const macro = loadMacroSnapshot(store);
     const raw = macro?.fixedIncomeBenchmarks?.bankFdIndividualRate || '';
@@ -5520,10 +5578,14 @@ async function startServer() {
         }))
         .filter((h) => Boolean(h.symbol) && h.shares > 0);
 
+      const rawSessionMode = String(rawParams.sessionMode || 'LIVE').toUpperCase();
+      const sessionMode: 'EOD' | 'LIVE' = rawSessionMode === 'EOD' ? 'EOD' : 'LIVE';
       const liveSnapshot =
-        (refreshLive ? await liveEngine.getSnapshot(true).catch(() => null) : null) ??
-        liveEngine.getCachedSnapshot() ??
-        (await liveEngine.getSnapshot(false).catch(() => null));
+        sessionMode === 'EOD'
+          ? null
+          : (refreshLive ? await liveEngine.getSnapshot(true).catch(() => null) : null) ??
+            liveEngine.getCachedSnapshot() ??
+            (await liveEngine.getSnapshot(false).catch(() => null));
       const masterScreener = getCachedMasterScreener(true, 70);
       const paperPositions = liveEngine.getPaperTradingState().openPositions.map((p) => ({
         id: p.id,
@@ -5637,6 +5699,7 @@ async function startServer() {
         heldHoldings,
         paperPositions,
         positionalAlgoConfig ?? null,
+        sessionMode,
       ]);
 
       if (!refreshLive) {
