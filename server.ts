@@ -115,6 +115,7 @@ import {
   getSmartBrokerLeaderboard,
   getSmartBrokerSymbolGuard,
 } from './server/floorSheet/smartBrokerTrapEngine.ts';
+import { LocalWorkflowScheduler } from './server/localWorkflowScheduler.ts';
 import { NepseLiveClient } from './server/live/nepseLiveClient.ts';
 import {
   getActiveNepalFiscalQuarter,
@@ -8231,6 +8232,56 @@ async function startServer() {
     }
   });
 
+  // ---------------------------------------------------------------- Local GitHub Workflows Runner & DB Health Report
+  const localWorkflowScheduler = new LocalWorkflowScheduler({
+    projectRoot: __dirname,
+    dataDir: DATA_DIR,
+  });
+  localWorkflowScheduler.start();
+
+  app.get('/api/local-workflows/report', async (_req, res) => {
+    try {
+      const report = await localWorkflowScheduler.getReport();
+      res.json(report);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to build local workflow & DB health report',
+      });
+    }
+  });
+
+  app.post('/api/local-workflows/run/:jobId', (req, res) => {
+    const jobId = String(req.params.jobId || '').trim();
+    const ok = localWorkflowScheduler.enqueue(jobId, 'manual');
+    if (!ok) {
+      res.status(404).json({ error: `Unknown workflow job: ${jobId}` });
+      return;
+    }
+    res.json({ ok: true, jobId, status: 'queued' });
+  });
+
+  app.post('/api/local-workflows/run-all', (_req, res) => {
+    const queuedCount = localWorkflowScheduler.enqueueAll(true);
+    res.json({ ok: true, queuedCount });
+  });
+
+  app.post('/api/local-workflows/:jobId/toggle', (req, res) => {
+    const jobId = String(req.params.jobId || '').trim();
+    const enabled = Boolean(req.body?.enabled);
+    const ok = localWorkflowScheduler.setJobEnabled(jobId, enabled);
+    if (!ok) {
+      res.status(404).json({ error: `Unknown workflow job: ${jobId}` });
+      return;
+    }
+    res.json({ ok: true, jobId, enabled });
+  });
+
+  app.post('/api/local-workflows/settings', (req, res) => {
+    const enabled = Boolean(req.body?.schedulerEnabled);
+    localWorkflowScheduler.setGlobalEnabled(enabled);
+    res.json({ ok: true, schedulerEnabled: enabled });
+  });
+
   // Periodic bi-directional sync (SQLite <-> PostgreSQL) when PostgreSQL is configured
   const pgIntervalMs = Math.max(60_000, Number(process.env.PG_PULL_INTERVAL_MS || 5 * 60 * 1000));
   const pgSyncInterval = isPostgresConfigured()
@@ -8298,6 +8349,7 @@ async function startServer() {
   const shutdownWatcher = () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    localWorkflowScheduler.stop();
     if (pgSyncInterval) clearInterval(pgSyncInterval);
     backgroundArchiveWatcher.stop();
     const forceExitTimer = setTimeout(() => {

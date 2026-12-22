@@ -11,6 +11,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { DataTable, type ColumnDef } from '../components/DataTable';
+import { LocalWorkflowsHealthPanel } from '../components/scheduler/LocalWorkflowsHealthPanel';
 import type {
   CompanyIntelSummaryResponse,
   FundamentalMonitorResponse,
@@ -650,6 +651,8 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({ onDataChanged }) =
           {notice.text}
         </div>
       )}
+
+      <LocalWorkflowsHealthPanel onDataChanged={onDataChanged} />
 
       {/* Status summary row */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
