@@ -10,6 +10,7 @@ import type {
   UnifiedVote,
 } from '../../src/types/tradeDesk.ts';
 import { calcNepseBuyCost, calcNepseSellProceeds } from '../../src/utils/nepseFees.ts';
+import type { MarketPulseResponse, SectorRotationRow } from '../../src/types/marketPulse.ts';
 
 export interface UnifiedDecisionDataBundle {
   referenceDate: string;
@@ -17,6 +18,7 @@ export interface UnifiedDecisionDataBundle {
   mfBySymbol: Map<string, UnifiedMutualFundSummary>;
   marginBySymbol: Map<string, UnifiedMarginSummary>;
   eventsBySymbol: Map<string, UnifiedEventCountdown[]>;
+  marketPulse?: MarketPulseResponse | null;
 }
 
 interface MfAggRow {
@@ -381,8 +383,98 @@ export function computeNepseNetRrAfterCosts(params: {
   };
 }
 
+export interface IntradaySpikeGuardResult {
+  level: 'NONE' | 'CAUTION' | 'HIGH';
+  flags: string[];
+  summary: string;
+}
+
+export function evaluateIntradaySpikeGuard(params: {
+  changePct: number;
+  rvolN: number;
+  rsi14: number | null;
+  ltp?: number | null;
+  dayHigh?: number | null;
+  dayLow?: number | null;
+  vwap?: number | null;
+  turnoverCr?: number | null;
+}): IntradaySpikeGuardResult {
+  const flags: string[] = [];
+  const chg = Number(params.changePct ?? 0);
+  const rvol = Number(params.rvolN ?? 0);
+  const rsi = params.rsi14;
+  const ltp = Number(params.ltp ?? 0);
+  const high = Number(params.dayHigh ?? 0);
+  const low = Number(params.dayLow ?? 0);
+  const vwap = Number(params.vwap ?? 0);
+  const turnCr = Number(params.turnoverCr ?? 0);
+
+  let hasSevereSignal = false;
+
+  // 1) Thin-volume green spike (price jumped on weak participation)
+  if (chg >= 3.5 && rvol > 0 && rvol < 0.85) {
+    flags.push(`Thin-vol spike (+${chg.toFixed(1)}% on ${rvol.toFixed(2)}x RVOL)`);
+    if (chg >= 5.0 && rvol < 0.7) hasSevereSignal = true;
+  }
+
+  // 2) Upper-wick rejection (buyers absorbed/dumped intraday)
+  if (high > low && ltp > 0 && ltp <= high) {
+    const range = high - low;
+    const rangePct = (range / low) * 100;
+    const upperWickRatio = (high - ltp) / range;
+    if (rangePct >= 3.0 && upperWickRatio >= 0.45) {
+      flags.push(`Upper-wick rejection (${Math.round(upperWickRatio * 100)}% off high)`);
+      if (upperWickRatio >= 0.65 && rangePct >= 4.0) hasSevereSignal = true;
+    }
+  }
+
+  // 3) Below-VWAP fade (green vs prev close, red vs today's average buyer)
+  if (vwap > 0 && ltp > 0 && chg >= 2.0 && ltp < vwap * 0.988) {
+    const vwapDiffPct = ((ltp - vwap) / vwap) * 100;
+    flags.push(`Below VWAP fade (${vwapDiffPct.toFixed(1)}%)`);
+  }
+
+  // 4) Low-liquidity manipulation trap
+  if (turnCr > 0 && turnCr < 0.25 && chg >= 3.0) {
+    flags.push(`Thin turnover (Rs ${(turnCr * 100).toFixed(0)}L)`);
+  }
+
+  // 5) Circuit/overextension chase
+  if (chg >= 8.5 || (rsi !== null && rsi >= 78 && chg >= 3.0)) {
+    flags.push(chg >= 8.5 ? `Near-circuit chase (+${chg.toFixed(1)}%)` : `Overbought chase (RSI ${Math.round(rsi!)})`);
+  }
+
+  const level: IntradaySpikeGuardResult['level'] =
+    flags.length >= 2 || hasSevereSignal ? 'HIGH' : flags.length === 1 ? 'CAUTION' : 'NONE';
+
+  return {
+    level,
+    flags,
+    summary: flags.length > 0 ? flags.join(' · ') : 'Clean price/volume action',
+  };
+}
+
+function findMatchingSectorRow(
+  pulse: MarketPulseResponse | null | undefined,
+  sectorName: string | null | undefined
+): SectorRotationRow | null {
+  if (!pulse || !sectorName || !pulse.sectors?.length) return null;
+  const target = sectorName.trim().toLowerCase();
+  if (!target) return null;
+  return (
+    pulse.sectors.find((s) => s.sector.trim().toLowerCase() === target) ??
+    pulse.sectors.find(
+      (s) =>
+        s.sector.trim().toLowerCase().includes(target) ||
+        target.includes(s.sector.trim().toLowerCase())
+    ) ??
+    null
+  );
+}
+
 export interface ComputeUnifiedVerdictInput {
   symbol: string;
+  sector?: string | null;
   tradingDate: string | null;
   isLiveActive: boolean;
   confluenceScore: number;
@@ -410,6 +502,12 @@ export interface ComputeUnifiedVerdictInput {
   margin?: UnifiedMarginSummary | null;
   events?: UnifiedEventCountdown[];
   cgtRate?: number;
+  ltp?: number | null;
+  dayHigh?: number | null;
+  dayLow?: number | null;
+  vwap?: number | null;
+  turnoverCr?: number | null;
+  marketPulse?: MarketPulseResponse | null;
 }
 
 export function computeUnifiedDecisionVerdict(
@@ -624,6 +722,74 @@ export function computeUnifiedDecisionVerdict(
     freshness: events.length > 0 ? `${events.length} active event(s)` : 'Clear',
   });
 
+  // 6) Market Regime & Sector Rotation Vote
+  const pulse = input.marketPulse ?? null;
+  const matchedSector = findMatchingSectorRow(pulse, input.sector);
+  const distHigh = pulse?.turnSignals?.distributionAlertLevel === 'HIGH';
+  let marketStatus: UnifiedVote['status'] = 'NO_DATA';
+  let marketSummary = 'Market tape not attached';
+  let marketFreshness = 'No Pulse';
+  let marketRegimeBadge: UnifiedDecisionVerdict['marketRegimeBadge'] = null;
+  let marketSizeMultiplier: number | null = null;
+
+  if (pulse) {
+    const light = pulse.trafficLight;
+    const quad = matchedSector?.quadrant ?? null;
+    marketFreshness = `${pulse.activeSessionMode} · ${shortDate(pulse.tradingDate)}`;
+    marketRegimeBadge = {
+      trafficLight: light,
+      sectorQuadrant: quad,
+      sectorName: matchedSector?.sector ?? input.sector ?? null,
+      distributionAlertLevel: pulse.turnSignals?.distributionAlertLevel ?? null,
+    };
+
+    if (light === 'DEFENSIVE' || distHigh) {
+      marketStatus = 'BEAR';
+      marketSizeMultiplier = 0.25;
+      marketSummary = distHigh
+        ? `${light} · Dist HIGH (${pulse.turnSignals.distributionDays25d}d)`
+        : `${light} tape · ${quad ? `${quad} sector` : 'protect cash'}`;
+    } else if (light === 'RISK_ON' && (quad === 'Leading' || quad === 'Improving' || !quad)) {
+      marketStatus = 'BULL';
+      marketSizeMultiplier = quad === 'Leading' ? 1.0 : 0.9;
+      marketSummary = quad
+        ? `RISK_ON · ${quad} sector (${matchedSector?.sector ?? ''})`.trim()
+        : `RISK_ON · Deploy ${pulse.recommendedDeployPctRange}`;
+    } else if (light === 'SELECTIVE' && (quad === 'Leading' || quad === 'Improving')) {
+      marketStatus = 'BULL';
+      marketSizeMultiplier = 0.75;
+      marketSummary = `SELECTIVE · ${quad} sector`;
+    } else if (quad === 'Lagging' && light !== 'RISK_ON') {
+      marketStatus = 'BEAR';
+      marketSizeMultiplier = light === 'CHOP' ? 0.35 : 0.5;
+      marketSummary = `${light} · Lagging sector (${matchedSector?.sector ?? ''})`.trim();
+    } else {
+      marketStatus = 'NEUTRAL';
+      marketSizeMultiplier = light === 'RISK_ON' ? 0.75 : light === 'SELECTIVE' ? 0.65 : 0.5;
+      marketSummary = quad ? `${light} · ${quad} sector` : `${light} · ${pulse.recommendedDeployPctRange}`;
+    }
+  }
+
+  votes.push({
+    id: 'market_sector',
+    label: 'Market & Sector',
+    status: marketStatus,
+    summary: marketSummary,
+    freshness: marketFreshness,
+  });
+
+  // Intraday Fake-Spike / Exhaustion Guard
+  const spikeRisk = evaluateIntradaySpikeGuard({
+    changePct: input.changePct,
+    rvolN: input.rvolN,
+    rsi14: input.rsi14,
+    ltp: input.ltp ?? input.entry,
+    dayHigh: input.dayHigh,
+    dayLow: input.dayLow,
+    vwap: input.vwap,
+    turnoverCr: input.turnoverCr,
+  });
+
   // NEPSE-Real Net R:R after broker commission, SEBON fee, DP Rs 25x2, and CGT
   const rr = computeNepseNetRrAfterCosts({
     entry: input.entry,
@@ -639,7 +805,7 @@ export function computeUnifiedDecisionVerdict(
   const dataVotes = votes.filter((v) => v.status !== 'NO_DATA');
   const dataVotesCount = dataVotes.length;
 
-  // Conviction strictly over votes backed by real data (honest coverage X/5)
+  // Conviction strictly over votes backed by real data (honest coverage X/6)
   const rawPoints = dataVotes.reduce(
     (sum, v) => sum + (v.status === 'BULL' ? 1 : v.status === 'NEUTRAL' ? 0.5 : 0),
     0
@@ -678,10 +844,33 @@ export function computeUnifiedDecisionVerdict(
     action = 'WAIT';
     trapDowngraded = true;
     trapReason = `${imminentLockIn.label} — potential supply pressure; wait until absorbed.`;
+  } else if (action === 'BUY' && pulse && (pulse.trafficLight === 'DEFENSIVE' || distHigh)) {
+    action = 'WAIT';
+    trapDowngraded = true;
+    trapReason = distHigh
+      ? `Market Distribution alert HIGH (${pulse.turnSignals.distributionDays25d}d) — protect capital & wait for FTD.`
+      : `Market tape is DEFENSIVE (deploy ${pulse.recommendedDeployPctRange}) — avoid fresh breakouts.`;
+  } else if (
+    action === 'BUY' &&
+    pulse &&
+    matchedSector?.quadrant === 'Lagging' &&
+    pulse.trafficLight !== 'RISK_ON'
+  ) {
+    action = 'WAIT';
+    trapDowngraded = true;
+    trapReason = `${matchedSector.sector} sector is Lagging in a ${pulse.trafficLight} market — prefer Leading/Improving sectors.`;
+  } else if (action === 'BUY' && spikeRisk.level === 'HIGH') {
+    action = 'WAIT';
+    trapDowngraded = true;
+    trapReason = `Fake-spike / exhaustion risk: ${spikeRisk.summary}`;
   } else if (action === 'BUY' && rr.netRrAfterCosts !== null && rr.netRrAfterCosts < 1.2) {
     action = 'WAIT';
     trapDowngraded = true;
     trapReason = `Net R:R ${rr.netRrAfterCosts.toFixed(2)}x after NEPSE fees & ${rr.cgtRatePct}% CGT is too thin (<1.2x).`;
+  }
+
+  if (trapDowngraded && marketSizeMultiplier !== null) {
+    marketSizeMultiplier = Math.min(marketSizeMultiplier, 0.25);
   }
 
   const bullReasons = votes.filter((v) => v.status === 'BULL').map((v) => `${v.label}: ${v.summary}`);
@@ -693,13 +882,15 @@ export function computeUnifiedDecisionVerdict(
       : `${votes[0].summary} (waiting for stronger confirmation)`;
   const keyRisk =
     trapReason ??
-    (bearReasons.length > 0
-      ? bearReasons[0]
-      : soonBookClose
-        ? `${soonBookClose.label} — expect price adjustment on ex-date`
-        : dataVotesCount < 4
-          ? `Only ${dataVotesCount}/5 data sources available — size conservatively`
-          : 'Respect stop-loss strictly if volume dries up');
+    (spikeRisk.level === 'CAUTION'
+      ? `Spike caution: ${spikeRisk.summary}`
+      : bearReasons.length > 0
+        ? bearReasons[0]
+        : soonBookClose
+          ? `${soonBookClose.label} — expect price adjustment on ex-date`
+          : dataVotesCount < 4
+            ? `Only ${dataVotesCount}/6 data sources available — size conservatively`
+            : 'Respect stop-loss strictly if volume dries up');
 
   return {
     action,
@@ -709,7 +900,7 @@ export function computeUnifiedDecisionVerdict(
     bearVotes,
     neutralVotes,
     dataVotesCount,
-    totalVotes: 5,
+    totalVotes: 6,
     trapDowngraded,
     trapReason,
     netRrAfterCosts: rr.netRrAfterCosts,
@@ -735,6 +926,9 @@ export function computeUnifiedDecisionVerdict(
             sessionsAnalyzed: sb.sessionsAnalyzed,
           }
         : null,
+    spikeRisk,
+    marketSizeMultiplier,
+    marketRegimeBadge,
   };
 }
 
@@ -761,5 +955,6 @@ export function attachUnifiedVerdictForSymbol(
     mutualFund: bundle.mfBySymbol.get(sym) ?? null,
     margin: bundle.marginBySymbol.get(sym) ?? null,
     events: bundle.eventsBySymbol.get(sym) ?? [],
+    marketPulse: params.marketPulse ?? bundle.marketPulse ?? null,
   });
 }

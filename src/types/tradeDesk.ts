@@ -1284,7 +1284,7 @@ export type UnifiedVoteStatus = 'BULL' | 'NEUTRAL' | 'BEAR' | 'NO_DATA';
 export type UnifiedVerdictAction = 'BUY' | 'ADD' | 'HOLD' | 'TRIM' | 'WAIT' | 'AVOID';
 
 export interface UnifiedVote {
-  id: 'technical' | 'smart_broker' | 'valuation' | 'institutional' | 'risk_events';
+  id: 'technical' | 'smart_broker' | 'valuation' | 'institutional' | 'risk_events' | 'market_sector';
   label: string;
   status: UnifiedVoteStatus;
   summary: string;
@@ -1350,5 +1350,17 @@ export interface UnifiedDecisionVerdict {
     costZoneLabel: string;
     asOfDate: string | null;
     sessionsAnalyzed: number;
+  } | null;
+  spikeRisk?: {
+    level: 'NONE' | 'CAUTION' | 'HIGH';
+    flags: string[];
+    summary: string;
+  } | null;
+  marketSizeMultiplier?: number | null;
+  marketRegimeBadge?: {
+    trafficLight: string;
+    sectorQuadrant: string | null;
+    sectorName: string | null;
+    distributionAlertLevel: string | null;
   } | null;
 }

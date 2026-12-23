@@ -64,6 +64,7 @@ import {
   attachUnifiedVerdictForSymbol,
   loadUnifiedDecisionDataBundle,
 } from './unifiedDecisionVerdict.ts';
+import { buildMarketPulseResponse } from './marketPulseEngine.ts';
 import { getNptClockParts } from './sessionMode.ts';
 import {
   computeEmaSeries,
@@ -1511,6 +1512,21 @@ export function buildTradeDeskRecommendations(params: {
     params.marketStore.dataDir,
     tradingDate || getNptClockParts().nptDateStr
   );
+  try {
+    unifiedBundle.marketPulse = buildMarketPulseResponse({
+      dataDir: params.marketStore.dataDir,
+      activeSessionMode,
+      requestedSessionMode,
+      isMarketOpenNow,
+      sessionElapsedPct,
+      volumeProjectionFactor,
+      tradingDate: tradingDate !== 'No prior EOD' ? tradingDate : null,
+      eodDateOverride: resolvedEodDate || null,
+      liveSnapshot: isLiveActive ? snap : null,
+    });
+  } catch {
+    unifiedBundle.marketPulse = null;
+  }
 
   let phase5Cache: Map<string, Phase5IntelSummary>;
   if (params.phase5Archive) {
@@ -4241,6 +4257,7 @@ export function buildTradeDeskRecommendations(params: {
       params.marketStore.dataDir,
       {
         symbol: item.symbol,
+        sector: item.sector,
         tradingDate,
         isLiveActive,
         confluenceScore: item.confluenceScore,
@@ -4263,6 +4280,11 @@ export function buildTradeDeskRecommendations(params: {
         phase5HeadlineNote: item.phase5Intel?.headlineNote ?? null,
         phase5PositiveCount: item.phase5Intel?.positiveNewsCount ?? 0,
         phase5NegativeCount: item.phase5Intel?.negativeNewsCount ?? 0,
+        ltp: item.live.ltp,
+        dayHigh: item.live.high,
+        dayLow: item.live.low,
+        vwap: item.live.vwap,
+        turnoverCr: item.live.turnoverCr,
       }
     );
 

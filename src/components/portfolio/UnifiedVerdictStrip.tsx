@@ -78,6 +78,33 @@ export const UnifiedVerdictStrip: React.FC<UnifiedVerdictStripProps> = ({ verdic
               · {verdict.convictionScore}% · {verdict.dataVotesCount}/{verdict.totalVotes} data
             </span>
           </span>
+          {verdict.marketSizeMultiplier !== null && verdict.marketSizeMultiplier !== undefined && (
+            <span
+              className={`px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold ${
+                verdict.marketSizeMultiplier >= 0.9
+                  ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
+                  : verdict.marketSizeMultiplier >= 0.65
+                    ? 'border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-400'
+                    : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+              }`}
+              title={`Recommended position sizing multiplier based on market regime${verdict.marketRegimeBadge?.sectorQuadrant ? ` and ${verdict.marketRegimeBadge.sectorQuadrant} sector` : ''}`}
+            >
+              Size {verdict.marketSizeMultiplier.toFixed(2)}x
+            </span>
+          )}
+          {verdict.spikeRisk && verdict.spikeRisk.level !== 'NONE' && (
+            <span
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+                verdict.spikeRisk.level === 'HIGH'
+                  ? 'border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300'
+                  : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+              }`}
+              title={verdict.spikeRisk.summary}
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              <span>{verdict.spikeRisk.level === 'HIGH' ? 'Fake Spike Risk' : 'Spike Caution'}</span>
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono tabular-nums">
@@ -114,8 +141,8 @@ export const UnifiedVerdictStrip: React.FC<UnifiedVerdictStripProps> = ({ verdic
         </div>
       </div>
 
-      {/* 5-Vote Consensus Grid with Per-Vote Data Freshness */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+      {/* 6-Vote Consensus Grid with Per-Vote Data Freshness */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
         {verdict.votes.map((vote) => (
           <div
             key={vote.id}
