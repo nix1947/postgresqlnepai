@@ -669,6 +669,7 @@ export interface TradeDeskRecommendation {
     corporateActionNote: string | null;
   };
   decisionDashboard?: StockDecisionDashboard;
+  unifiedVerdict?: UnifiedDecisionVerdict;
   plan: {
     entryZoneLow: number;
     entryZoneHigh: number;
@@ -1277,4 +1278,77 @@ export interface TradeDeskResponse {
   };
   methodBreakdowns: Record<Exclude<TradeDeskMethodId, 'manual'>, TradeDeskRecommendation[]>;
   limitations: string[];
+}
+
+export type UnifiedVoteStatus = 'BULL' | 'NEUTRAL' | 'BEAR' | 'NO_DATA';
+export type UnifiedVerdictAction = 'BUY' | 'ADD' | 'HOLD' | 'TRIM' | 'WAIT' | 'AVOID';
+
+export interface UnifiedVote {
+  id: 'technical' | 'smart_broker' | 'valuation' | 'institutional' | 'risk_events';
+  label: string;
+  status: UnifiedVoteStatus;
+  summary: string;
+  freshness: string;
+}
+
+export interface UnifiedEventCountdown {
+  kind: 'BOOK_CLOSE' | 'AGM' | 'LOCK_IN';
+  label: string;
+  date: string;
+  daysUntil: number;
+  severity: 'info' | 'warn' | 'danger';
+  detail: string;
+}
+
+export interface UnifiedMutualFundSummary {
+  schemeCount: number;
+  totalShares: number;
+  latestMonthKey: string | null;
+  latestMonthLabel: string | null;
+  prevMonthKey: string | null;
+  momSharesDeltaPct: number | null;
+  momSchemesDelta: number | null;
+}
+
+export interface UnifiedMarginSummary {
+  isEligible: boolean;
+  latestDate: string | null;
+  prevDate: string | null;
+  latestQuantity: number;
+  latestAmountCr: number;
+  avgMarginPrice: number | null;
+  qtyChangePct: number | null;
+}
+
+export interface UnifiedDecisionVerdict {
+  action: UnifiedVerdictAction;
+  rawAction: UnifiedVerdictAction;
+  convictionScore: number;
+  bullVotes: number;
+  bearVotes: number;
+  neutralVotes: number;
+  dataVotesCount: number;
+  totalVotes: number;
+  trapDowngraded: boolean;
+  trapReason: string | null;
+  netRrAfterCosts: number | null;
+  netRewardPct: number | null;
+  netRiskPct: number | null;
+  cgtRatePct: number;
+  whyBuy: string;
+  keyRisk: string;
+  votes: UnifiedVote[];
+  events: UnifiedEventCountdown[];
+  mutualFund: UnifiedMutualFundSummary | null;
+  margin: UnifiedMarginSummary | null;
+  smartBrokerSummary: {
+    divergenceLabel: string;
+    washRiskLevel: string;
+    totalCircularPct: number;
+    smartNetValueCr: number;
+    herdNetValueCr: number;
+    costZoneLabel: string;
+    asOfDate: string | null;
+    sessionsAnalyzed: number;
+  } | null;
 }

@@ -20,6 +20,7 @@ import type {
   TradeDeskRecommendation,
 } from '../../types/tradeDesk';
 import { SmartBrokerTrapCard } from './SmartBrokerTrapCard';
+import { UnifiedVerdictStrip } from './UnifiedVerdictStrip';
 import { WatchlistStarButton } from '../common/WatchlistStarButton';
 
 interface StockDecisionDashboardSectionProps {
@@ -231,6 +232,7 @@ export const StockDecisionDashboardSection: React.FC<StockDecisionDashboardSecti
 
   return (
     <div className="rounded-md border border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 px-3 py-2.5 space-y-2.5">
+      <UnifiedVerdictStrip verdict={recommendation.unifiedVerdict} />
       {/* Row A: Fundamentals + Clear YES/NO Quality Check (Always Visible) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-x-4 gap-y-2 text-[11px] font-mono tabular-nums">
         {/* 1. Fundamental Strong? YES / NO */}

@@ -61,6 +61,11 @@ import {
   createDecisionDashboardContext,
 } from './decisionDashboardBuilder.ts';
 import {
+  attachUnifiedVerdictForSymbol,
+  loadUnifiedDecisionDataBundle,
+} from './unifiedDecisionVerdict.ts';
+import { getNptClockParts } from './sessionMode.ts';
+import {
   computeEmaSeries,
   evaluateProvenAlgosAt,
   getCachedHighWinAlgosBacktest,
@@ -1501,6 +1506,11 @@ export function buildTradeDeskRecommendations(params: {
     regulatoryKb: params.regulatoryKb,
     phase5Archive: params.phase5Archive,
   });
+
+  const unifiedBundle = loadUnifiedDecisionDataBundle(
+    params.marketStore.dataDir,
+    tradingDate || getNptClockParts().nptDateStr
+  );
 
   let phase5Cache: Map<string, Phase5IntelSummary>;
   if (params.phase5Archive) {
@@ -4226,12 +4236,43 @@ export function buildTradeDeskRecommendations(params: {
             dashboardCtx
           );
 
+    const unifiedVerdict = attachUnifiedVerdictForSymbol(
+      unifiedBundle,
+      params.marketStore.dataDir,
+      {
+        symbol: item.symbol,
+        tradingDate,
+        isLiveActive,
+        confluenceScore: item.confluenceScore,
+        changePct: item.live.changePct,
+        rvolN: item.live.rvolN,
+        aboveEma20: item.technical.aboveEma20,
+        emaAligned: item.technical.emaAligned,
+        rsi14: item.technical.rsi14,
+        entry: item.plan.idealEntry,
+        stopLoss: item.plan.stopLoss,
+        target1: item.plan.target1,
+        suggestedShares: item.plan.suggestedShares,
+        nearestResistance: item.technical.nearestResistance,
+        fundamentalHasData: item.fundamental.hasData,
+        fundamentalVerdict: item.fundamental.verdict,
+        marginOfSafetyPct: item.fundamental.marginOfSafetyPct,
+        roePct: item.fundamental.roePct,
+        regulatoryStanding: item.fundamental.regulatoryStanding,
+        lockInOverhangFlag: item.fundamental.lockInOverhangFlag,
+        phase5HeadlineNote: item.phase5Intel?.headlineNote ?? null,
+        phase5PositiveCount: item.phase5Intel?.positiveNewsCount ?? 0,
+        phase5NegativeCount: item.phase5Intel?.negativeNewsCount ?? 0,
+      }
+    );
+
     return {
       ...item,
       methodId: methodOverride ?? item.methodId,
       methodLabel: methodOverride ? TRADE_DESK_METHOD_LABELS[methodOverride] : item.methodLabel,
       setupLabel: setupOverride ?? item.setupLabel,
       decisionDashboard,
+      unifiedVerdict,
       profitEdge: {
         breakevenExitPrice,
         feeHurdlePct,
