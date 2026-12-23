@@ -23,6 +23,7 @@ import {
   Upload,
   Zap,
 } from 'lucide-react';
+import { useSessionMode } from '../context/SessionModeContext';
 import {
   usePortfolioDesk,
   type HoldingTerm,
@@ -190,7 +191,7 @@ export const PortfolioTradeDeskView: React.FC<PortfolioTradeDeskViewProps> = ({
   const [maxWeightPct, setMaxWeightPct] = useState<number>(25);
   const [minAvgTurnCr, setMinAvgTurnCr] = useState<number>(0.35);
   const [roundLot10, setRoundLot10] = useState<boolean>(true);
-  const [sessionMode, setSessionMode] = useState<'LIVE' | 'EOD'>('EOD');
+  const { sessionMode, setSessionMode } = useSessionMode();
   const [positionalAlgoConfig, setPositionalAlgoConfig] = useState<CustomPositionalAlgoConfig>(() =>
     readSavedPositionalAlgoConfig()
   );
@@ -385,7 +386,8 @@ export const PortfolioTradeDeskView: React.FC<PortfolioTradeDeskViewProps> = ({
           body: JSON.stringify({
             floorsheetWindowDays: intelWindowDays,
             budgetNpr: deployBudget,
-            refreshLive,
+            sessionMode,
+            refreshLive: sessionMode === 'EOD' ? false : refreshLive,
           }),
         });
         const json = await resp.json();
@@ -397,7 +399,7 @@ export const PortfolioTradeDeskView: React.FC<PortfolioTradeDeskViewProps> = ({
         setLoadingIntel(false);
       }
     },
-    [intelWindowDays, deployBudget]
+    [intelWindowDays, deployBudget, sessionMode]
   );
 
   const fetchNDayFloorsheet = useCallback(async (days: number) => {

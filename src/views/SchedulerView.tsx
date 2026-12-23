@@ -984,15 +984,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({ onDataChanged }) =
                   onClick={() => setDays([1, 2, 3, 4, 5])}
                   className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
                 >
-                  Mon–Fri
-                </button>
-                <span className="text-slate-300 dark:text-slate-700">|</span>
-                <button
-                  type="button"
-                  onClick={() => setDays([0, 1, 2, 3, 4])}
-                  className="text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  Sun–Thu
+                  Mon–Fri (Sat & Sun off)
                 </button>
                 <span className="text-slate-300 dark:text-slate-700">|</span>
                 <button

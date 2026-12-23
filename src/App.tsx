@@ -53,6 +53,7 @@ import { InfoTip } from './components/InfoTip';
 import type { GuideStepTarget } from './components/OnboardingGuideModal';
 import { Stock360Bar, type Stock360Tab } from './components/Stock360Bar';
 import { ViewErrorBoundary } from './components/ViewErrorBoundary';
+import { GlobalSessionModeSwitch } from './context/SessionModeContext';
 import { useOnboardingGuide } from './hooks/useOnboardingGuide';
 import { useTradingSettings } from './hooks/useTradingSettings';
 import { useCompareList, useWatchlist } from './hooks/useWatchlist';
@@ -1270,6 +1271,7 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
+              <GlobalSessionModeSwitch />
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}

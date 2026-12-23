@@ -14,7 +14,9 @@ import type { RegulatoryAgency } from '../src/types/fundamental.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, '..', 'data');
+const DATA_DIR = process.env.NEPSE_DATA
+  ? path.resolve(process.env.NEPSE_DATA)
+  : path.resolve(__dirname, '..', 'data');
 
 interface CliArgs {
   agencies: RegulatoryAgency[];
@@ -147,12 +149,20 @@ async function main() {
         );
         for (let i = 0; i < batchTargets.length; i += 6) {
           const chunk = batchTargets.slice(i, i + 6);
-          const enrichRes = await kb.enrichCompanies(chunk, store, vault);
-          console.log(
-            `[kb-crawl] Batch ${Math.floor(i / 6) + 1}: updated=${enrichRes.updated.length}${
-              enrichRes.warnings.length ? ` warnings=${enrichRes.warnings.length}` : ''
-            }`
-          );
+          try {
+            const enrichRes = await kb.enrichCompanies(chunk, store, vault);
+            console.log(
+              `[kb-crawl] Batch ${Math.floor(i / 6) + 1}: updated=${enrichRes.updated.length}${
+                enrichRes.warnings.length ? ` warnings=${enrichRes.warnings.length}` : ''
+              }`
+            );
+          } catch (err) {
+            console.warn(
+              `[kb-crawl] Enrichment batch ${Math.floor(i / 6) + 1} (${chunk.join(',')}) failed: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
         }
       } else {
         console.log('[kb-crawl] All candidate equity symbols already have fresh (<7d) KB dossiers.');

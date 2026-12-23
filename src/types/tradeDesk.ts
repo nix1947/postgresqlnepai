@@ -1070,10 +1070,18 @@ export interface MethodPerformanceRow {
   worstPnlNpr: number | null;
 }
 
+export type TradeDeskSessionMode = 'AUTO' | 'LIVE' | 'EOD';
+
 export interface TradeDeskResponse {
   generatedAt: string;
   tradingDate: string;
   dataMode: string;
+  requestedSessionMode?: TradeDeskSessionMode;
+  activeSessionMode?: 'LIVE' | 'EOD';
+  isMarketOpenNow?: boolean;
+  sessionElapsedPct?: number | null;
+  volumeProjectionFactor?: number | null;
+  sessionModeReason?: string;
   lookbackDays: number;
   deployBudgetNpr: number;
   deployGoal: DeployGoalMode;

@@ -1244,102 +1244,141 @@ export async function runSqliteToPostgresSync(opts: SyncRunOptions): Promise<Syn
         pgCountBefore >= watermark.postgres_row_count;
 
       const pageSize = Math.max(batchSize * 4, 2000);
-      const whereClause =
-        useIncrementalCursor && spec.incrementalColumn && watermark?.last_cursor
-          ? `WHERE "${spec.incrementalColumn}" >= ?`
-          : '';
-      const baseParams: DbPrimitive[] =
-        useIncrementalCursor && spec.incrementalColumn && watermark?.last_cursor
-          ? [watermark.last_cursor]
-          : [];
-      const orderClause = spec.orderBy ? `ORDER BY ${spec.orderBy}` : '';
+      const runSyncPass = async (incrementalOnly: boolean): Promise<{ processed: number; maxCur: string | null }> => {
+        const whereClause =
+          incrementalOnly && spec.incrementalColumn && watermark?.last_cursor
+            ? `WHERE "${spec.incrementalColumn}" >= ?`
+            : '';
+        const baseParams: DbPrimitive[] =
+          incrementalOnly && spec.incrementalColumn && watermark?.last_cursor
+            ? [watermark.last_cursor]
+            : [];
+        const orderClause = spec.orderBy ? `ORDER BY ${spec.orderBy}` : '';
 
-      const seenParentSymbols = new Set<string>();
-      let maxCursor: string | null = watermark?.last_cursor ?? null;
-      let processedRows = 0;
-      let offset = 0;
+        const seenParentSymbols = new Set<string>();
+        let localMaxCursor: string | null = watermark?.last_cursor ?? null;
+        let localProcessed = 0;
+        let offset = 0;
 
-      while (true) {
-        const rows = opts.sqliteDb.query<DbRow>(
-          `SELECT ${colSelect} FROM "${table}" ${whereClause} ${orderClause} LIMIT ? OFFSET ?`,
-          [...baseParams, pageSize, offset]
-        );
-        if (rows.length === 0) break;
-        offset += rows.length;
-        processedRows += rows.length;
-
-        // If parent FK table in PG needs symbols pre-populated before daily_prices / indicators:
-        if (table === 'daily_prices' || table === 'daily_symbol_indicators') {
-          const syms = Array.from(
-            new Set(
-              rows
-                .map((r) => String(r.symbol || '').trim())
-                .filter((s) => s && !seenParentSymbols.has(s))
-            )
+        while (true) {
+          const rows = opts.sqliteDb.query<DbRow>(
+            `SELECT ${colSelect} FROM "${table}" ${whereClause} ${orderClause} LIMIT ? OFFSET ?`,
+            [...baseParams, pageSize, offset]
           );
-          if (syms.length > 0) {
-            syms.forEach((s) => seenParentSymbols.add(s));
-            const nowIso = new Date().toISOString();
-            for (let i = 0; i < syms.length; i += 250) {
-              const chunk = syms.slice(i, i + 250);
-              const placeholders = chunk
-                .map((_, idx) => `($${idx * 2 + 1}, $${idx * 2 + 1}, 'Other', 1, $${idx * 2 + 2})`)
-                .join(', ');
-              const params: unknown[] = [];
-              for (const sym of chunk) params.push(sym, nowIso);
-              await opts.pg.query(
-                `INSERT INTO "symbols" ("symbol", "name", "sector", "is_equity", "updated_at") VALUES ${placeholders} ON CONFLICT ("symbol") DO NOTHING`,
-                params
-              );
+          if (rows.length === 0) break;
+          offset += rows.length;
+          localProcessed += rows.length;
+
+          // If parent FK table in PG needs symbols pre-populated before daily_prices / indicators:
+          if (table === 'daily_prices' || table === 'daily_symbol_indicators') {
+            const syms = Array.from(
+              new Set(
+                rows
+                  .map((r) => String(r.symbol || '').trim())
+                  .filter((s) => s && !seenParentSymbols.has(s))
+              )
+            );
+            if (syms.length > 0) {
+              syms.forEach((s) => seenParentSymbols.add(s));
+              const nowIso = new Date().toISOString();
+              for (let i = 0; i < syms.length; i += 250) {
+                const chunk = syms.slice(i, i + 250);
+                const placeholders = chunk
+                  .map((_, idx) => `($${idx * 2 + 1}, $${idx * 2 + 1}, 'Other', 1, $${idx * 2 + 2})`)
+                  .join(', ');
+                const params: unknown[] = [];
+                for (const sym of chunk) params.push(sym, nowIso);
+                await opts.pg.query(
+                  `INSERT INTO "symbols" ("symbol", "name", "sector", "is_equity", "updated_at") VALUES ${placeholders} ON CONFLICT ("symbol") DO NOTHING`,
+                  params
+                );
+              }
             }
           }
-        }
 
-        if (table === 'fundamental_statements') {
-          const syms = Array.from(
-            new Set(
-              rows
-                .map((r) => String(r.symbol || '').trim())
-                .filter((s) => s && !seenParentSymbols.has(s))
-            )
-          );
-          if (syms.length > 0) {
-            syms.forEach((s) => seenParentSymbols.add(s));
-            const nowIso = new Date().toISOString();
-            for (let i = 0; i < syms.length; i += 200) {
-              const chunk = syms.slice(i, i + 200);
-              const placeholders = chunk
-                .map((_, idx) => `($${idx * 2 + 1}, $${idx * 2 + 1}, 'Other', 'Other', $${idx * 2 + 2}, '{}')`)
-                .join(', ');
-              const params: unknown[] = [];
-              for (const sym of chunk) params.push(sym, nowIso);
-              await opts.pg.query(
-                `INSERT INTO "fundamental_ledgers" ("symbol", "company_name", "sector", "sector_group", "updated_at", "official_sources_json") VALUES ${placeholders} ON CONFLICT ("symbol") DO NOTHING`,
-                params
-              );
+          if (table === 'fundamental_statements') {
+            const syms = Array.from(
+              new Set(
+                rows
+                  .map((r) => String(r.symbol || '').trim())
+                  .filter((s) => s && !seenParentSymbols.has(s))
+              )
+            );
+            if (syms.length > 0) {
+              syms.forEach((s) => seenParentSymbols.add(s));
+              const nowIso = new Date().toISOString();
+              for (let i = 0; i < syms.length; i += 200) {
+                const chunk = syms.slice(i, i + 200);
+                const placeholders = chunk
+                  .map((_, idx) => `($${idx * 2 + 1}, $${idx * 2 + 1}, 'Other', 'Other', $${idx * 2 + 2}, '{}')`)
+                  .join(', ');
+                const params: unknown[] = [];
+                for (const sym of chunk) params.push(sym, nowIso);
+                await opts.pg.query(
+                  `INSERT INTO "fundamental_ledgers" ("symbol", "company_name", "sector", "sector_group", "updated_at", "official_sources_json") VALUES ${placeholders} ON CONFLICT ("symbol") DO NOTHING`,
+                  params
+                );
+              }
             }
           }
-        }
 
-        for (let i = 0; i < rows.length; i += batchSize) {
-          const chunk = rows.slice(i, i + batchSize);
-          const sql = buildPgBatchUpsertSql(spec, chunk.length);
-          const params: unknown[] = [];
-          for (const row of chunk) {
-            rowsValidated++;
-            for (const col of spec.columns) {
-              params.push(coercePgValue(row[col.name], col.kind));
+          for (let i = 0; i < rows.length; i += batchSize) {
+            let chunk = rows.slice(i, i + batchSize);
+            if (spec.conflictCols.length > 0 && chunk.length > 1) {
+              const deduped = new Map<string, DbRow>();
+              for (const row of chunk) {
+                const key = spec.conflictCols.map((c) => String(row[c] ?? '\0')).join('\x1f');
+                deduped.set(key, row);
+              }
+              if (deduped.size < chunk.length) {
+                chunk = Array.from(deduped.values());
+              }
             }
-            if (spec.incrementalColumn && row[spec.incrementalColumn] !== null && row[spec.incrementalColumn] !== undefined) {
-              const cVal = String(row[spec.incrementalColumn]);
-              if (!maxCursor || cVal > maxCursor) maxCursor = cVal;
+            const sql = buildPgBatchUpsertSql(spec, chunk.length);
+            const params: unknown[] = [];
+            for (const row of chunk) {
+              rowsValidated++;
+              for (const col of spec.columns) {
+                params.push(coercePgValue(row[col.name], col.kind));
+              }
+              if (spec.incrementalColumn && row[spec.incrementalColumn] !== null && row[spec.incrementalColumn] !== undefined) {
+                const cVal = String(row[spec.incrementalColumn]);
+                if (!localMaxCursor || cVal > localMaxCursor) localMaxCursor = cVal;
+              }
             }
+            await opts.pg.query(sql, params);
+            rowsUpserted += chunk.length;
           }
-          await opts.pg.query(sql, params);
-          rowsUpserted += chunk.length;
+
+          if (rows.length < pageSize) break;
         }
 
-        if (rows.length < pageSize) break;
+        return { processed: localProcessed, maxCur: localMaxCursor };
+      };
+
+      const pass1 = await runSyncPass(Boolean(useIncrementalCursor));
+      let processedRows = pass1.processed;
+      let maxCursor = pass1.maxCur;
+
+      let pgCountAfter = pgCountBefore;
+      try {
+        const pgCntRes = await opts.pg.query<{ cnt: string | number }>(`SELECT COUNT(*) AS cnt FROM "${table}"`);
+        pgCountAfter = Number(pgCntRes.rows[0]?.cnt ?? pgCountBefore);
+      } catch {
+        pgCountAfter = pgCountBefore + processedRows;
+      }
+
+      // Self-heal if incremental cursor missed older or NULL-timestamped rows in SQLite
+      if (useIncrementalCursor && pgCountAfter < sqliteCount) {
+        const pass2 = await runSyncPass(false);
+        processedRows += pass2.processed;
+        if (pass2.maxCur && (!maxCursor || pass2.maxCur > maxCursor)) maxCursor = pass2.maxCur;
+        try {
+          const pgCntRes = await opts.pg.query<{ cnt: string | number }>(`SELECT COUNT(*) AS cnt FROM "${table}"`);
+          pgCountAfter = Number(pgCntRes.rows[0]?.cnt ?? pgCountAfter);
+        } catch {
+          pgCountAfter = pgCountBefore + processedRows;
+        }
       }
 
       if (
@@ -1351,14 +1390,6 @@ export async function runSqliteToPostgresSync(opts: SyncRunOptions): Promise<Syn
             `SELECT setval(pg_get_serial_sequence('${table}', 'id'), COALESCE((SELECT MAX(id) FROM "${table}"), 1))`
           )
           .catch(() => {});
-      }
-
-      let pgCountAfter = pgCountBefore;
-      try {
-        const pgCntRes = await opts.pg.query<{ cnt: string | number }>(`SELECT COUNT(*) AS cnt FROM "${table}"`);
-        pgCountAfter = Number(pgCntRes.rows[0]?.cnt ?? pgCountBefore);
-      } catch {
-        pgCountAfter = pgCountBefore + processedRows;
       }
 
       upsertSqliteWatermark(opts.sqliteDb, {

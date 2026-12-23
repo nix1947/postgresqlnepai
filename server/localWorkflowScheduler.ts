@@ -55,8 +55,8 @@ const WORKFLOW_SPECS: WorkflowSpec[] = [
     name: 'Daily NEPSE EOD & Floor Sheet',
     workflowFile: 'daily-nepse-eod-floorsheet.yml',
     category: 'Market Data',
-    scheduleLabel: '15:12 NPT (Sun–Fri)',
-    cronExpression: '12 15 * * 0-5',
+    scheduleLabel: '15:12 NPT (Mon–Fri)',
+    cronExpression: '12 15 * * 1-5',
     requiresPostgres: false,
     requiresPython: false,
     syncAndCleanupPg: true,
@@ -75,8 +75,8 @@ const WORKFLOW_SPECS: WorkflowSpec[] = [
     name: 'Daily ShareSansar Fallback',
     workflowFile: 'daily-sharesansar.yml',
     category: 'Market Data',
-    scheduleLabel: '16:58 NPT (Sun–Fri)',
-    cronExpression: '58 16 * * 0-5',
+    scheduleLabel: '16:58 NPT (Mon–Fri)',
+    cronExpression: '58 16 * * 1-5',
     requiresPostgres: false,
     requiresPython: false,
     syncAndCleanupPg: true,
@@ -95,8 +95,8 @@ const WORKFLOW_SPECS: WorkflowSpec[] = [
     name: 'Daily NEPSE Margin Trades',
     workflowFile: 'daily-nepse-margin-trades.yml',
     category: 'Market Data',
-    scheduleLabel: '15:25 NPT (Sun–Fri)',
-    cronExpression: '25 15 * * 0-5',
+    scheduleLabel: '15:25 NPT (Mon–Fri)',
+    cronExpression: '25 15 * * 1-5',
     requiresPostgres: false,
     requiresPython: false,
     syncAndCleanupPg: true,
@@ -126,7 +126,7 @@ const WORKFLOW_SPECS: WorkflowSpec[] = [
         cmd: 'npx',
         args: ['tsx', 'scripts/run-phase5-archive.ts', '--mode=incremental', '--max-companies=12', '--max-pages=2'],
         label: 'Phase 5 incremental crawl',
-        timeoutMs: 180_000,
+        timeoutMs: 420_000,
       },
     ],
   },
@@ -173,7 +173,7 @@ const WORKFLOW_SPECS: WorkflowSpec[] = [
         cmd: 'npx',
         args: ['tsx', 'scripts/harvest-knowledge-base.ts', '--agencies=ALL', '--enrich-limit=8', '--distill-annual=2', '--intel-limit=6'],
         label: 'Harvest KB & regulatory notices',
-        timeoutMs: 240_000,
+        timeoutMs: 360_000,
       },
     ],
   },
@@ -182,8 +182,8 @@ const WORKFLOW_SPECS: WorkflowSpec[] = [
     name: 'Company, Annual Reports, Macro & PG Sync',
     workflowFile: 'daily-nepse-postgres-sync.yml',
     category: 'Database & Backup',
-    scheduleLabel: '16:42 NPT (Sun–Fri)',
-    cronExpression: '42 16 * * 0-5',
+    scheduleLabel: '16:42 NPT (Mon–Fri)',
+    cronExpression: '42 16 * * 1-5',
     requiresPostgres: false,
     requiresPython: false,
     syncAndCleanupPg: true,
@@ -339,7 +339,7 @@ const WORKFLOW_SPECS: WorkflowSpec[] = [
         cmd: 'npx',
         args: ['tsx', 'scripts/backup-postgres-to-branch.ts', '--keep-days=2', '--branch=postgresql', '--require-db'],
         label: 'Backup Postgres (2D retention)',
-        timeoutMs: 180_000,
+        timeoutMs: 480_000,
         requirePostgres: true,
       },
     ],
@@ -393,14 +393,92 @@ function hasPython3(): boolean {
   }
 }
 
-function trimOutput(raw: string, maxLen = 240): string {
-  const cleaned = raw
+function isNoiseLogLine(line: string): boolean {
+  return (
+    /^\(node:\d+\)\s*(?:ExperimentalWarning|DeprecationWarning|Warning):/i.test(line) ||
+    /^\(Use `node --trace-warnings/i.test(line) ||
+    /^SQLite is an experimental feature/i.test(line) ||
+    /^npm warn\b/i.test(line)
+  );
+}
+
+function trySummarizeJsonReport(raw: string): string | null {
+  // Scan from the last '{' backwards for a valid JSON report object
+  let end = raw.lastIndexOf('}');
+  while (end >= 0) {
+    let start = raw.lastIndexOf('{', end);
+    let attempts = 0;
+    while (start >= 0 && attempts < 12) {
+      attempts += 1;
+      const candidate = raw.slice(start, end + 1);
+      if (candidate.length >= 10 && candidate.length <= 24_000) {
+        try {
+          const parsed = JSON.parse(candidate) as Record<string, unknown>;
+          if (parsed && typeof parsed === 'object') {
+            const parts: string[] = [];
+            if (typeof parsed.errorMessage === 'string' && parsed.errorMessage.trim()) {
+              parts.push(parsed.errorMessage.trim());
+            } else if (typeof parsed.error === 'string' && parsed.error.trim()) {
+              parts.push(parsed.error.trim());
+            }
+            if (Array.isArray(parsed.mismatches) && parsed.mismatches.length > 0) {
+              const sample = parsed.mismatches
+                .slice(0, 3)
+                .map((m) => {
+                  const rec = m as Record<string, unknown>;
+                  const tbl = String(rec.tableName ?? '?');
+                  const sq = rec.sqliteCount ?? '?';
+                  const pg = rec.postgresCount ?? '?';
+                  const extra = typeof rec.sampleMismatch === 'string' ? ` (${rec.sampleMismatch})` : '';
+                  return `${tbl}: pg=${pg}<sq=${sq}${extra}`;
+                })
+                .join(', ');
+              const more = parsed.mismatches.length > 3 ? ` +${parsed.mismatches.length - 3} more` : '';
+              parts.push(`mismatches(${parsed.mismatches.length}): ${sample}${more}`);
+            }
+            if (parts.length > 0) return parts.join(' | ');
+            if (typeof parsed.message === 'string' && parsed.message.trim()) {
+              return parsed.message.trim();
+            }
+          }
+        } catch {
+          // try earlier opening brace
+        }
+      }
+      start = raw.lastIndexOf('{', start - 1);
+    }
+    end = raw.lastIndexOf('}', end - 1);
+  }
+  return null;
+}
+
+export function trimOutput(raw: string, maxLen = 450): string {
+  const jsonSummary = trySummarizeJsonReport(raw);
+  if (jsonSummary) {
+    return jsonSummary.length <= maxLen ? jsonSummary : `${jsonSummary.slice(0, maxLen - 1)}…`;
+  }
+
+  const lines = raw
     .replace(/\r/g, '\n')
     .split('\n')
     .map((l) => l.trim())
-    .filter(Boolean)
-    .slice(-3)
-    .join(' | ');
+    .filter((l) => Boolean(l) && !isNoiseLogLine(l));
+
+  if (lines.length === 0) return '';
+
+  const errorPattern =
+    /(?:fatal error|error:|typeerror:|referenceerror:|syntaxerror:|pg_dump:|permission denied|econnrefused|etimedout|enotfound|sqlite_error|sqlstate|failed:|mismatch|cannot |invalid )/i;
+  const meaningful = lines.filter((l) => !/^[\}\]\),;]+$/.test(l) && !/^at\s+/.test(l));
+  const errorLines = meaningful.filter((l) => errorPattern.test(l));
+
+  const picked =
+    errorLines.length > 0
+      ? errorLines.slice(-3)
+      : meaningful.length > 0
+        ? meaningful.slice(-3)
+        : lines.slice(-3);
+
+  const cleaned = picked.join(' | ');
   if (cleaned.length <= maxLen) return cleaned;
   return `${cleaned.slice(0, maxLen - 1)}…`;
 }
@@ -559,45 +637,97 @@ export class LocalWorkflowScheduler {
     }
   }
 
+  private resolveSpawnTarget(step: WorkflowStepCmd): { cmd: string; args: string[] } {
+    if (step.cmd === 'npx' && step.args[0] === 'tsx') {
+      const localTsx = path.join(this.projectRoot, 'node_modules', '.bin', 'tsx');
+      if (fs.existsSync(localTsx)) {
+        return { cmd: localTsx, args: step.args.slice(1) };
+      }
+    }
+    return { cmd: step.cmd, args: step.args };
+  }
+
   private runCommand(step: WorkflowStepCmd): Promise<{ exitCode: number | null; output: string }> {
     return new Promise((resolve) => {
       let stdout = '';
       let stderr = '';
       let timedOut = false;
+      let settled = false;
+      let killTimer: ReturnType<typeof setTimeout> | null = null;
+      let forceResolveTimer: ReturnType<typeof setTimeout> | null = null;
 
-      const child = spawn(step.cmd, step.args, {
+      const target = this.resolveSpawnTarget(step);
+      const useDetached = process.platform !== 'win32';
+      const child = spawn(target.cmd, target.args, {
         cwd: this.projectRoot,
         shell: false,
-        env: { ...process.env, CI: 'true', NO_COLOR: '1' },
+        detached: useDetached,
+        env: { ...process.env, CI: 'true', NO_COLOR: '1', GIT_TERMINAL_PROMPT: '0' },
       });
 
-      const timer = setTimeout(() => {
-        timedOut = true;
+      const killTree = (signal: NodeJS.Signals) => {
         try {
-          child.kill('SIGTERM');
+          if (useDetached && child.pid) {
+            process.kill(-child.pid, signal);
+            return;
+          }
+        } catch {
+          // Process group already exited or inaccessible — fall back to direct kill
+        }
+        try {
+          child.kill(signal);
         } catch {
           // ignore
         }
+      };
+
+      const finish = (exitCode: number | null, output: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (killTimer) clearTimeout(killTimer);
+        if (forceResolveTimer) clearTimeout(forceResolveTimer);
+        child.stdout?.removeAllListeners('data');
+        child.stderr?.removeAllListeners('data');
+        resolve({ exitCode, output });
+      };
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        killTree('SIGTERM');
+        killTimer = setTimeout(() => {
+          killTree('SIGKILL');
+        }, 5_000);
+        // Never allow a lingering grandchild pipe to wedge the sequential workflow queue
+        forceResolveTimer = setTimeout(() => {
+          const tail = trimOutput(`${stderr}\n${stdout}`, 220);
+          finish(
+            -2,
+            `Timed out after ${Math.round(step.timeoutMs / 1000)}s${tail ? ` (${tail})` : ''}`
+          );
+        }, 8_000);
       }, step.timeoutMs);
 
+      const MAX_BUF = 32_000;
       child.stdout?.on('data', (chunk) => {
-        if (stdout.length < 16_000) stdout += String(chunk);
+        stdout = (stdout + String(chunk)).slice(-MAX_BUF);
       });
       child.stderr?.on('data', (chunk) => {
-        if (stderr.length < 16_000) stderr += String(chunk);
+        stderr = (stderr + String(chunk)).slice(-MAX_BUF);
       });
 
       child.on('error', (err) => {
-        clearTimeout(timer);
-        resolve({ exitCode: -1, output: err.message });
+        finish(-1, err.message);
       });
 
       child.on('close', (code) => {
-        clearTimeout(timer);
         const combined = timedOut
-          ? `Timed out after ${Math.round(step.timeoutMs / 1000)}s`
+          ? (() => {
+              const tail = trimOutput(`${stderr}\n${stdout}`, 220);
+              return `Timed out after ${Math.round(step.timeoutMs / 1000)}s${tail ? ` (${tail})` : ''}`;
+            })()
           : trimOutput(`${stdout}\n${stderr}`);
-        resolve({ exitCode: timedOut ? -2 : code, output: combined });
+        finish(timedOut ? -2 : code, combined);
       });
     });
   }
@@ -663,7 +793,7 @@ export class LocalWorkflowScheduler {
           cmd: 'npx',
           args: syncArgs,
           label: 'Sync SQLite → Postgres',
-          timeoutMs: 180_000,
+          timeoutMs: 300_000,
         });
         if (syncRes.exitCode === 0) {
           stepNotes.push('PG sync: OK');
@@ -713,7 +843,7 @@ export class LocalWorkflowScheduler {
     st.lastDurationMs = durationMs;
     st.lastStatus = status;
     st.lastExitCode = exitCode;
-    st.lastMessage = message.slice(0, 320);
+    st.lastMessage = message.slice(0, 500);
     if (status === 'success') st.successCount += 1;
     else if (status === 'skipped') st.skipCount += 1;
     else if (status === 'failed') st.failCount += 1;

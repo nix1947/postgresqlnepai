@@ -16,6 +16,7 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react';
+import { useSessionMode } from '../context/SessionModeContext';
 import { useWatchlist } from '../hooks/useWatchlist';
 import type { ArmedPyramidTranche } from '../types/liveMarket';
 import type {
@@ -108,6 +109,7 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
   const [tradeFeedback, setTradeFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const { sessionMode } = useSessionMode();
   const [mfSignals, setMfSignals] = useState<Record<string, StockMutualFundSignal>>({});
 
   useEffect(() => {
@@ -130,6 +132,7 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
         capital: String(cap),
         slots: String(concentrationSlots),
         style: allocationStyle,
+        sessionMode,
       });
       if (riskInput.trim() !== '' && Number.isFinite(riskNum) && riskNum >= 0.25 && riskNum <= 5) {
         qs.set('riskPct', String(riskNum));
@@ -146,7 +149,7 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [equityOnly, capitalInput, riskInput, concentrationSlots, allocationStyle]);
+  }, [equityOnly, capitalInput, riskInput, concentrationSlots, allocationStyle, sessionMode]);
 
   useEffect(() => {
     void fetchOverview();

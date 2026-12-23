@@ -21,6 +21,7 @@ import {
 } from '../components/home/HomepageMarketCommand';
 import { MorningBriefDesk } from '../components/home/MorningBriefDesk';
 import { InfoTip } from '../components/InfoTip';
+import { useSessionMode } from '../context/SessionModeContext';
 import { useTradingSettings } from '../hooks/useTradingSettings';
 import { useCompareList, useWatchlist } from '../hooks/useWatchlist';
 import type {
@@ -147,19 +148,23 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
     readInstantCache<CatalystCalendarResponse>(catalystCacheKey, 900_000)
   );
 
+  const { sessionMode } = useSessionMode();
   const rows = masterData?.rows ?? [];
 
   const fetchProAlpha = useCallback(
     (force = false) => {
       let cancelled = false;
-      const cached = !force ? readInstantCache<ProAlphaOverviewResponse>(proAlphaCacheKey, 300_000) : null;
+      const modeKey = `${proAlphaCacheKey}|mode:${sessionMode}`;
+      const cached = !force ? readInstantCache<ProAlphaOverviewResponse>(modeKey, 300_000) : null;
       if (cached) {
         setProAlpha(cached);
         setLoadingProAlpha(false);
       } else {
         setLoadingProAlpha(true);
       }
-      fetch(`/api/pro-alpha/overview?equityOnly=${equityOnly}&capital=1000000&slots=5&style=concentrated`)
+      fetch(
+        `/api/pro-alpha/overview?equityOnly=${equityOnly}&capital=1000000&slots=5&style=concentrated&sessionMode=${encodeURIComponent(sessionMode)}`
+      )
         .then((res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return res.json() as Promise<ProAlphaOverviewResponse>;
@@ -167,7 +172,7 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
         .then((payload) => {
           if (!cancelled) {
             setProAlpha(payload);
-            writeInstantCache(proAlphaCacheKey, payload);
+            writeInstantCache(modeKey, payload);
           }
         })
         .catch(() => {
@@ -180,7 +185,7 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
         cancelled = true;
       };
     },
-    [equityOnly, proAlphaCacheKey]
+    [equityOnly, proAlphaCacheKey, sessionMode]
   );
 
   useEffect(() => {

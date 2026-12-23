@@ -8,8 +8,20 @@ RUN apt-get update -y && \
       git \
       gzip \
       openssl \
+      postgresql-client \
+      python3 \
+      python3-venv \
       sqlite3 && \
     rm -rf /var/lib/apt/lists/*
+
+ENV VIRTUAL_ENV=/opt/venv
+ENV PATH="$VIRTUAL_ENV/bin:$PATH"
+
+COPY scripts/requirements-regulatory.txt scripts/requirements-valuation.txt /tmp/py-reqs/
+RUN python3 -m venv "$VIRTUAL_ENV" && \
+    pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r /tmp/py-reqs/requirements-regulatory.txt -r /tmp/py-reqs/requirements-valuation.txt && \
+    rm -rf /tmp/py-reqs
 
 WORKDIR /app
 

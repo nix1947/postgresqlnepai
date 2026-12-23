@@ -68,7 +68,7 @@ const DEFAULT_CONFIG: SchedulerConfig = {
   enabled: true,
   time: '15:07', // 7 min after 3:00 PM NPT market close (within 10-min window)
   timezone: 'Asia/Kathmandu',
-  days: [0, 1, 2, 3, 4, 5], // Sunday - Friday (covers full NEPSE trading week)
+  days: [1, 2, 3, 4, 5], // Monday - Friday (Sat & Sun weekend per updated NEPSE rule)
   retryIfNotUpdated: true,
   retryDelayMinutes: 8,
   sourceMode: 'both',
@@ -653,7 +653,7 @@ export class DailyScheduler {
       { timezone: 'Asia/Kathmandu' }
     );
 
-    // Post-close EOD & Floorsheet safety catch-up sweeps (15:25 & 15:45 NPT Sun–Fri)
+    // Post-close EOD & Floorsheet safety catch-up sweeps (15:25 & 15:45 NPT Mon–Fri)
     // Ensures both EOD & Floorsheet land even if official NEPSE finalizes slightly after 15:07.
     const runPostCloseCatchup = () => {
       if (this.running) return;

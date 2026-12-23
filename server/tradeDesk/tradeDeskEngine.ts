@@ -1218,6 +1218,12 @@ export function buildTradeDeskRecommendations(params: {
   minAvgTurnCr?: number;
   roundLot10?: boolean;
   positionalAlgoConfig?: Partial<CustomPositionalAlgoConfig> | null;
+  requestedSessionMode?: 'AUTO' | 'LIVE' | 'EOD';
+  activeSessionMode?: 'LIVE' | 'EOD';
+  isMarketOpenNow?: boolean;
+  sessionElapsedRatio?: number;
+  sessionModeReason?: string;
+  eodDateOverride?: string | null;
 }): TradeDeskResponse {
   const lookbackDays = clamp(Math.round(params.lookbackDays ?? 20), 1, 120);
   const deployBudgetNpr = Math.max(10_000, Math.round(params.deployBudgetNpr ?? 200_000));
@@ -1227,10 +1233,38 @@ export function buildTradeDeskRecommendations(params: {
   const roundLot10 = params.roundLot10 !== false;
 
   const snap = params.liveSnapshot;
-  const tradingDate =
-    snap?.summary.tradingDate ||
-    params.masterScreener.marketDate ||
-    new Date().toISOString().slice(0, 10);
+  const allDbDatesForHeader = params.marketStore.getDates();
+  const latestDbDate = allDbDatesForHeader[allDbDatesForHeader.length - 1] ?? '';
+  const activeSessionMode: 'LIVE' | 'EOD' =
+    snap && (params.activeSessionMode ?? 'LIVE') === 'LIVE' ? 'LIVE' : 'EOD';
+  const requestedSessionMode: 'AUTO' | 'LIVE' | 'EOD' = params.requestedSessionMode ?? 'AUTO';
+  const isMarketOpenNow = Boolean(params.isMarketOpenNow);
+  const isLiveActive = activeSessionMode === 'LIVE' && Boolean(snap);
+  const hasExplicitEodOverride = params.eodDateOverride !== undefined;
+  const resolvedEodDate =
+    !isLiveActive && hasExplicitEodOverride
+      ? params.eodDateOverride ?? ''
+      : latestDbDate || params.masterScreener.marketDate || '';
+  const rawElapsedRatio = params.sessionElapsedRatio ?? 1;
+  const isProjectedLiveVol =
+    isLiveActive &&
+    (isMarketOpenNow || snap?.summary.marketStatus === 'OPEN') &&
+    rawElapsedRatio > 0 &&
+    rawElapsedRatio < 0.99;
+  const effectiveElapsedRatio = isProjectedLiveVol ? clamp(rawElapsedRatio, 0.15, 1) : 1;
+  const volumeProjectionFactor = isProjectedLiveVol ? round2(1 / effectiveElapsedRatio) : 1;
+  const sessionElapsedPct = isProjectedLiveVol ? Math.round(effectiveElapsedRatio * 100) : null;
+  const sessionModeReason =
+    params.sessionModeReason ??
+    (isLiveActive
+      ? `Live LTP (${snap?.summary.tradingDate ?? ''})`
+      : resolvedEodDate
+        ? `EOD Close (${resolvedEodDate})`
+        : 'EOD Close — no prior closed session available in DB');
+
+  const tradingDate = isLiveActive
+    ? snap?.summary.tradingDate || new Date().toISOString().slice(0, 10)
+    : resolvedEodDate || 'No prior EOD';
 
   const histStatsMap = computeHistoricalNDayStats(params.marketStore, tradingDate, lookbackDays);
   const masterMap = new Map<string, MasterScreenerRow>();
@@ -1574,8 +1608,9 @@ export function buildTradeDeskRecommendations(params: {
         }))
       : (() => {
           const allDbDates = params.marketStore.getDates();
-          const eodDate =
-            allDbDates.includes(tradingDate)
+          const eodDate = hasExplicitEodOverride
+            ? params.eodDateOverride ?? ''
+            : allDbDates.includes(tradingDate)
               ? tradingDate
               : allDbDates[allDbDates.length - 1] ?? '';
           const eodRows = eodDate ? params.marketStore.getDayPrices(eodDate, true) : [];
@@ -1813,10 +1848,18 @@ export function buildTradeDeskRecommendations(params: {
     const isPaperOpen = Boolean(paperPos);
 
     const avgNDayTurnCr = hist?.avgNDayTurnCr ?? master?.liquidity.avgTurnover20Cr ?? s.turnoverCr;
+    const effectiveVolForRatio = isProjectedLiveVol ? s.volume * volumeProjectionFactor : s.volume;
+    const effectiveTurnCrForRatio = isProjectedLiveVol
+      ? s.turnoverCr * volumeProjectionFactor
+      : s.turnoverCr;
     const rvolN =
-      hist && hist.avgNDayVol > 0 ? round2(s.volume / hist.avgNDayVol) : round2(s.rvol20 || 1);
+      hist && hist.avgNDayVol > 0
+        ? round2(effectiveVolForRatio / hist.avgNDayVol)
+        : round2((s.rvol20 || 1) * (isProjectedLiveVol ? volumeProjectionFactor : 1));
     const rtoN =
-      avgNDayTurnCr > 0 ? round2(s.turnoverCr / avgNDayTurnCr) : round2(s.rto20 || 1);
+      avgNDayTurnCr > 0
+        ? round2(effectiveTurnCrForRatio / avgNDayTurnCr)
+        : round2((s.rto20 || 1) * (isProjectedLiveVol ? volumeProjectionFactor : 1));
 
     const ema20 = hist?.ema20 ?? master?.technical.ema20 ?? null;
     const ema50 = hist?.ema50 ?? null;
@@ -1850,56 +1893,41 @@ export function buildTradeDeskRecommendations(params: {
     };
     const fullSeries = [...(hist?.priorBars ?? []), todayBar];
     if (fullSeries.length >= 26) {
-      const rawBars: OhlcBar[] = fullSeries.map((b) => ({
-        date: b.date,
-        open: b.open > 0 ? b.open : b.close,
-        high: b.high > 0 ? b.high : b.close,
-        low: b.low > 0 ? b.low : b.close,
-        close: b.close,
-        volume: b.volume || 0,
-        turnover: b.turnover || 0,
-      }));
+      const rawBars: OhlcBar[] = fullSeries.map((b, bIdx) => {
+        const isLiveTailBar = isProjectedLiveVol && bIdx === fullSeries.length - 1;
+        return {
+          date: b.date,
+          open: b.open > 0 ? b.open : b.close,
+          high: b.high > 0 ? b.high : b.close,
+          low: b.low > 0 ? b.low : b.close,
+          close: b.close,
+          volume: isLiveTailBar ? Math.round((b.volume || 0) * volumeProjectionFactor) : b.volume || 0,
+          turnover: isLiveTailBar ? (b.turnover || 0) * volumeProjectionFactor : b.turnover || 0,
+        };
+      });
       let ohlcBars = rawBars;
       if (rawBars.length >= 2) {
         const lastB = rawBars[rawBars.length - 1];
         const prevB = rawBars[rawBars.length - 2];
+        const isSameDateDup = lastB.date === prevB.date;
         const isDupSnapshot =
+          !isLiveActive &&
           lastB.close === prevB.close &&
           lastB.high === prevB.high &&
           lastB.low === prevB.low &&
           Math.abs(lastB.volume - prevB.volume) <= 1;
-        if (isDupSnapshot) ohlcBars = rawBars.slice(0, -1);
+        if (isSameDateDup || isDupSnapshot) ohlcBars = rawBars.slice(0, -1);
       }
       if (ohlcBars.length >= 26) {
         const closesArr = ohlcBars.map((b) => b.close);
         const ema20Arr = computeEmaSeries(closesArr, 20);
-        let pSigs = evaluateProvenAlgosAt({
+        const pSigs = evaluateProvenAlgosAt({
           bars: ohlcBars,
           closes: closesArr,
           ema20Series: ema20Arr,
           idx: ohlcBars.length - 1,
           minAvgTurnCr: 0.15,
         });
-        const avg5dTurn = marketGate.avg5dMarketTurnoverCr ?? 0;
-        const isPartialIntraday =
-          avg5dTurn > 0 &&
-          marketGate.dailyMarketTurnoverCr > 0 &&
-          marketGate.dailyMarketTurnoverCr < avg5dTurn * 0.55;
-        if (isPartialIntraday && ohlcBars.length >= 27) {
-          const prevCompleted = ohlcBars[ohlcBars.length - 2];
-          const eodSigs = evaluateProvenAlgosAt({
-            bars: ohlcBars,
-            closes: closesArr,
-            ema20Series: ema20Arr,
-            idx: ohlcBars.length - 2,
-            minAvgTurnCr: 0.15,
-          }).map((sig) => ({
-            ...sig,
-            triggerReason: `[EOD ${prevCompleted.date}] ${sig.triggerReason}`,
-          }));
-          const existingIds = new Set(pSigs.map((x) => x.algoId));
-          pSigs = [...pSigs, ...eodSigs.filter((x) => !existingIds.has(x.algoId))];
-        }
         if (pSigs.length > 0) provenAlgosBySym.set(s.symbol, pSigs);
       }
     }
@@ -2890,12 +2918,14 @@ export function buildTradeDeskRecommendations(params: {
     // =========================================================================
     const avg5dTurnGate = marketGate.avg5dMarketTurnoverCr ?? 0;
     const isEarlyPartialSession =
-      avg5dTurnGate > 0 &&
-      marketGate.dailyMarketTurnoverCr > 0 &&
-      marketGate.dailyMarketTurnoverCr < avg5dTurnGate * 0.55;
+      isProjectedLiveVol ||
+      (avg5dTurnGate > 0 &&
+        marketGate.dailyMarketTurnoverCr > 0 &&
+        marketGate.dailyMarketTurnoverCr < avg5dTurnGate * 0.55);
+    const liquidityTurnCr = isProjectedLiveVol ? s.turnoverCr * volumeProjectionFactor : s.turnoverCr;
     if (
       (!isEarlyPartialSession && (s.volume <= 0 || s.turnoverCr < 0.04)) ||
-      (isEarlyPartialSession && Math.max(s.turnoverCr, avgNDayTurnCr) < 0.08) ||
+      (isEarlyPartialSession && Math.max(liquidityTurnCr, avgNDayTurnCr) < 0.08) ||
       /\b(Promoter|Debenture|Mutual Fund|Preference|Yojana|Bond|Rinpatra|Balanced Fund|Growth Fund|Growth Scheme|Investment Fund|Equity Fund|Hybrid Fund)\b/i.test(s.companyName) ||
       /^(?:[A-Z]{2,8}(?:20)?[89]\d(?:\/\d{2,4})?[A-Z/]*|[A-Z]{1,5}(?:MF|SY|EF|HF|BF|GF|SF|VF|GS|IF)\d+|C30MF|H8020|NMB50|RBBF40|LSH12)$|MF\d+$|DEB\d*$/i.test(s.symbol)
     ) {
@@ -5134,7 +5164,11 @@ export function buildTradeDeskRecommendations(params: {
     true
   );
   const highWinAlgosReport = getCachedHighWinAlgosBacktest(params.marketStore);
-  const recentRetestWatch = getRecentBreakoutRetestWatch(params.marketStore, 5);
+  const recentRetestWatch = isLiveActive
+    ? getRecentBreakoutRetestWatch(params.marketStore, 5)
+    : resolvedEodDate
+      ? getRecentBreakoutRetestWatch(params.marketStore, 5, resolvedEodDate)
+      : [];
 
   const bottomBaseSeen = new Set<string>();
   const bottomBasePool = [...candidates]
@@ -6130,9 +6164,19 @@ export function buildTradeDeskRecommendations(params: {
   };
 
   const limitations: string[] = [];
-  if (!snap || snap.summary.dataMode === 'HISTORICAL_EOD') {
+  if (!isLiveActive) {
+    if (!resolvedEodDate) {
+      limitations.push(
+        `No prior closed EOD session is saved in local DB yet (today's session is still open or not finalized). Switch to Live mode or sync historical EOD data.`
+      );
+    } else {
+      limitations.push(
+        `Showing last closed EOD session (${tradingDate}); Live LTP mode activates automatically during NEPSE market hours (Mon–Fri 11:00 AM–3:00 PM NPT).`
+      );
+    }
+  } else if (isProjectedLiveVol && sessionElapsedPct !== null) {
     limitations.push(
-      `Market is currently using ${snap?.summary.dataMode ?? 'EOD'} quotes (${tradingDate}); intraday VWAP/RVOL signals refresh automatically once live NEPSE ticks arrive.`
+      `LIVE LTP mode active (${tradingDate}, ~${sessionElapsedPct}% of session elapsed): all indicators use current LTP and volume/RVOL is projected ×${volumeProjectionFactor.toFixed(2)} for fair intraday signal comparison.`
     );
   }
   if (floorMap.size === 0) {
@@ -6175,7 +6219,13 @@ export function buildTradeDeskRecommendations(params: {
   return {
     generatedAt: new Date().toISOString(),
     tradingDate,
-    dataMode: snap?.summary.dataMode ?? 'HISTORICAL_EOD',
+    dataMode: isLiveActive ? (snap?.summary.dataMode ?? 'LIVE') : 'HISTORICAL_EOD',
+    requestedSessionMode,
+    activeSessionMode,
+    isMarketOpenNow,
+    sessionElapsedPct,
+    volumeProjectionFactor: isProjectedLiveVol ? volumeProjectionFactor : null,
+    sessionModeReason,
     lookbackDays,
     deployBudgetNpr,
     deployGoal,

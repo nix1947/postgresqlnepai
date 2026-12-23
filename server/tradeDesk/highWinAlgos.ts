@@ -935,9 +935,11 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
  */
 export function getRecentBreakoutRetestWatch(
   marketStore: MarketStore,
-  maxLookbackDays = 5
+  maxLookbackDays = 5,
+  asOfDate?: string | null
 ): RecentBreakoutRetestItem[] {
-  const dates = marketStore.getDates();
+  const allDates = marketStore.getDates();
+  const dates = asOfDate ? allDates.filter((d) => d <= asOfDate) : allDates;
   if (dates.length < 35) return [];
   const evalDates = dates.slice(-65);
   const seriesBySymbol = new Map<string, OhlcBar[]>();

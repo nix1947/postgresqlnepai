@@ -131,20 +131,33 @@ export async function prefetchTradeDeskAndPaper(): Promise<void> {
     }
 
     const positionalAlgoConfig = readSavedPositionalAlgoConfig();
-    const tdKey = buildTradeDeskCacheKey({
-      lookbackDays: 20,
-      deployBudget: 200_000,
-      deployGoal: 'balanced',
-      maxWeightPct: 25,
-      minAvgTurnCr: 0.35,
-      roundLot10: true,
-      positionalAlgoConfig,
-      holdingsKey: JSON.stringify(holdingsPayload),
-    });
+    let prefetchMode: 'AUTO' | 'LIVE' | 'EOD' = 'AUTO';
+    try {
+      const storedMode = window.localStorage.getItem('nepse_global_session_mode_v1')?.toUpperCase();
+      if (storedMode === 'LIVE' || storedMode === 'EOD' || storedMode === 'AUTO') {
+        prefetchMode = storedMode;
+      }
+    } catch {
+      // ignore
+    }
+    const tdKey =
+      buildTradeDeskCacheKey({
+        lookbackDays: 20,
+        deployBudget: 200_000,
+        deployGoal: 'balanced',
+        maxWeightPct: 25,
+        minAvgTurnCr: 0.35,
+        roundLot10: true,
+        positionalAlgoConfig,
+        holdingsKey: JSON.stringify(holdingsPayload),
+      }) + `|mode:${prefetchMode}`;
 
     const tdPromise = fetch('/api/trade-desk/recommendations', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Nepse-Session-Mode': prefetchMode,
+      },
       body: JSON.stringify({
         lookbackDays: 20,
         deployBudgetNpr: 200_000,
@@ -152,6 +165,7 @@ export async function prefetchTradeDeskAndPaper(): Promise<void> {
         maxSingleStockPct: 25,
         minAvgTurnCr: 0.35,
         roundLot10: true,
+        sessionMode: prefetchMode,
         refreshLive: false,
         positionalAlgoConfig,
         heldHoldings: holdingsPayload,

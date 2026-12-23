@@ -58,6 +58,7 @@ import {
   runQuantBacktest,
 } from './server/quantEngine.ts';
 import { analyzeSymbolFromStore, scanAnalyzerMarket } from './server/analyzer/index.ts';
+import { computeNepseSessionMode } from './server/tradeDesk/sessionMode.ts';
 import { runAnalyzerBacktest } from './server/analyzer/backtest.ts';
 import {
   analyzeSymbolPatternsFromRows,
@@ -1774,6 +1775,62 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Auto Analyzer failed',
+      });
+    }
+  });
+
+  const resolveNepseSessionMode = async (
+    req: express.Request | null,
+    explicitMode?: unknown,
+    refreshLive = false
+  ) => {
+    const rawCandidate = String(
+      explicitMode ?? req?.get?.('x-nepse-session-mode') ?? req?.query?.sessionMode ?? 'AUTO'
+    )
+      .trim()
+      .toUpperCase();
+    const wantsLiveFetch = rawCandidate !== 'EOD';
+
+    const cachedSnap = !wantsLiveFetch
+      ? liveEngine.getCachedSnapshot()
+      : (refreshLive ? await liveEngine.getSnapshot(true).catch(() => null) : null) ??
+        liveEngine.getCachedSnapshot() ??
+        (await liveEngine.getSnapshot(false).catch(() => null));
+
+    const computed = computeNepseSessionMode({
+      rawMode: explicitMode,
+      headerMode: req?.get?.('x-nepse-session-mode') ?? null,
+      queryMode: req?.query?.sessionMode,
+      now: new Date(),
+      dbDates: store.getDates(),
+      snapMarketStatus: cachedSnap?.summary.marketStatus ?? null,
+      snapTradingDate: cachedSnap?.summary.tradingDate ?? null,
+      hasLiveSnapshot: Boolean(cachedSnap),
+    });
+
+    return {
+      ...computed,
+      liveSnapshot: computed.activeSessionMode === 'LIVE' ? cachedSnap : null,
+      latestEodDate: computed.latestClosedEodDate,
+    };
+  };
+
+  app.get('/api/session-mode', async (req, res) => {
+    try {
+      const resolved = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+      res.json({
+        requestedSessionMode: resolved.requestedSessionMode,
+        activeSessionMode: resolved.activeSessionMode,
+        isMarketOpenNow: resolved.isMarketOpenNow,
+        tradingDate: resolved.tradingDate,
+        latestEodDate: resolved.latestEodDate,
+        sessionElapsedPct: resolved.sessionElapsedPct,
+        volumeProjectionFactor: resolved.volumeProjectionFactor,
+        reason: resolved.sessionModeReason,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to resolve session mode',
       });
     }
   });
@@ -5583,14 +5640,15 @@ async function startServer() {
         }))
         .filter((h) => Boolean(h.symbol) && h.shares > 0);
 
-      const rawSessionMode = String(rawParams.sessionMode || 'LIVE').toUpperCase();
-      const sessionMode: 'EOD' | 'LIVE' = rawSessionMode === 'EOD' ? 'EOD' : 'LIVE';
-      const liveSnapshot =
-        sessionMode === 'EOD'
-          ? null
-          : (refreshLive ? await liveEngine.getSnapshot(true).catch(() => null) : null) ??
-            liveEngine.getCachedSnapshot() ??
-            (await liveEngine.getSnapshot(false).catch(() => null));
+      const {
+        requestedSessionMode,
+        activeSessionMode,
+        isMarketOpenNow,
+        sessionElapsedRatio,
+        sessionModeReason,
+        liveSnapshot,
+        latestClosedEodDate,
+      } = await resolveNepseSessionMode(req, rawParams.sessionMode, refreshLive);
       const masterScreener = getCachedMasterScreener(true, 70);
       const paperPositions = liveEngine.getPaperTradingState().openPositions.map((p) => ({
         id: p.id,
@@ -5689,7 +5747,9 @@ async function startServer() {
 
       const fsDates = floorSheetStore.getAvailableDates();
       const cacheKey = JSON.stringify([
-        liveSnapshot?.summary.tradingDate ?? masterScreener.marketDate ?? '',
+        activeSessionMode === 'LIVE'
+          ? liveSnapshot?.summary.tradingDate ?? ''
+          : latestClosedEodDate ?? 'none',
         liveSnapshot?.summary.observedAt ?? '',
         masterScreener.generatedAt ?? '',
         fsDates.length,
@@ -5704,7 +5764,10 @@ async function startServer() {
         heldHoldings,
         paperPositions,
         positionalAlgoConfig ?? null,
-        sessionMode,
+        requestedSessionMode,
+        activeSessionMode,
+        isMarketOpenNow,
+        Math.round(sessionElapsedRatio * 20), // bucket every 5% so cache stays hot
       ]);
 
       if (!refreshLive) {
@@ -5732,6 +5795,12 @@ async function startServer() {
         minAvgTurnCr,
         roundLot10,
         positionalAlgoConfig,
+        requestedSessionMode,
+        activeSessionMode,
+        isMarketOpenNow,
+        sessionElapsedRatio,
+        sessionModeReason,
+        eodDateOverride: activeSessionMode === 'EOD' ? latestClosedEodDate : undefined,
       });
       latestTradeDeskPayload = payload;
       try {
@@ -5768,16 +5837,17 @@ async function startServer() {
     void handleTradeDeskRecommendations((req.body || {}) as Record<string, unknown>, req, res);
   });
 
-  app.get('/api/trade-desk/coach-picks', (req, res) => {
+  app.get('/api/trade-desk/coach-picks', async (req, res) => {
     try {
       const rawH = String(req.query.horizon || 'weekly').toLowerCase();
       const closeHorizon: AutoLabCloseHorizon = rawH === 'monthly' ? 'monthly' : 'weekly';
-      if (!latestTradeDeskPayload) {
+      const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+      let deskPayload = latestTradeDeskPayload;
+      if (!deskPayload || deskPayload.activeSessionMode !== modeRes.activeSessionMode) {
         const masterScreener = getCachedMasterScreener(true, 35);
-        const liveSnapshot = liveEngine.getCachedSnapshot();
-        latestTradeDeskPayload = buildTradeDeskRecommendations({
+        deskPayload = buildTradeDeskRecommendations({
           marketStore: store,
-          liveSnapshot,
+          liveSnapshot: modeRes.liveSnapshot,
           masterScreener,
           floorSheetStore,
           phase5Archive,
@@ -5785,11 +5855,17 @@ async function startServer() {
           regulatoryKb,
           lookbackDays: 20,
           deployBudgetNpr: 500_000,
+          requestedSessionMode: modeRes.requestedSessionMode,
+          activeSessionMode: modeRes.activeSessionMode,
+          isMarketOpenNow: modeRes.isMarketOpenNow,
+          sessionElapsedRatio: modeRes.sessionElapsedRatio,
+          sessionModeReason: modeRes.sessionModeReason,
         });
+        latestTradeDeskPayload = deskPayload;
       }
       const coachPicks = strategyAutoLab.buildCoachPicksReport({
         marketStore: store,
-        tradeDesk: latestTradeDeskPayload,
+        tradeDesk: deskPayload,
         closeHorizon,
       });
       res.json(coachPicks);
@@ -6040,10 +6116,8 @@ async function startServer() {
         : 200_000;
       const refreshLive = rawParams.refreshLive === true || rawParams.refreshLive === 'true';
 
-      const liveSnapshot =
-        (refreshLive ? await liveEngine.getSnapshot(true).catch(() => null) : null) ??
-        liveEngine.getCachedSnapshot() ??
-        (await liveEngine.getSnapshot(false).catch(() => null));
+      const modeRes = await resolveNepseSessionMode(req, rawParams.sessionMode, refreshLive);
+      const liveSnapshot = modeRes.liveSnapshot;
       const masterScreener = getCachedMasterScreener(true, 70);
       const fsDates = floorSheetStore.getAvailableDates();
 
@@ -6056,6 +6130,7 @@ async function startServer() {
         floorSheetStore.cacheVersion,
         floorsheetWindowDays,
         budgetNpr,
+        modeRes.activeSessionMode,
       ]);
 
       if (!refreshLive) {
@@ -6146,7 +6221,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/pro-alpha/overview', (req, res) => {
+  app.get('/api/pro-alpha/overview', async (req, res) => {
     try {
       const equityOnly = req.query.equityOnly !== 'false';
       const capitalRaw = Number(req.query.capital ?? 1_000_000);
@@ -6162,7 +6237,8 @@ async function startServer() {
       const styleRaw = String(req.query.style || 'concentrated').trim().toLowerCase();
       const allocationStyle = styleRaw === 'regime_capped' ? 'regime_capped' : 'concentrated';
       const accountId = parsePortfolioId(req.query.accountId);
-      const liveStocks = liveEngine.getCachedSnapshot()?.stocks ?? [];
+      const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+      const liveStocks = modeRes.liveSnapshot?.stocks ?? [];
       const openPositions = multiPortfolioManager.getAccountState(accountId, liveStocks).openPositions;
       const posDigest =
         openPositions.length === 0
@@ -6171,9 +6247,12 @@ async function startServer() {
               .map((p) => `${p.id}:${p.shares}:${p.stopLoss}:${p.liveLtp ?? p.entryPrice}`)
               .join(',');
 
-      const latestDate = store.getDates().at(-1) ?? 'none';
+      const latestDate =
+        modeRes.activeSessionMode === 'EOD'
+          ? modeRes.latestClosedEodDate ?? 'none'
+          : store.getDates().at(-1) ?? 'none';
       const latestFs = [...floorSheetStore.getAvailableDates()].sort().at(-1) ?? 'none';
-      const cacheKey = `pro-alpha|${latestDate}|${latestFs}|${equityOnly}|${capitalNpr}|${riskPerTradePct ?? 'auto'}|${concentrationSlots}|${allocationStyle}|${accountId}|${posDigest}`;
+      const cacheKey = `pro-alpha|${modeRes.activeSessionMode}|${latestDate}|${latestFs}|${equityOnly}|${capitalNpr}|${riskPerTradePct ?? 'auto'}|${concentrationSlots}|${allocationStyle}|${accountId}|${posDigest}`;
       const cached = intelResponseCache.get(cacheKey);
       if (cached) {
         sendSerializedEntry(req, res, cached);

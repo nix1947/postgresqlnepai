@@ -12,6 +12,7 @@ import {
   Sparkles,
   XCircle,
 } from 'lucide-react';
+import { useSessionMode } from '../../context/SessionModeContext';
 import type { AutoLabCoachPicksReport, AutoLabPlanId } from '../../types/strategyAutoLab';
 
 interface CoachPicksPanelProps {
@@ -27,6 +28,7 @@ export const CoachPicksPanel: React.FC<CoachPicksPanelProps> = ({
   onInspectSymbol,
   refreshSignal,
 }) => {
+  const { sessionMode } = useSessionMode();
   const [data, setData] = useState<AutoLabCoachPicksReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,7 +39,9 @@ export const CoachPicksPanel: React.FC<CoachPicksPanelProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/trade-desk/coach-picks?horizon=weekly');
+      const res = await fetch(
+        `/api/trade-desk/coach-picks?horizon=weekly&sessionMode=${encodeURIComponent(sessionMode)}`
+      );
       const json = (await res.json()) as AutoLabCoachPicksReport & { error?: string };
       if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
       setData(json);
@@ -46,7 +50,7 @@ export const CoachPicksPanel: React.FC<CoachPicksPanelProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [sessionMode]);
 
   useEffect(() => {
     void loadPicks();

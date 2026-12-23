@@ -63,8 +63,8 @@ interface TodayTradeScriptsPanelProps {
   onInspectInAnalyzer: (symbol: string) => void;
   onOpenValuation: (symbol: string) => void;
   onOpenRiskModal?: (symbol: string) => void;
-  sessionMode?: 'LIVE' | 'EOD';
-  onSessionModeChange?: (mode: 'LIVE' | 'EOD') => void;
+  sessionMode?: 'AUTO' | 'LIVE' | 'EOD';
+  onSessionModeChange?: (mode: 'AUTO' | 'LIVE' | 'EOD') => void;
 }
 
 type DeskFocusMode = 'focus' | 'auto_lab' | 'full';
@@ -336,7 +336,7 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
   onInspectInAnalyzer,
   onOpenValuation,
   onOpenRiskModal,
-  sessionMode = 'EOD',
+  sessionMode = 'AUTO',
   onSessionModeChange,
 }) => {
   const [deskFocusMode, setDeskFocusMode] = useState<DeskFocusMode>('focus');
@@ -1409,6 +1409,37 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                       <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                         Today&apos;s Action Sheet (Aaja K Garne?)
                       </h4>
+                      {data && (() => {
+                        const isLiveFlag =
+                          (data.activeSessionMode ??
+                            (data.dataMode === 'HISTORICAL_EOD' ? 'EOD' : 'LIVE')) === 'LIVE';
+                        return (
+                          <>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-mono font-semibold border ${
+                                isLiveFlag
+                                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                  : 'border-slate-200 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                              title={data.sessionModeReason ?? ''}
+                            >
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  isLiveFlag ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+                                }`}
+                              />
+                              {isLiveFlag
+                                ? `LIVE · LTP (${data.tradingDate})`
+                                : `EOD · Close (${data.tradingDate})`}
+                            </span>
+                            {data.volumeProjectionFactor && data.volumeProjectionFactor > 1.05 && (
+                              <span className="text-[10px] font-mono text-blue-600 dark:text-blue-400">
+                                ~{data.sessionElapsedPct ?? '—'}% day · Vol ×{data.volumeProjectionFactor.toFixed(1)} proj
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                       <span
                         className={`text-[11px] font-mono font-semibold ${
                           isDef
@@ -1431,35 +1462,6 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
-                    {onSessionModeChange && (
-                      <div
-                        className="inline-flex rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 p-0.5 text-[10px] font-sans"
-                        title="EOD uses the last completed full trading session for consistent RVOL, Market Gate & Algos. Live uses real-time intraday quotes."
-                      >
-                        <button
-                          type="button"
-                          onClick={() => onSessionModeChange('EOD')}
-                          className={`px-2 py-0.5 rounded font-semibold transition-colors ${
-                            sessionMode === 'EOD'
-                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                          }`}
-                        >
-                          EOD Full
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onSessionModeChange('LIVE')}
-                          className={`px-2 py-0.5 rounded font-semibold transition-colors ${
-                            sessionMode === 'LIVE'
-                              ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
-                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                          }`}
-                        >
-                          Live
-                        </button>
-                      </div>
-                    )}
                     {bestAlgo && (
                       <div className="text-right text-[11px] font-mono tabular-nums">
                         <div className="font-sans text-[10px] text-slate-400">Best Backtest Edge</div>
@@ -3205,7 +3207,16 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
           {data && (
             <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
               <span>
-                Mode <strong className="text-slate-900 dark:text-slate-100">{data.dataMode}</strong> ({data.tradingDate})
+                Mode{' '}
+                <strong className="text-slate-900 dark:text-slate-100">
+                  {(data.activeSessionMode ?? (data.dataMode === 'HISTORICAL_EOD' ? 'EOD' : 'LIVE')) === 'LIVE'
+                    ? 'LIVE · LTP'
+                    : 'EOD · Close'}
+                </strong>{' '}
+                ({data.tradingDate})
+                {data.volumeProjectionFactor && data.volumeProjectionFactor > 1.05
+                  ? ` · Vol ×${data.volumeProjectionFactor.toFixed(1)} proj`
+                  : ''}
               </span>
               <span aria-hidden="true">·</span>
               <span>

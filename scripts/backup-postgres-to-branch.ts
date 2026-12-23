@@ -135,18 +135,31 @@ async function collectTableCounts(): Promise<{
   return { tableNames, tableCounts, totalRows };
 }
 
+export function normalizePgDumpUrl(dbUrl: string): string {
+  try {
+    const parsed = new URL(dbUrl);
+    for (const key of ['schema', 'connection_limit', 'pool_timeout', 'pgbouncer', 'statement_cache_size', 'sslaccept']) {
+      parsed.searchParams.delete(key);
+    }
+    return parsed.toString();
+  } catch {
+    return dbUrl;
+  }
+}
+
 async function dumpWithPgDump(dbUrl: string, targetFile: string): Promise<void> {
   const tmpRaw = `${targetFile}.tmp`;
+  const cleanUrl = normalizePgDumpUrl(dbUrl);
   await new Promise<void>((resolve, reject) => {
     const child = spawn(
       'pg_dump',
       ['--no-owner', '--no-privileges', '--clean', '--if-exists', '--format=plain'],
       {
-        env: { ...process.env, PGDATABASE: dbUrl },
+        env: { ...process.env, PGDATABASE: cleanUrl },
         stdio: ['ignore', 'pipe', 'pipe'],
       }
     );
-    const gzip = zlib.createGzip({ level: 9 });
+    const gzip = zlib.createGzip({ level: 6 });
     const out = fs.createWriteStream(tmpRaw);
     let stderrBuf = '';
     let settled = false;
@@ -284,7 +297,8 @@ function runGit(cwd: string, args: string[], envExtra?: Record<string, string>):
   return execFileSync('git', args, {
     cwd,
     encoding: 'utf-8',
-    env: { ...process.env, ...envExtra },
+    timeout: 60_000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...envExtra },
     stdio: ['ignore', 'pipe', 'pipe'],
   }).trim();
 }
@@ -570,15 +584,23 @@ async function main(): Promise<void> {
   );
 }
 
-main()
-  .catch((err) => {
-    const raw = err instanceof Error ? err.message : String(err);
-    const sanitized = raw
-      .replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted-db-url]')
-      .replace(/gh[pousr]_[A-Za-z0-9_]+/gi, '[redacted-token]');
-    console.error(JSON.stringify({ ok: false, error: sanitized }));
-    process.exit(1);
-  })
-  .finally(async () => {
-    await closePostgresConnections().catch(() => {});
-  });
+const isCliMain =
+  typeof process !== 'undefined' &&
+  Array.isArray(process.argv) &&
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]).endsWith(path.join('scripts', 'backup-postgres-to-branch.ts'));
+
+if (isCliMain) {
+  main()
+    .catch((err) => {
+      const raw = err instanceof Error ? err.message : String(err);
+      const sanitized = raw
+        .replace(/postgres(?:ql)?:\/\/\S+/gi, '[redacted-db-url]')
+        .replace(/gh[pousr]_[A-Za-z0-9_]+/gi, '[redacted-token]');
+      console.error(JSON.stringify({ ok: false, error: sanitized }));
+      process.exit(1);
+    })
+    .finally(async () => {
+      await closePostgresConnections().catch(() => {});
+    });
+}
