@@ -54,6 +54,7 @@ import type { GuideStepTarget } from './components/OnboardingGuideModal';
 import { Stock360Bar, type Stock360Tab } from './components/Stock360Bar';
 import { ViewErrorBoundary } from './components/ViewErrorBoundary';
 import { GlobalSessionModeSwitch } from './context/SessionModeContext';
+import { MarketTrendCommandBar } from './components/common/MarketTrendCommandBar';
 import { useOnboardingGuide } from './hooks/useOnboardingGuide';
 import { useTradingSettings } from './hooks/useTradingSettings';
 import { useCompareList, useWatchlist } from './hooks/useWatchlist';
@@ -1382,6 +1383,8 @@ export default function App() {
             })}
           </nav>
         </div>
+
+        <MarketTrendCommandBar />
 
         <main
           className={`flex-1 p-4 sm:p-6 ${

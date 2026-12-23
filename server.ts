@@ -169,6 +169,7 @@ import {
 } from './server/live/liveAiAnalyst.ts';
 import { buildLiveChartWorkbench } from './server/live/chartWorkbench.ts';
 import { buildTradeDeskRecommendations } from './server/tradeDesk/tradeDeskEngine.ts';
+import { buildMarketPulseResponse } from './server/tradeDesk/marketPulseEngine.ts';
 import { buildTradeDeskIntelligence } from './server/tradeDesk/liveRecommendationsEngine.ts';
 import { buildPortfolioRiskAndBenchmarkReport } from './server/tradeDesk/portfolioRiskEngine.ts';
 import { buildNDayFloorsheetUniverse } from './server/floorSheet/nDayFloorsheetEngine.ts';
@@ -1831,6 +1832,28 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to resolve session mode',
+      });
+    }
+  });
+
+  app.get('/api/market-trend', async (req, res) => {
+    try {
+      const resolved = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+      const payload = buildMarketPulseResponse({
+        dataDir: DATA_DIR,
+        activeSessionMode: resolved.activeSessionMode,
+        requestedSessionMode: resolved.requestedSessionMode,
+        isMarketOpenNow: resolved.isMarketOpenNow,
+        sessionElapsedPct: resolved.sessionElapsedPct,
+        volumeProjectionFactor: resolved.volumeProjectionFactor,
+        tradingDate: resolved.tradingDate,
+        eodDateOverride: resolved.latestEodDate,
+        liveSnapshot: resolved.liveSnapshot,
+      });
+      res.json(payload);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to compute market pulse',
       });
     }
   });
