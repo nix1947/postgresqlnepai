@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  checkRsLineLead,
+  computeAnchoredVwapFromPeak,
   computeEmaSeries,
+  detectMultiTouchSupportShelf,
+  estimateBaseStage,
   evaluateProvenAlgosAt,
   type OhlcBar,
 } from '../server/tradeDesk/highWinAlgos.ts';
@@ -556,4 +560,163 @@ test('getRecentBreakoutRetestWatch respects asOfDate and excludes future/open se
     'Without asOfDate cutoff, 2026-12-23 open crash breaks the retest watch — proving cutoff prevents leakage'
   );
 });
+
+test('detectMultiTouchSupportShelf + support_shelf_ignition catch dry-up launch off multi-touch support', () => {
+  const bars: OhlcBar[] = [];
+  for (let i = 0; i < 40; i++) {
+    // Bounce around Rs 400 shelf at indices 8, 18, 28
+    const isTouch = i === 8 || i === 18 || i === 28;
+    const isDipNeighbor = i === 7 || i === 9 || i === 17 || i === 19 || i === 27 || i === 29;
+    const base = isTouch ? 401 : isDipNeighbor ? 410 : 422 + (i % 4) * 3;
+    const low = isTouch ? 399 : base - 3;
+    const high = base + 5;
+    const vol = i >= 35 ? 20000 : 42000; // volume dry-up right before launch
+    bars.push(makeBar(i, base, high, low, base + 1, vol));
+  }
+  // Pull back quietly onto the shelf (bars 38-39) on dried-up volume before launching
+  bars[38] = makeBar(38, 412, 413, 403, 405, 19000);
+  bars[39] = makeBar(39, 405, 408, 401, 404, 18000);
+  // Test near shelf and launch green (+4.2%) on high RVOL closing near top
+  bars.push(makeBar(40, 405, 422, 402, 421, 82000));
+
+  const shelf = detectMultiTouchSupportShelf(bars, bars.length - 1, 50);
+  assert.ok(shelf && shelf.touches >= 2, `Expected multi-touch shelf, got ${JSON.stringify(shelf)}`);
+  assert.ok(shelf!.shelfPrice >= 395 && shelf!.shelfPrice <= 406);
+  assert.ok(shelf!.dryUpVolRatio !== null && shelf!.dryUpVolRatio <= 0.72);
+
+  const closes = bars.map((b) => b.close);
+  const sigs = evaluateProvenAlgosAt({
+    bars,
+    closes,
+    ema20Series: computeEmaSeries(closes, 20),
+    idx: bars.length - 1,
+    minAvgTurnCr: 0.2,
+  });
+  const launch = sigs.find((s) => s.algoId === 'support_shelf_ignition');
+  assert.ok(launch, 'Expected support_shelf_ignition to trigger on dry-up launch off multi-touch shelf');
+  assert.ok(launch!.smartTrailPlan && launch!.smartTrailPlan.includes('trail'));
+
+  // Low-volume bounce must be rejected
+  const lowVolBars = [...bars.slice(0, -1), makeBar(40, 405, 422, 402, 420, 30000)];
+  const lowVolSigs = evaluateProvenAlgosAt({
+    bars: lowVolBars,
+    closes: lowVolBars.map((b) => b.close),
+    ema20Series: computeEmaSeries(lowVolBars.map((b) => b.close), 20),
+    idx: lowVolBars.length - 1,
+    minAvgTurnCr: 0.2,
+  });
+  assert.equal(lowVolSigs.some((s) => s.algoId === 'support_shelf_ignition'), false);
+});
+
+test('computeAnchoredVwapFromPeak + avwap_swing_reclaim trigger on high-vol reclaim of peak AVWAP', () => {
+  const bars: OhlcBar[] = [];
+  // Build up to peak at bar 15 (high 560), then pull back below AVWAP and reclaim
+  for (let i = 0; i < 40; i++) {
+    let p: number;
+    let h: number;
+    let l: number;
+    if (i < 15) p = 490 + i * 4;
+    else if (i === 15) p = 555;
+    else if (i < 30) p = 540 - (i - 15) * 3;
+    else p = 498 + (i - 30) * 1.8;
+    h = i === 15 ? 565 : p + 4;
+    l = p - 4;
+    const vol = i === 15 ? 90000 : 40000;
+    bars.push(makeBar(i, p - 1, h, l, p, vol));
+  }
+  const peak = computeAnchoredVwapFromPeak(bars, bars.length - 1, 12, 60);
+  assert.ok(peak, 'Expected anchored VWAP from peak');
+  assert.equal(peak!.anchorIdx, 15);
+  assert.equal(peak!.anchorHigh, 565);
+
+  // Place prev close just below AVWAP and today reclaiming cleanly above it on >=1.45x RVOL
+  const targetAvwap = peak!.avwap;
+  bars[bars.length - 1] = makeBar(39, targetAvwap - 8, targetAvwap - 1, targetAvwap - 10, targetAvwap - 2, 40000);
+  bars.push(makeBar(40, targetAvwap - 1, targetAvwap + 14, targetAvwap - 2, targetAvwap + 12, 85000));
+
+  const closes = bars.map((b) => b.close);
+  const sigs = evaluateProvenAlgosAt({
+    bars,
+    closes,
+    ema20Series: computeEmaSeries(closes, 20),
+    idx: bars.length - 1,
+    minAvgTurnCr: 0.2,
+  });
+  const reclaim = sigs.find((s) => s.algoId === 'avwap_swing_reclaim');
+  assert.ok(reclaim, `Expected avwap_swing_reclaim near AVWAP ${targetAvwap.toFixed(1)}`);
+  assert.ok(reclaim!.anchoredVwap && reclaim!.anchoredVwap > 0);
+});
+
+test('breakout_quiet_retest catches low-volume throwback holding flipped support', () => {
+  const bars: OhlcBar[] = [];
+  // 28 bars consolidating below resistance 310
+  for (let i = 0; i < 28; i++) {
+    const p = 295 + (i % 5) * 3;
+    bars.push(makeBar(i, p - 1, Math.min(310, p + 3), p - 3, p, 40000));
+  }
+  // Bar 28: genuine breakout above 310 on 2.0x volume
+  bars.push(makeBar(28, 308, 326, 307, 324, 85000));
+  // Bars 29-31: quiet low-volume throwback into flipped support ~310
+  bars.push(makeBar(29, 322, 323, 315, 317, 24000));
+  bars.push(makeBar(30, 317, 318, 311, 313, 21000));
+  bars.push(makeBar(31, 313, 315, 308, 312, 20000));
+  // Bar 32: green reclaim holding above 310
+  bars.push(makeBar(32, 312, 321, 310, 319, 48000));
+
+  const closes = bars.map((b) => b.close);
+  const sigs = evaluateProvenAlgosAt({
+    bars,
+    closes,
+    ema20Series: computeEmaSeries(closes, 20),
+    idx: bars.length - 1,
+    minAvgTurnCr: 0.2,
+  });
+  const rt = sigs.find((s) => s.algoId === 'breakout_quiet_retest');
+  assert.ok(rt, 'Expected breakout_quiet_retest on low-volume support-flip reclaim');
+  assert.ok(rt!.stopPctGross >= 2.8 && rt!.stopPctGross <= 5.2);
+});
+
+test('stage2_tier2_breakout detects Base 1-3 tight coil with RS-Line lead boost', () => {
+  const bars: OhlcBar[] = [];
+  const marketCloses = new Map<string, number>();
+  // Steady Stage-2 climb from 200 to 320 over 48 bars
+  for (let i = 0; i < 48; i++) {
+    const p = 200 + i * 2.5;
+    const b = makeBar(i, p - 1, p + 3, p - 3, p, 40000);
+    bars.push(b);
+    marketCloses.set(b.date, 100 + i * 0.5);
+  }
+  // Tight 15-bar consolidation base around 315..330 (range ~4.8% <= 16.5%)
+  for (let i = 48; i < 63; i++) {
+    const p = 320 + (i % 3) * 3;
+    const b = makeBar(i, p - 1, p + 4, p - 4, p, 32000);
+    bars.push(b);
+    marketCloses.set(b.date, 124 - (i - 48) * 0.2); // flat/weak market so stock's RS line leads!
+  }
+  // Breakout above base ceiling (~330) on strong RVOL closing near top
+  const bo = makeBar(63, 328, 344, 327, 342, 78000);
+  bars.push(bo);
+  marketCloses.set(bo.date, 121);
+
+  const stage = estimateBaseStage(bars, bars.length - 1);
+  assert.ok(stage.baseCount <= 3 && !stage.isLateStage, `Unexpected late stage: ${JSON.stringify(stage)}`);
+
+  const rs = checkRsLineLead(bars, bars.length - 1, marketCloses);
+  assert.equal(rs.rsLineNewHigh, true, 'Expected RS line new high against flat/weak market');
+
+  const closes = bars.map((b) => b.close);
+  const sigs = evaluateProvenAlgosAt({
+    bars,
+    closes,
+    ema20Series: computeEmaSeries(closes, 20),
+    idx: bars.length - 1,
+    minAvgTurnCr: 0.2,
+    marketClosesByDate: marketCloses,
+  });
+  const s2 = sigs.find((s) => s.algoId === 'stage2_tier2_breakout');
+  assert.ok(s2, 'Expected stage2_tier2_breakout on tight Stage-2 base breakout');
+  assert.equal(s2!.rsLineNewHigh, true);
+  assert.match(s2!.triggerReason, /RS Line NEW HIGH/);
+});
+
 

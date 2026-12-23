@@ -1147,6 +1147,10 @@ export interface TradeDeskResponse {
   wyckoffSpringTop5?: TradeDeskRecommendation[];
   downtrendVolReversalTop5?: TradeDeskRecommendation[];
   steadyStaircaseTop5?: TradeDeskRecommendation[];
+  supportShelfIgnitionTop5?: TradeDeskRecommendation[];
+  avwapSwingReclaimTop5?: TradeDeskRecommendation[];
+  breakoutQuietRetestTop5?: TradeDeskRecommendation[];
+  stage2Tier2BreakoutTop5?: TradeDeskRecommendation[];
   highWinAlgosReport?: Array<{
     algoId:
       | 'connors_rsi2'
@@ -1154,7 +1158,11 @@ export interface TradeDeskResponse {
       | 'bb_squeeze_bounce'
       | 'wyckoff_spring'
       | 'downtrend_vol_reversal'
-      | 'steady_staircase_vol';
+      | 'steady_staircase_vol'
+      | 'support_shelf_ignition'
+      | 'avwap_swing_reclaim'
+      | 'breakout_quiet_retest'
+      | 'stage2_tier2_breakout';
     name: string;
     author: string;
     edgeType:
@@ -1163,7 +1171,11 @@ export interface TradeDeskResponse {
       | 'Volatility Squeeze'
       | 'Liquidity Sweep'
       | 'Reversal Breakout'
-      | 'Steady Climb';
+      | 'Steady Climb'
+      | 'Support Breakout'
+      | 'AVWAP Reclaim'
+      | 'Retest Continuation'
+      | 'Stage-2 Trend';
     ruleSummary: string;
     sessionsAnalyzed: number;
     trades: number;
@@ -1204,7 +1216,11 @@ export interface TradeDeskResponse {
       | 'bb_squeeze_bounce'
       | 'wyckoff_spring'
       | 'downtrend_vol_reversal'
-      | 'steady_staircase_vol';
+      | 'steady_staircase_vol'
+      | 'support_shelf_ignition'
+      | 'avwap_swing_reclaim'
+      | 'breakout_quiet_retest'
+      | 'stage2_tier2_breakout';
     algoName: string;
     triggerDate: string;
     sessionsAgo: number;

@@ -7,7 +7,11 @@ export type ProvenAlgoId =
   | 'bb_squeeze_bounce'
   | 'wyckoff_spring'
   | 'downtrend_vol_reversal'
-  | 'steady_staircase_vol';
+  | 'steady_staircase_vol'
+  | 'support_shelf_ignition'
+  | 'avwap_swing_reclaim'
+  | 'breakout_quiet_retest'
+  | 'stage2_tier2_breakout';
 
 export interface ProvenAlgoSignal {
   algoId: ProvenAlgoId;
@@ -21,6 +25,12 @@ export interface ProvenAlgoSignal {
   bbPctB: number | null;
   ema20DistPct: number | null;
   springLow: number | null;
+  anchoredVwap?: number | null;
+  supportShelfPrice?: number | null;
+  baseStage?: number | null;
+  baseStageLabel?: string | null;
+  rsLineNewHigh?: boolean;
+  smartTrailPlan?: string | null;
 }
 
 export interface AlgoVariantStat {
@@ -41,7 +51,11 @@ export interface ProvenAlgoBacktestStat {
     | 'Volatility Squeeze'
     | 'Liquidity Sweep'
     | 'Reversal Breakout'
-    | 'Steady Climb';
+    | 'Steady Climb'
+    | 'Support Breakout'
+    | 'AVWAP Reclaim'
+    | 'Retest Continuation'
+    | 'Stage-2 Trend';
   ruleSummary: string;
   sessionsAnalyzed: number;
   trades: number;
@@ -144,6 +158,34 @@ const ALGO_META: Record<
     edgeType: 'Steady Climb',
     ruleSummary: '3–5 consecutive controlled +0.4% to +3.3% green days (<=8.5% total) above rising EMA20 with volume.',
     targetNote: '+10.5% to +18% continuation climb',
+  },
+  support_shelf_ignition: {
+    name: 'Support Shelf + Vol Ignition',
+    author: 'Institutional Demand Zone',
+    edgeType: 'Support Breakout',
+    ruleSummary: '2+ prior swing-low touches (±1.8%) over 25–55D, volume dry-up at shelf, then >=1.55x RVOL launch closing top 38%.',
+    targetNote: '50% @ +12%–14%, trail 50% below EMA20 / shelf',
+  },
+  avwap_swing_reclaim: {
+    name: '60D Peak AVWAP Reclaim',
+    author: 'Brian Shannon (Anchored VWAP)',
+    edgeType: 'AVWAP Reclaim',
+    ruleSummary: 'Reclaims real volume-weighted average price anchored from 20–60D peak on >=1.45x RVOL (trapped sellers cleared).',
+    targetNote: '50% @ +13%, trail 50% below AVWAP / EMA20',
+  },
+  breakout_quiet_retest: {
+    name: 'Support-Flip Quiet Retest',
+    author: 'Stage-2 Throwback Entry',
+    edgeType: 'Retest Continuation',
+    ruleSummary: 'Broke 20D resistance on >=1.4x vol (3–12D ago), pulled back quietly (<0.8x vol) into flipped support, green reclaim.',
+    targetNote: 'Tight 2.8–5.2% SL · 50% @ +12%, trail runner',
+  },
+  stage2_tier2_breakout: {
+    name: 'Stage-2 / Tier-2 Base Breakout',
+    author: 'Weinstein / Minervini VCP',
+    edgeType: 'Stage-2 Trend',
+    ruleSummary: 'Base 1–3 tight coil (<=16% range) above rising SMA50 on >=1.45x RVOL + RS-Line lead (penalizes late Base 4+).',
+    targetNote: '50% @ +15%, trail 50% below EMA20 (+25–40% runners)',
   },
 };
 
@@ -248,8 +290,267 @@ export function computeUpDownVolRatioAt(bars: OhlcBar[], endIdx: number, window 
   return upVol / downVol;
 }
 
+export interface AnchoredVwapResult {
+  avwap: number;
+  anchorIdx: number;
+  anchorDate: string;
+  anchorHigh: number;
+}
+
 /**
- * Evaluates all 4 world-proven high-win-rate algorithms on bar `idx` using STRICTLY causal data (0..idx).
+ * True Volume-Weighted Average Price anchored from the major swing high
+ * in [endIdx - maxLookback .. endIdx - minLookback]. Strictly causal.
+ */
+export function computeAnchoredVwapFromPeak(
+  bars: OhlcBar[],
+  endIdx: number,
+  minLookback = 12,
+  maxLookback = 60
+): AnchoredVwapResult | null {
+  if (endIdx < minLookback + 2) return null;
+  const start = Math.max(0, endIdx - maxLookback);
+  const stop = endIdx - minLookback;
+  if (stop < start) return null;
+
+  let peakIdx = start;
+  let peakHigh = -Infinity;
+  for (let j = start; j <= stop; j++) {
+    const h = bars[j].high > 0 ? bars[j].high : bars[j].close;
+    if (h > peakHigh) {
+      peakHigh = h;
+      peakIdx = j;
+    }
+  }
+  if (!Number.isFinite(peakHigh) || peakHigh <= 0) return null;
+
+  let pv = 0;
+  let volSum = 0;
+  for (let j = peakIdx; j <= endIdx; j++) {
+    const b = bars[j];
+    const h = b.high > 0 ? b.high : b.close;
+    const l = b.low > 0 ? b.low : b.close;
+    const typical = (h + l + b.close) / 3;
+    const v = Math.max(0, b.volume || 0);
+    if (typical > 0 && v > 0) {
+      pv += typical * v;
+      volSum += v;
+    }
+  }
+  if (volSum <= 0) return null;
+
+  return {
+    avwap: pv / volSum,
+    anchorIdx: peakIdx,
+    anchorDate: bars[peakIdx].date,
+    anchorHigh: peakHigh,
+  };
+}
+
+export interface SupportShelfResult {
+  shelfPrice: number;
+  touches: number;
+  touchIndices: number[];
+  dryUpVolRatio: number | null;
+}
+
+/**
+ * Detects a multi-touch horizontal support shelf (2+ separated swing lows within ±1.8%)
+ * over the prior lookback sessions, plus recent volume dry-up ratio vs 20D avg.
+ */
+export function detectMultiTouchSupportShelf(
+  bars: OhlcBar[],
+  endIdx: number,
+  lookback = 55
+): SupportShelfResult | null {
+  if (endIdx < 20) return null;
+  const start = Math.max(1, endIdx - lookback);
+  const endSearch = endIdx - 2;
+
+  // Identify local swing-low candidates (low <= neighbor lows)
+  const pivots: Array<{ idx: number; low: number }> = [];
+  for (let j = start; j <= endSearch; j++) {
+    const jl = bars[j].low > 0 ? bars[j].low : bars[j].close;
+    const prevL = bars[j - 1].low > 0 ? bars[j - 1].low : bars[j - 1].close;
+    const nextL = bars[j + 1].low > 0 ? bars[j + 1].low : bars[j + 1].close;
+    if (jl > 0 && jl <= prevL * 1.002 && jl <= nextL * 1.002) {
+      pivots.push({ idx: j, low: jl });
+    }
+  }
+  if (pivots.length < 2) return null;
+
+  // Find the strongest multi-touch cluster (>= 3 bars apart, within ±1.8%), favoring true lower-range support shelves
+  let rangeLow = Infinity;
+  let rangeHigh = 0;
+  for (let j = start; j <= endSearch; j++) {
+    const jl = bars[j].low > 0 ? bars[j].low : bars[j].close;
+    const jh = bars[j].high > 0 ? bars[j].high : bars[j].close;
+    if (jl > 0 && jl < rangeLow) rangeLow = jl;
+    if (jh > rangeHigh) rangeHigh = jh;
+  }
+  const rangeSpan = Math.max(1e-6, rangeHigh - rangeLow);
+
+  let bestCluster: Array<{ idx: number; low: number }> = [];
+  let bestClusterScore = -Infinity;
+  for (const seed of pivots) {
+    const cluster: Array<{ idx: number; low: number }> = [];
+    for (const cand of pivots) {
+      if (Math.abs(cand.low - seed.low) / seed.low <= 0.018) {
+        if (cluster.every((c) => Math.abs(c.idx - cand.idx) >= 3)) {
+          cluster.push(cand);
+        }
+      }
+    }
+    if (cluster.length < 2) continue;
+    const meanLow = cluster.reduce((s, c) => s + c.low, 0) / cluster.length;
+    const posInRange = (meanLow - rangeLow) / rangeSpan; // 0 = exact floor, 1 = ceiling
+    // Strong bonus for true lower-range demand shelves over arbitrary mid-range chop
+    const score = Math.min(cluster.length, 4) * 10 + (1 - Math.min(1, posInRange)) * 28;
+    if (score > bestClusterScore) {
+      bestClusterScore = score;
+      bestCluster = cluster;
+    }
+  }
+  if (bestCluster.length < 2) return null;
+
+  const shelfPrice = bestCluster.reduce((s, c) => s + c.low, 0) / bestCluster.length;
+
+  // Check volume dry-up over the 3-5 sessions immediately preceding today
+  let avgVol20 = 0;
+  const vStart = Math.max(0, endIdx - 20);
+  const vLen = Math.max(1, endIdx - vStart);
+  for (let j = vStart; j < endIdx; j++) avgVol20 += Math.max(0, bars[j].volume || 0);
+  avgVol20 /= vLen;
+
+  let dryUpVolRatio: number | null = null;
+  if (avgVol20 > 0) {
+    let minVol3 = Infinity;
+    let sum3 = 0;
+    let cnt3 = 0;
+    for (let j = Math.max(0, endIdx - 5); j < endIdx; j++) {
+      const v = Math.max(0, bars[j].volume || 0);
+      if (v > 0 && v < minVol3) minVol3 = v;
+      if (j >= endIdx - 3) {
+        sum3 += v;
+        cnt3 += 1;
+      }
+    }
+    const avg3 = cnt3 > 0 ? sum3 / cnt3 : avgVol20;
+    dryUpVolRatio = Math.min(avg3 / avgVol20, Number.isFinite(minVol3) ? minVol3 / avgVol20 : 1);
+  }
+
+  return {
+    shelfPrice,
+    touches: bestCluster.length,
+    touchIndices: bestCluster.map((c) => c.idx),
+    dryUpVolRatio: dryUpVolRatio !== null ? round2(dryUpVolRatio) : null,
+  };
+}
+
+export interface BaseStageEstimate {
+  baseCount: number;
+  stageLabel: 'Base 1 (Fresh)' | 'Base 2 (Prime)' | 'Base 3 (Mature)' | 'Base 4+ (Late)';
+  isLateStage: boolean;
+  baseRangePct: number | null;
+}
+
+/**
+ * Counts prior distinct consolidation steps / breakouts inside the up-leg
+ * so Stage-2 entries prefer Base 1-2 and penalize late-stage Base 4+ exhaustion.
+ */
+export function estimateBaseStage(bars: OhlcBar[], endIdx: number): BaseStageEstimate {
+  const lookbackStart = Math.max(0, endIdx - 120);
+  // Step through non-overlapping 12-bar windows looking for >10% step-up legs after tight pauses
+  let completedBases = 0;
+  let lastLegAnchor = bars[lookbackStart]?.close || 0;
+  for (let j = lookbackStart + 12; j < endIdx - 6; j += 10) {
+    const winStart = Math.max(lookbackStart, j - 10);
+    let winHigh = 0;
+    let winLow = Infinity;
+    for (let k = winStart; k <= j; k++) {
+      const h = bars[k].high > 0 ? bars[k].high : bars[k].close;
+      const l = bars[k].low > 0 ? bars[k].low : bars[k].close;
+      if (h > winHigh) winHigh = h;
+      if (l > 0 && l < winLow) winLow = l;
+    }
+    const rangePct = winLow > 0 && Number.isFinite(winLow) ? ((winHigh - winLow) / winLow) * 100 : 99;
+    const startClose = bars[winStart]?.close || 0;
+    const closeJ = bars[j].close;
+    const netDriftPct = startClose > 0 ? Math.abs(((closeJ - startClose) / startClose) * 100) : 99;
+    // Count only genuine horizontal consolidation pauses (tight range + low net drift), not straight trend ramps
+    if (rangePct <= 15 && netDriftPct <= 6.5 && lastLegAnchor > 0 && closeJ >= lastLegAnchor * 1.1) {
+      completedBases += 1;
+      lastLegAnchor = closeJ;
+    }
+  }
+
+  // Current base box range over prior 15 sessions (excluding today's breakout bar)
+  const bStart = Math.max(0, endIdx - 15);
+  let curHigh = 0;
+  let curLow = Infinity;
+  for (let j = bStart; j < endIdx; j++) {
+    const h = bars[j].high > 0 ? bars[j].high : bars[j].close;
+    const l = bars[j].low > 0 ? bars[j].low : bars[j].close;
+    if (h > curHigh) curHigh = h;
+    if (l > 0 && l < curLow) curLow = l;
+  }
+  const baseRangePct =
+    curLow > 0 && Number.isFinite(curLow) ? round1(((curHigh - curLow) / curLow) * 100) : null;
+
+  const baseCount = Math.min(4, completedBases + 1);
+  const stageLabel: BaseStageEstimate['stageLabel'] =
+    baseCount === 1
+      ? 'Base 1 (Fresh)'
+      : baseCount === 2
+        ? 'Base 2 (Prime)'
+        : baseCount === 3
+          ? 'Base 3 (Mature)'
+          : 'Base 4+ (Late)';
+
+  return {
+    baseCount,
+    stageLabel,
+    isLateStage: baseCount >= 4,
+    baseRangePct,
+  };
+}
+
+/**
+ * Checks whether the stock's Relative Strength line (vs equal-weight market curve)
+ * reached a new 20D high before or at bar `endIdx`.
+ */
+export function checkRsLineLead(
+  bars: OhlcBar[],
+  endIdx: number,
+  marketClosesByDate?: Map<string, number>
+): { rsLineNewHigh: boolean; rs20dDeltaPct: number | null } {
+  if (endIdx < 20) return { rsLineNewHigh: false, rs20dDeltaPct: null };
+  const start = endIdx - 20;
+  if (!marketClosesByDate || marketClosesByDate.size < 10) {
+    // Fallback without market curve: never fabricate RS lead
+    return { rsLineNewHigh: false, rs20dDeltaPct: null };
+  }
+
+  const ratios: number[] = [];
+  for (let j = start; j <= endIdx; j++) {
+    const mkt = marketClosesByDate.get(bars[j].date);
+    if (mkt && mkt > 0 && bars[j].close > 0) {
+      ratios.push(bars[j].close / mkt);
+    }
+  }
+  if (ratios.length < 10) return { rsLineNewHigh: false, rs20dDeltaPct: null };
+
+  const cur = ratios[ratios.length - 1];
+  const first = ratios[0];
+  const priorMax = Math.max(...ratios.slice(0, -1));
+  return {
+    rsLineNewHigh: cur >= priorMax * 0.999,
+    rs20dDeltaPct: first > 0 ? round1(((cur - first) / first) * 100) : null,
+  };
+}
+
+/**
+ * Evaluates all world-proven high-win-rate + Support Breakout + Stage-2 Trend algorithms
+ * on bar `idx` using STRICTLY causal data (0..idx).
  */
 export function evaluateProvenAlgosAt(params: {
   bars: OhlcBar[];
@@ -257,8 +558,9 @@ export function evaluateProvenAlgosAt(params: {
   ema20Series: Array<number | null>;
   idx: number;
   minAvgTurnCr?: number;
+  marketClosesByDate?: Map<string, number>;
 }): ProvenAlgoSignal[] {
-  const { bars, closes, ema20Series, idx } = params;
+  const { bars, closes, ema20Series, idx, marketClosesByDate } = params;
   const minAvgTurnCr = params.minAvgTurnCr ?? 0.2;
   if (idx < 25 || idx >= bars.length) return [];
 
@@ -614,6 +916,258 @@ export function evaluateProvenAlgosAt(params: {
     }
   }
 
+  // 7) Support Shelf + Volume Dry-Up Ignition (multi-touch horizontal support launch)
+  const shelf = detectMultiTouchSupportShelf(bars, idx, 55);
+  if (shelf && shelf.touches >= 2) {
+    const testedShelf =
+      low <= shelf.shelfPrice * 1.03 &&
+      (low >= shelf.shelfPrice * 0.96 || bar.close >= shelf.shelfPrice);
+    const heldRecentClose = prevBar.low <= shelf.shelfPrice * 1.045 || testedShelf;
+    const volDriedUp = shelf.dryUpVolRatio !== null && shelf.dryUpVolRatio <= 0.72;
+    if (
+      heldRecentClose &&
+      bar.close > shelf.shelfPrice * 1.003 &&
+      chgPct >= 1.2 &&
+      chgPct <= 7.0 &&
+      rvol >= 1.55 &&
+      closePosPct >= 62 &&
+      (udv20 === null || udv20 >= 1.05) &&
+      (volDriedUp || rvol >= 1.85)
+    ) {
+      const stopPct = clamp(((bar.close - shelf.shelfPrice * 0.985) / bar.close) * 100, 3.0, 6.0);
+      const score = clamp(
+        Math.round(
+          64 +
+            Math.min(10, (shelf.touches - 1) * 5) +
+            (volDriedUp ? 8 : 0) +
+            Math.min(10, (rvol - 1.3) * 8) +
+            (closePosPct >= 75 ? 6 : 2)
+        ),
+        0,
+        98
+      );
+      signals.push({
+        algoId: 'support_shelf_ignition',
+        score,
+        triggerReason: `${shelf.touches}-touch support shelf (Rs ${round1(shelf.shelfPrice)})${volDriedUp ? ` + vol dry-up (${shelf.dryUpVolRatio}x)` : ''} launched on ${rvol.toFixed(2)}x RVOL (${Math.round(closePosPct)}% close)`,
+        targetPctGross: 14.0,
+        stopPctGross: round1(stopPct),
+        maxHoldSessions: 18,
+        rsi2: rsi2 !== null ? round1(rsi2) : null,
+        bbWidthPct: bb ? round1(bb.widthPct) : null,
+        bbPctB: bb ? round2(bb.pctB) : null,
+        ema20DistPct: ema20DistPct !== null ? round1(ema20DistPct) : null,
+        springLow: round1(shelf.shelfPrice),
+        supportShelfPrice: round1(shelf.shelfPrice),
+        smartTrailPlan: 'Sell 50% @ +12–14%, trail 50% below EMA20 / support shelf',
+      });
+    }
+  }
+
+  // 8) 60D Peak Anchored VWAP Reclaim (trapped sellers from prior high cleared)
+  const peakAvwap = computeAnchoredVwapFromPeak(bars, idx, 12, 60);
+  if (peakAvwap && peakAvwap.avwap > 0) {
+    let wasBelowAvwap = false;
+    for (let j = Math.max(0, idx - 5); j < idx; j++) {
+      if (bars[j].close <= peakAvwap.avwap * 1.008) {
+        wasBelowAvwap = true;
+        break;
+      }
+    }
+    const reclaimedAvwap =
+      wasBelowAvwap &&
+      prevBar.close <= peakAvwap.avwap * 1.01 &&
+      bar.close > peakAvwap.avwap * 1.002;
+    if (
+      reclaimedAvwap &&
+      chgPct >= 0.8 &&
+      chgPct <= 7.0 &&
+      rvol >= 1.45 &&
+      closePosPct >= 60 &&
+      (ema20 === null || bar.close >= ema20 * 0.995)
+    ) {
+      const stopPct = clamp(((bar.close - peakAvwap.avwap * 0.97) / bar.close) * 100, 3.0, 6.0);
+      const score = clamp(
+        Math.round(
+          63 +
+            Math.min(12, (rvol - 1.2) * 10) +
+            (closePosPct >= 75 ? 8 : 3) +
+            (ema20 !== null && bar.close >= ema20 ? 6 : 0) +
+            ((udv20 ?? 1) >= 1.15 ? 6 : 0)
+        ),
+        0,
+        98
+      );
+      signals.push({
+        algoId: 'avwap_swing_reclaim',
+        score,
+        triggerReason: `Reclaimed peak AVWAP (Rs ${round1(peakAvwap.avwap)} anchored ${peakAvwap.anchorDate}) on ${rvol.toFixed(2)}x RVOL — trapped sellers cleared`,
+        targetPctGross: 13.0,
+        stopPctGross: round1(stopPct),
+        maxHoldSessions: 18,
+        rsi2: rsi2 !== null ? round1(rsi2) : null,
+        bbWidthPct: bb ? round1(bb.widthPct) : null,
+        bbPctB: bb ? round2(bb.pctB) : null,
+        ema20DistPct: ema20DistPct !== null ? round1(ema20DistPct) : null,
+        springLow: round1(peakAvwap.avwap),
+        anchoredVwap: round1(peakAvwap.avwap),
+        smartTrailPlan: 'Sell 50% @ +13%, trail 50% below AVWAP / EMA20',
+      });
+    }
+  }
+
+  // 9) Breakout -> Quiet Retest ("Support-Flip Throwback Entry")
+  if (idx >= 26) {
+    let boIdx = -1;
+    let boLevel = 0;
+    const minBo = Math.max(20, idx - 12);
+    const maxBo = idx - 3;
+    for (let k = maxBo; k >= minBo; k--) {
+      let priorRes = 0;
+      for (let j = Math.max(0, k - 20); j < k; j++) {
+        const jh = bars[j].high > 0 ? bars[j].high : bars[j].close;
+        if (jh > priorRes) priorRes = jh;
+      }
+      let avgV = 0;
+      const vStart = Math.max(0, k - 20);
+      for (let j = vStart; j < k; j++) avgV += Math.max(0, bars[j].volume || 0);
+      avgV /= Math.max(1, k - vStart);
+      const boRvol = avgV > 0 ? bars[k].volume / avgV : 1;
+      if (priorRes > 0 && bars[k].close > priorRes * 1.005 && boRvol >= 1.4) {
+        boIdx = k;
+        boLevel = priorRes;
+        break;
+      }
+    }
+    if (boIdx >= 0 && boLevel > 0) {
+      let pbVolSum = 0;
+      let pbCount = 0;
+      let pulledIntoZone = false;
+      for (let j = boIdx + 1; j < idx; j++) {
+        pbVolSum += Math.max(0, bars[j].volume || 0);
+        pbCount += 1;
+        const jl = bars[j].low > 0 ? bars[j].low : bars[j].close;
+        if (jl <= boLevel * 1.025 && jl >= boLevel * 0.965) pulledIntoZone = true;
+      }
+      const avgPbVol = pbCount > 0 ? pbVolSum / pbCount : avgVol20;
+      const pbVolRatio = avgVol20 > 0 ? avgPbVol / avgVol20 : 1;
+      const greenReclaim =
+        chgPct >= 0.4 &&
+        chgPct <= 5.5 &&
+        (bar.open <= 0 || bar.close >= bar.open) &&
+        closePosPct >= 58 &&
+        bar.close >= boLevel * 0.995 &&
+        low <= boLevel * 1.032;
+
+      if (pulledIntoZone && pbVolRatio <= 0.85 && greenReclaim) {
+        const stopPct = clamp(((bar.close - boLevel * 0.97) / bar.close) * 100, 2.8, 5.2);
+        const score = clamp(
+          Math.round(
+            68 +
+              (pbVolRatio <= 0.65 ? 10 : 5) +
+              (closePosPct >= 72 ? 8 : 3) +
+              (rvol >= 1.2 ? 6 : 2) +
+              ((udv20 ?? 1) >= 1.15 ? 4 : 0)
+          ),
+          0,
+          98
+        );
+        signals.push({
+          algoId: 'breakout_quiet_retest',
+          score,
+          triggerReason: `Support-flip retest of Rs ${round1(boLevel)} (${idx - boIdx}D post-breakout, pullback vol ${pbVolRatio.toFixed(2)}x) holding green (${Math.round(closePosPct)}% close)`,
+          targetPctGross: 12.0,
+          stopPctGross: round1(stopPct),
+          maxHoldSessions: 16,
+          rsi2: rsi2 !== null ? round1(rsi2) : null,
+          bbWidthPct: bb ? round1(bb.widthPct) : null,
+          bbPctB: bb ? round2(bb.pctB) : null,
+          ema20DistPct: ema20DistPct !== null ? round1(ema20DistPct) : null,
+          springLow: round1(boLevel),
+          supportShelfPrice: round1(boLevel),
+          smartTrailPlan: 'Tight SL below flipped support · 50% @ +12%, trail 50% EMA20',
+        });
+      }
+    }
+  }
+
+  // 10) Stage-2 / Tier-2 Base Breakout (Base 1-3 tight coil + RS-Line Lead, penalizes Base 4+)
+  if (idx >= 52 && sma50 !== null && ema20 !== null) {
+    let low60 = Infinity;
+    const lStart = Math.max(0, idx - 60);
+    for (let j = lStart; j < idx; j++) {
+      const jl = bars[j].low > 0 ? bars[j].low : bars[j].close;
+      if (jl > 0 && jl < low60) low60 = jl;
+    }
+    const aboveLow60Pct = Number.isFinite(low60) && low60 > 0 ? ((bar.close - low60) / low60) * 100 : 0;
+    const distSma50Pct = ((bar.close - sma50) / sma50) * 100;
+
+    let baseHigh15 = 0;
+    let baseLow15 = Infinity;
+    for (let j = Math.max(0, idx - 15); j < idx; j++) {
+      const jh = bars[j].high > 0 ? bars[j].high : bars[j].close;
+      const jl = bars[j].low > 0 ? bars[j].low : bars[j].close;
+      if (jh > baseHigh15) baseHigh15 = jh;
+      if (jl > 0 && jl < baseLow15) baseLow15 = jl;
+    }
+    const baseBoxPct =
+      Number.isFinite(baseLow15) && baseLow15 > 0 ? ((baseHigh15 - baseLow15) / baseLow15) * 100 : 99;
+    const baseStage = estimateBaseStage(bars, idx);
+    const rsLead = checkRsLineLead(bars, idx, marketClosesByDate);
+
+    const stage2Structure =
+      bar.close > sma50 &&
+      sma50Rising &&
+      ema20 >= sma50 * 0.99 &&
+      aboveLow60Pct >= 14 &&
+      distSma50Pct <= 28;
+    const tightBreakout =
+      baseBoxPct <= 16.5 &&
+      baseHigh15 > 0 &&
+      bar.close > baseHigh15 * 1.001 &&
+      rvol >= 1.45 &&
+      chgPct >= 1.0 &&
+      chgPct <= 7.5 &&
+      closePosPct >= 62;
+
+    if (stage2Structure && tightBreakout && !baseStage.isLateStage) {
+      const stopPct = clamp(
+        Number.isFinite(baseLow15) && baseLow15 > 0 ? ((bar.close - baseLow15 * 0.99) / bar.close) * 100 : 6.0,
+        3.5,
+        7.0
+      );
+      const score = clamp(
+        Math.round(
+          64 +
+            (baseStage.baseCount <= 2 ? 10 : 4) +
+            (baseBoxPct <= 10 ? 7 : 3) +
+            Math.min(10, (rvol - 1.2) * 8) +
+            (rsLead.rsLineNewHigh ? 8 : 0) +
+            ((udv20 ?? 1) >= 1.2 ? 4 : 0)
+        ),
+        0,
+        98
+      );
+      signals.push({
+        algoId: 'stage2_tier2_breakout',
+        score,
+        triggerReason: `${baseStage.stageLabel} breakout above Rs ${round1(baseHigh15)} (${round1(baseBoxPct)}% tight box) on ${rvol.toFixed(2)}x RVOL${rsLead.rsLineNewHigh ? ' · RS Line NEW HIGH' : ''}`,
+        targetPctGross: 15.0,
+        stopPctGross: round1(stopPct),
+        maxHoldSessions: 25,
+        rsi2: rsi2 !== null ? round1(rsi2) : null,
+        bbWidthPct: bb ? round1(bb.widthPct) : null,
+        bbPctB: bb ? round2(bb.pctB) : null,
+        ema20DistPct: ema20DistPct !== null ? round1(ema20DistPct) : null,
+        springLow: Number.isFinite(baseLow15) ? round1(baseLow15) : null,
+        baseStage: baseStage.baseCount,
+        baseStageLabel: baseStage.stageLabel,
+        rsLineNewHigh: rsLead.rsLineNewHigh,
+        smartTrailPlan: 'Sell 50% @ +15%, trail 50% below EMA20 / rising swing low (+25–40% runners)',
+      });
+    }
+  }
+
   return signals;
 }
 
@@ -714,51 +1268,29 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
     }
   }
 
-  const acc: Record<ProvenAlgoId, Bucket> = {
-    connors_rsi2: makeBucket(),
-    avwap_pullback: makeBucket(),
-    bb_squeeze_bounce: makeBucket(),
-    wyckoff_spring: makeBucket(),
-    downtrend_vol_reversal: makeBucket(),
-    steady_staircase_vol: makeBucket(),
-  };
-  const accRatchet: Record<ProvenAlgoId, Bucket> = {
-    connors_rsi2: makeBucket(),
-    avwap_pullback: makeBucket(),
-    bb_squeeze_bounce: makeBucket(),
-    wyckoff_spring: makeBucket(),
-    downtrend_vol_reversal: makeBucket(),
-    steady_staircase_vol: makeBucket(),
-  };
-  const accRegimeRatchet: Record<ProvenAlgoId, Bucket> = {
-    connors_rsi2: makeBucket(),
-    avwap_pullback: makeBucket(),
-    bb_squeeze_bounce: makeBucket(),
-    wyckoff_spring: makeBucket(),
-    downtrend_vol_reversal: makeBucket(),
-    steady_staircase_vol: makeBucket(),
-  };
-  const accTightRs: Record<ProvenAlgoId, Bucket> = {
-    connors_rsi2: makeBucket(),
-    avwap_pullback: makeBucket(),
-    bb_squeeze_bounce: makeBucket(),
-    wyckoff_spring: makeBucket(),
-    downtrend_vol_reversal: makeBucket(),
-    steady_staircase_vol: makeBucket(),
-  };
+  const makeAlgoRecord = <T,>(fn: () => T): Record<ProvenAlgoId, T> => ({
+    connors_rsi2: fn(),
+    avwap_pullback: fn(),
+    bb_squeeze_bounce: fn(),
+    wyckoff_spring: fn(),
+    downtrend_vol_reversal: fn(),
+    steady_staircase_vol: fn(),
+    support_shelf_ignition: fn(),
+    avwap_swing_reclaim: fn(),
+    breakout_quiet_retest: fn(),
+    stage2_tier2_breakout: fn(),
+  });
+
+  const acc = makeAlgoRecord<Bucket>(makeBucket);
+  const accRatchet = makeAlgoRecord<Bucket>(makeBucket);
+  const accRegimeRatchet = makeAlgoRecord<Bucket>(makeBucket);
+  const accTightRs = makeAlgoRecord<Bucket>(makeBucket);
 
   for (const bars of seriesBySymbol.values()) {
     if (bars.length < 40) continue;
     const closes = bars.map((b) => b.close);
     const ema20Series = computeEmaSeries(closes, 20);
-    const cooldown: Record<ProvenAlgoId, number> = {
-      connors_rsi2: -99,
-      avwap_pullback: -99,
-      bb_squeeze_bounce: -99,
-      wyckoff_spring: -99,
-      downtrend_vol_reversal: -99,
-      steady_staircase_vol: -99,
-    };
+    const cooldown = makeAlgoRecord<number>(() => -99);
 
     // Leave >= 2 forward sessions for realistic exit evaluation
     for (let i = 28; i < bars.length - 2; i++) {
@@ -892,6 +1424,10 @@ export function getCachedHighWinAlgosBacktest(marketStore: MarketStore): ProvenA
   }
 
   const order: ProvenAlgoId[] = [
+    'stage2_tier2_breakout',
+    'support_shelf_ignition',
+    'avwap_swing_reclaim',
+    'breakout_quiet_retest',
     'steady_staircase_vol',
     'downtrend_vol_reversal',
     'connors_rsi2',
@@ -968,6 +1504,10 @@ export function getRecentBreakoutRetestWatch(
 
   const latestDate = dates[dates.length - 1];
   const watchAlgos = new Set<ProvenAlgoId>([
+    'stage2_tier2_breakout',
+    'support_shelf_ignition',
+    'avwap_swing_reclaim',
+    'breakout_quiet_retest',
     'downtrend_vol_reversal',
     'steady_staircase_vol',
     'wyckoff_spring',

@@ -1528,6 +1528,33 @@ export function buildTradeDeskRecommendations(params: {
     unifiedBundle.marketPulse = null;
   }
 
+  // Build equal-weight market curve (date -> cumulative index base 100) for RS-Line lead detection
+  const marketClosesByDate = new Map<string, number>();
+  try {
+    const rsDates = params.marketStore
+      .getDates()
+      .filter((d) => (!isLiveActive && resolvedEodDate ? d <= resolvedEodDate : true))
+      .slice(-65);
+    let eqIdx = 100;
+    for (const d of rsDates) {
+      const rows = params.marketStore.getDayPrices(d, true);
+      let chgSum = 0;
+      let cnt = 0;
+      for (const r of rows) {
+        if (r.prev_close > 0 && r.close > 0) {
+          chgSum += ((r.close - r.prev_close) / r.prev_close) * 100;
+          cnt += 1;
+        }
+      }
+      if (cnt > 0) {
+        eqIdx *= 1 + chgSum / cnt / 100;
+        marketClosesByDate.set(d, eqIdx);
+      }
+    }
+  } catch {
+    // non-fatal — RS-line lead falls back to false honestly
+  }
+
   let phase5Cache: Map<string, Phase5IntelSummary>;
   if (params.phase5Archive) {
     const now = Date.now();
@@ -1953,6 +1980,7 @@ export function buildTradeDeskRecommendations(params: {
           ema20Series: ema20Arr,
           idx: ohlcBars.length - 1,
           minAvgTurnCr: 0.15,
+          marketClosesByDate,
         });
         if (pSigs.length > 0) provenAlgosBySym.set(s.symbol, pSigs);
       }
@@ -5173,7 +5201,11 @@ export function buildTradeDeskRecommendations(params: {
         const target2 = roundToNepseTick(Math.max(c.plan.target2, entry * (1 + t2GrossPct / 100)));
         const riskPerShare = Math.max(entry * 0.025, entry - stopLoss);
         const netRr = round2(((target1 - entry) * 0.9915) / Math.max(1, riskPerShare * 1.0085));
-        const nextReasons = [sig.triggerReason, ...c.reasons.filter((r) => r !== sig.triggerReason)].slice(0, 6);
+        const nextReasons = [
+          sig.triggerReason,
+          ...(sig.smartTrailPlan ? [`Exit Plan: ${sig.smartTrailPlan}`] : []),
+          ...c.reasons.filter((r) => r !== sig.triggerReason),
+        ].slice(0, 6);
         return {
           ...c,
           setupLabel: `${tagLabel} (Score ${sig.score} · +${sig.targetPctGross.toFixed(1)}% T1)`,
@@ -5224,6 +5256,30 @@ export function buildTradeDeskRecommendations(params: {
     'steady_staircase_vol',
     '5–14 Sessions (Steady Climb)',
     'Steady Climb + Vol',
+    true
+  );
+  const supportShelfIgnitionTop5 = buildProvenAlgoTop5(
+    'support_shelf_ignition',
+    '6–18 Sessions (Support Launch)',
+    'Support Shelf + Vol',
+    true
+  );
+  const avwapSwingReclaimTop5 = buildProvenAlgoTop5(
+    'avwap_swing_reclaim',
+    '6–18 Sessions (AVWAP Reclaim)',
+    'Peak AVWAP Reclaim',
+    true
+  );
+  const breakoutQuietRetestTop5 = buildProvenAlgoTop5(
+    'breakout_quiet_retest',
+    '6–16 Sessions (Quiet Retest)',
+    'Support-Flip Retest',
+    true
+  );
+  const stage2Tier2BreakoutTop5 = buildProvenAlgoTop5(
+    'stage2_tier2_breakout',
+    '10–25 Sessions (Stage-2 Runner)',
+    'Stage-2 Base Breakout',
     true
   );
   const highWinAlgosReport = getCachedHighWinAlgosBacktest(params.marketStore);
@@ -6325,6 +6381,10 @@ export function buildTradeDeskRecommendations(params: {
     wyckoffSpringTop5,
     downtrendVolReversalTop5,
     steadyStaircaseTop5,
+    supportShelfIgnitionTop5,
+    avwapSwingReclaimTop5,
+    breakoutQuietRetestTop5,
+    stage2Tier2BreakoutTop5,
     highWinAlgosReport,
     recentRetestWatch,
     winRateBoostSummary,

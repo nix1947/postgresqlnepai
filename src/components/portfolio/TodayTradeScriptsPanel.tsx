@@ -175,6 +175,10 @@ type HighWinFocusTabId =
   | 'wyckoff_spring'
   | 'downtrend_vol_reversal'
   | 'steady_staircase_vol'
+  | 'support_shelf_ignition'
+  | 'avwap_swing_reclaim'
+  | 'breakout_quiet_retest'
+  | 'stage2_tier2_breakout'
   | 'support_line'
   | 'triple_lock'
   | 'sniper_5'
@@ -255,6 +259,34 @@ const HIGH_WIN_TAB_HELP: Record<
       'Avoids 1-day fake spikes by requiring 2–5 consecutive controlled green days (+0.4% to +3.3% each, +1.5% to +11.5% cumulative) backed by expanding volume (>=1.15x baseline or >=1.20x RVOL + U/D Vol >=1.15).',
     entryRule: 'Enter near close or mild pullback after day 2–3 of the staircase; stop below the climb base.',
     idealFor: 'Quiet institutional accumulation climbs instead of volatile circuit pumps',
+  },
+  support_shelf_ignition: {
+    title: 'Support Shelf + Volume Dry-Up Ignition',
+    howItWorks:
+      'Finds real multi-touch horizontal support shelves (2+ separated swing lows within ±1.8% over 25–55D), checks volume dry-up near support, then triggers on >=1.55x RVOL launch closing top 38%.',
+    entryRule: 'Enter on green launch off support; sell 50% at +12–14%, trail 50% below EMA20 / support shelf.',
+    idealFor: 'Catching fresh trend starts right off institutional demand shelves',
+  },
+  avwap_swing_reclaim: {
+    title: '60D Peak Anchored VWAP Reclaim',
+    howItWorks:
+      'Computes the true volume-weighted average price anchored from the major 20–60D swing high and triggers when price reclaims it on >=1.45x RVOL — clearing trapped sellers.',
+    entryRule: 'Enter on high-volume close above peak AVWAP; sell 50% at +13%, trail 50% below AVWAP / EMA20.',
+    idealFor: 'Riding clean post-recovery trend ignition with clear cost basis support',
+  },
+  breakout_quiet_retest: {
+    title: 'Support-Flip Quiet Retest (Throwback)',
+    howItWorks:
+      'Avoids Day-1 breakout whipsaws: finds stocks that broke 20D resistance on >=1.4x vol (3–12D ago), pulled back quietly (<0.85x vol) into flipped support, and print a green reclaim candle.',
+    entryRule: 'Tight stop (2.8–5.2%) just below flipped support; sell 50% at +12%, trail 50% below EMA20.',
+    idealFor: 'High win-rate continuation entries with tight risk/reward',
+  },
+  stage2_tier2_breakout: {
+    title: 'Stage-2 / Tier-2 Base Breakout (VCP + RS Line)',
+    howItWorks:
+      'Finds Base 1–3 tight consolidation breakouts (<=16.5% box) above rising SMA50 on >=1.45x RVOL, boosts RS-Line new-high leaders, and blocks exhausted late-stage Base 4+ breakouts.',
+    entryRule: 'Sell 50% at +15% T1, trail remaining 50% below EMA20 / rising swing low to ride +25–40% runners.',
+    idealFor: 'Catching sustained institutional Stage-2 / Tier-2 uptrend leaders',
   },
   triple_lock: {
     title: 'Triple-Lock WinMax (+50% T1 Ratchet)',
@@ -720,6 +752,10 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
   const wyckoffSpringTop5 = data?.wyckoffSpringTop5 ?? [];
   const downtrendVolReversalTop5 = data?.downtrendVolReversalTop5 ?? [];
   const steadyStaircaseTop5 = data?.steadyStaircaseTop5 ?? [];
+  const supportShelfIgnitionTop5 = data?.supportShelfIgnitionTop5 ?? [];
+  const avwapSwingReclaimTop5 = data?.avwapSwingReclaimTop5 ?? [];
+  const breakoutQuietRetestTop5 = data?.breakoutQuietRetestTop5 ?? [];
+  const stage2Tier2BreakoutTop5 = data?.stage2Tier2BreakoutTop5 ?? [];
   const highWinAlgosReport = data?.highWinAlgosReport ?? [];
   const recentRetestWatch = data?.recentRetestWatch ?? [];
   const tripleLockTop5Breakouts = data?.tripleLockTop5Breakouts ?? [];
@@ -741,6 +777,10 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     else if (focusBreakoutFilter === 'wyckoff_spring') raw = wyckoffSpringTop5;
     else if (focusBreakoutFilter === 'downtrend_vol_reversal') raw = downtrendVolReversalTop5;
     else if (focusBreakoutFilter === 'steady_staircase_vol') raw = steadyStaircaseTop5;
+    else if (focusBreakoutFilter === 'support_shelf_ignition') raw = supportShelfIgnitionTop5;
+    else if (focusBreakoutFilter === 'avwap_swing_reclaim') raw = avwapSwingReclaimTop5;
+    else if (focusBreakoutFilter === 'breakout_quiet_retest') raw = breakoutQuietRetestTop5;
+    else if (focusBreakoutFilter === 'stage2_tier2_breakout') raw = stage2Tier2BreakoutTop5;
     else if (focusBreakoutFilter === 'triple_lock') raw = tripleLockTop5Breakouts;
     else if (focusBreakoutFilter === 'accum_explosive') {
       raw = preSurgeOnly
@@ -795,6 +835,10 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     wyckoffSpringTop5,
     downtrendVolReversalTop5,
     steadyStaircaseTop5,
+    supportShelfIgnitionTop5,
+    avwapSwingReclaimTop5,
+    breakoutQuietRetestTop5,
+    stage2Tier2BreakoutTop5,
     tripleLockTop5Breakouts,
     preSurgeOnly,
     min10PctOnly,
@@ -826,6 +870,10 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     const bySymbol = new Map<string, TradeDeskRecommendation>();
     const pools = [
       tripleLockTop5Breakouts,
+      stage2Tier2BreakoutTop5,
+      supportShelfIgnitionTop5,
+      avwapSwingReclaimTop5,
+      breakoutQuietRetestTop5,
       connorsRsi2Top5,
       avwapPullbackTop5,
       steadyStaircaseTop5,
@@ -860,6 +908,10 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     connorsRsi2Top5,
     avwapPullbackTop5,
     steadyStaircaseTop5,
+    supportShelfIgnitionTop5,
+    avwapSwingReclaimTop5,
+    breakoutQuietRetestTop5,
+    stage2Tier2BreakoutTop5,
     downtrendVolReversalTop5,
     bbSqueezeTop5,
     wyckoffSpringTop5,
@@ -933,6 +985,30 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
         count: steadyStaircaseTop5.length,
         activeClass: 'text-teal-700 dark:text-teal-400',
       },
+      support_shelf_ignition: {
+        id: 'support_shelf_ignition',
+        label: 'Support Shelf',
+        count: supportShelfIgnitionTop5.length,
+        activeClass: 'text-emerald-700 dark:text-emerald-400',
+      },
+      avwap_swing_reclaim: {
+        id: 'avwap_swing_reclaim',
+        label: 'AVWAP Reclaim',
+        count: avwapSwingReclaimTop5.length,
+        activeClass: 'text-indigo-700 dark:text-indigo-400',
+      },
+      breakout_quiet_retest: {
+        id: 'breakout_quiet_retest',
+        label: 'Quiet Retest',
+        count: breakoutQuietRetestTop5.length,
+        activeClass: 'text-sky-700 dark:text-sky-400',
+      },
+      stage2_tier2_breakout: {
+        id: 'stage2_tier2_breakout',
+        label: 'Stage-2 Base',
+        count: stage2Tier2BreakoutTop5.length,
+        activeClass: 'text-blue-700 dark:text-blue-400',
+      },
     };
 
     for (const stat of rankedHighWinAlgos) {
@@ -967,6 +1043,10 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
     wyckoffSpringTop5.length,
     downtrendVolReversalTop5.length,
     steadyStaircaseTop5.length,
+    supportShelfIgnitionTop5.length,
+    avwapSwingReclaimTop5.length,
+    breakoutQuietRetestTop5.length,
+    stage2Tier2BreakoutTop5.length,
   ]);
 
   const computeCardVerdict = (
@@ -1606,7 +1686,15 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                             ? downtrendVolReversalTop5.length
                             : stat.algoId === 'steady_staircase_vol'
                               ? steadyStaircaseTop5.length
-                              : wyckoffSpringTop5.length;
+                              : stat.algoId === 'support_shelf_ignition'
+                                ? supportShelfIgnitionTop5.length
+                                : stat.algoId === 'avwap_swing_reclaim'
+                                  ? avwapSwingReclaimTop5.length
+                                  : stat.algoId === 'breakout_quiet_retest'
+                                    ? breakoutQuietRetestTop5.length
+                                    : stat.algoId === 'stage2_tier2_breakout'
+                                      ? stage2Tier2BreakoutTop5.length
+                                      : wyckoffSpringTop5.length;
                   const active = focusBreakoutFilter === stat.algoId;
                   const rankLabel =
                     algoIdx === 0
@@ -1774,15 +1862,23 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                                   ? `Downtrend Reversal + Volume Breakout (${displayedFocusedBreakouts.length} / 5 Max)`
                                   : focusBreakoutFilter === 'steady_staircase_vol'
                                     ? `Steady Climb + Volume · 0.5–3% × 2–5D (${displayedFocusedBreakouts.length} / 5 Max)`
-                                    : focusBreakoutFilter === 'support_line'
-                                  ? `Support-Line Long Base (${lookbackDays}D) Volume Breakouts (${displayedFocusedBreakouts.length} / 5 Max)`
-                                  : focusBreakoutFilter === 'triple_lock'
-                                    ? `Win-Rate Triple-Lock + 50% T1 Ratchet (${displayedFocusedBreakouts.length} / 5 Max)`
-                                    : focusBreakoutFilter === 'accum_explosive'
-                                      ? `Pattern 1 · Accumulation → Explosive Breakout (${displayedFocusedBreakouts.length})`
-                                      : focusBreakoutFilter === 'downtrend_reversal'
-                                        ? `Pattern 2 · Downtrend → Bullish Reversal (${displayedFocusedBreakouts.length})`
-                                        : `High-Win Breakouts (${displayedFocusedBreakouts.length} / 5 Max)`}
+                                    : focusBreakoutFilter === 'support_shelf_ignition'
+                                      ? `Support Shelf + Vol Ignition (${displayedFocusedBreakouts.length} / 5 Max)`
+                                      : focusBreakoutFilter === 'avwap_swing_reclaim'
+                                        ? `60D Peak AVWAP Reclaim (${displayedFocusedBreakouts.length} / 5 Max)`
+                                        : focusBreakoutFilter === 'breakout_quiet_retest'
+                                          ? `Support-Flip Quiet Retest (${displayedFocusedBreakouts.length} / 5 Max)`
+                                          : focusBreakoutFilter === 'stage2_tier2_breakout'
+                                            ? `Stage-2 / Tier-2 Base Breakout (${displayedFocusedBreakouts.length} / 5 Max)`
+                                            : focusBreakoutFilter === 'support_line'
+                                   ? `Support-Line Long Base (${lookbackDays}D) Volume Breakouts (${displayedFocusedBreakouts.length} / 5 Max)`
+                                   : focusBreakoutFilter === 'triple_lock'
+                                     ? `Win-Rate Triple-Lock + 50% T1 Ratchet (${displayedFocusedBreakouts.length} / 5 Max)`
+                                     : focusBreakoutFilter === 'accum_explosive'
+                                       ? `Pattern 1 · Accumulation → Explosive Breakout (${displayedFocusedBreakouts.length})`
+                                       : focusBreakoutFilter === 'downtrend_reversal'
+                                         ? `Pattern 2 · Downtrend → Bullish Reversal (${displayedFocusedBreakouts.length})`
+                                         : `High-Win Breakouts (${displayedFocusedBreakouts.length} / 5 Max)`}
                 </h4>
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {focusBreakoutFilter === 'profit_10plus'
@@ -1803,7 +1899,15 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                                   ? '10%+ prior pullback stabilizes with a higher low, then reclaims 5D high or EMA20 on >=1.35x RVOL with strong close.'
                                   : focusBreakoutFilter === 'steady_staircase_vol'
                                     ? '2–5 consecutive controlled +0.4% to +3.3% green days (+1.5% to +11.5% total) backed by rising volume (avoids 1-day fake spikes).'
-                                    : focusBreakoutFilter === 'support_line'
+                                    : focusBreakoutFilter === 'support_shelf_ignition'
+                                      ? '2+ prior swing-low touches (±1.8%), volume dry-up near support, then >=1.55x RVOL launch closing top 38%. Trail 50% below EMA20 / shelf.'
+                                      : focusBreakoutFilter === 'avwap_swing_reclaim'
+                                        ? 'Reclaims real volume-weighted average price anchored from 20–60D peak on >=1.45x RVOL — trapped sellers cleared.'
+                                        : focusBreakoutFilter === 'breakout_quiet_retest'
+                                          ? 'Broke 20D resistance on >=1.4x vol (3–12D ago), pulled back quietly (<0.85x vol) into flipped support, then reclaimed green.'
+                                          : focusBreakoutFilter === 'stage2_tier2_breakout'
+                                            ? 'Base 1–3 tight coil (<=16.5% range) above rising SMA50 on >=1.45x RVOL + RS-Line lead (late Base 4+ blocked). Sell 50% @ +15%, trail 50%.'
+                                            : focusBreakoutFilter === 'support_line'
                                   ? `Early movers bouncing off the support line of a ${lookbackDays}D consolidation with volume breakout and >10% measured targets.`
                                   : focusBreakoutFilter === 'triple_lock'
                                     ? 'Institutional Stage-2 leaders (Rs 1 Cr+ avg turnover, RS20 >= +2%, Up/Down Vol >= 1.25x, quiet coil) paired with 50% T1 (+4.5%) partial take-profit and +2.0% breakeven stop ratchet.'
@@ -1890,6 +1994,10 @@ export const TodayTradeScriptsPanel: React.FC<TodayTradeScriptsPanelProps> = ({
                       { id: 'wyckoff_spring' as HighWinFocusTabId, label: 'Wyckoff Spring', count: wyckoffSpringTop5.length, cls: 'text-sky-700 dark:text-sky-400' },
                       { id: 'downtrend_vol_reversal' as HighWinFocusTabId, label: 'Reversal + Vol', count: downtrendVolReversalTop5.length, cls: 'text-emerald-700 dark:text-emerald-400' },
                       { id: 'steady_staircase_vol' as HighWinFocusTabId, label: 'Steady Climb', count: steadyStaircaseTop5.length, cls: 'text-teal-700 dark:text-teal-400' },
+                      { id: 'support_shelf_ignition' as HighWinFocusTabId, label: 'Support Shelf', count: supportShelfIgnitionTop5.length, cls: 'text-emerald-700 dark:text-emerald-400' },
+                      { id: 'avwap_swing_reclaim' as HighWinFocusTabId, label: 'AVWAP Reclaim', count: avwapSwingReclaimTop5.length, cls: 'text-indigo-700 dark:text-indigo-400' },
+                      { id: 'breakout_quiet_retest' as HighWinFocusTabId, label: 'Quiet Retest', count: breakoutQuietRetestTop5.length, cls: 'text-sky-700 dark:text-sky-400' },
+                      { id: 'stage2_tier2_breakout' as HighWinFocusTabId, label: 'Stage-2 Base', count: stage2Tier2BreakoutTop5.length, cls: 'text-blue-700 dark:text-blue-400' },
                     ]
                   )
                     .filter((item) => !rankedPrimaryScannerTabs.some((t) => t.id === item.id))
