@@ -102,9 +102,13 @@ import {
   saveEarlyCompounderSnapshots,
 } from './server/fundamental/earlyCompounderEngine.ts';
 import {
+  autoCaptureQuarterlyEodSnapshot,
   buildQuarterlyReportsDigest,
   computeQuarterlyReportValidation,
+  deleteSniperWatchItem,
+  listSniperWatchlist,
   saveQuarterlyReportSnapshots,
+  upsertSniperWatchItem,
 } from './server/fundamental/quarterlyReportsEngine.ts';
 import { buildExplorerOverview } from './server/fundamental/explorerEngine.ts';
 import { evaluateScreenerUniverse } from './server/fundamental/investorScoringEngine.ts';
@@ -1120,6 +1124,11 @@ async function startServer() {
       };
     }
     if (out.tradingDate && store.hasDate(out.tradingDate)) {
+      try {
+        autoCaptureQuarterlyEodSnapshot(DATA_DIR, store, fundamentalVault);
+      } catch {
+        // Non-fatal: keep floorsheet sync healthy even if snapshot capture fails
+      }
       schedulePostgresWriteThrough(DATA_DIR, [
         'floorsheet_sessions',
         'floorsheet_contracts',
@@ -1127,6 +1136,7 @@ async function startServer() {
         'floorsheet_broker_summaries',
         'floorsheet_collection_logs',
         'floorsheet_alerts',
+        'quarterly_report_snapshots',
       ]);
       const pg = isPostgresConfigured() ? getPgPool() : null;
       void completeDistributedJobLease({
@@ -7179,6 +7189,7 @@ async function startServer() {
         liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
       });
       const saved = saveQuarterlyReportSnapshots(DATA_DIR, payload);
+      schedulePostgresWriteThrough(DATA_DIR, ['quarterly_report_snapshots']);
       const validation = computeQuarterlyReportValidation(DATA_DIR);
       res.json({ ...saved, validation });
     } catch (err) {
@@ -7194,6 +7205,63 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to load quarterly report validation',
+      });
+    }
+  });
+
+  app.get('/api/fundamental/quarterly-reports/sniper-watchlist', async (req, res) => {
+    try {
+      const equityOnly = req.query.equityOnly !== 'false';
+      const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+      const payload = buildQuarterlyReportsDigest(store, fundamentalVault, {
+        dataDir: DATA_DIR,
+        equityOnly,
+        sessionMode: modeRes.activeSessionMode,
+        liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
+        liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
+      });
+      const items = listSniperWatchlist(DATA_DIR, payload.rows);
+      res.json({
+        items,
+        triggeredCount: items.filter((i) => i.triggered).length,
+        asOfDate: payload.summary.asOfDate,
+        sessionMode: payload.summary.sessionMode,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load sniper watchlist',
+      });
+    }
+  });
+
+  app.post('/api/fundamental/quarterly-reports/sniper-watchlist', (req, res) => {
+    try {
+      const symbol = typeof req.body?.symbol === 'string' ? req.body.symbol : '';
+      const item = upsertSniperWatchItem(DATA_DIR, {
+        symbol,
+        targetBuyPrice: req.body?.targetBuyPrice,
+        thesisNote: req.body?.thesisNote,
+        primaryArchetype: req.body?.primaryArchetype,
+        earlySignalScore: req.body?.earlySignalScore,
+        alertEnabled: req.body?.alertEnabled,
+      });
+      schedulePostgresWriteThrough(DATA_DIR, ['undervalued_sniper_watchlist']);
+      res.json({ item });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to save sniper watchlist item',
+      });
+    }
+  });
+
+  app.delete('/api/fundamental/quarterly-reports/sniper-watchlist/:symbol', (req, res) => {
+    try {
+      const removed = deleteSniperWatchItem(DATA_DIR, req.params.symbol);
+      schedulePostgresWriteThrough(DATA_DIR, ['undervalued_sniper_watchlist']);
+      res.json({ removed, symbol: req.params.symbol.toUpperCase() });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to remove sniper watchlist item',
       });
     }
   });

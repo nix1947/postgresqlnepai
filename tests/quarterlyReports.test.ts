@@ -1,14 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
+  computeBuyZoneAndRiskSignal,
   computeCoreQualitySignal,
   computeDilutionSignal,
   computeInflectionSignal,
   computeOwnHistoricalBand,
   computeReactionAndBrokerSignal,
   computeSectorDrivers,
+  deleteSniperWatchItem,
+  listSniperWatchlist,
+  saveQuarterlyReportSnapshots,
   scoreQuarterlyReportUniverse,
+  upsertSniperWatchItem,
 } from '../server/fundamental/quarterlyReportsEngine.ts';
+import { closeAllAppDbs, getAppDb } from '../server/db/bootstrap.ts';
 import type { QuarterlyStatementRecord, ScreenedCompanyRow } from '../src/types/fundamental.ts';
 import type { PriceRow } from '../src/types/market.ts';
 import type { SmartBrokerSymbolGuard } from '../src/types/smartBrokerGuard.ts';
@@ -679,4 +688,181 @@ test('Early BS/PL archetypes detect Operating Leverage, Reserve Compounder, Qual
   assert.ok(res.summary.archetypeCounts.operating_leverage >= 1);
   assert.ok(res.summary.archetypeCounts.reserve_compounder >= 1);
   assert.ok(res.summary.archetypeCounts.quality_low_band >= 1);
+});
+
+test('Buy-Zone, 52W Drawdown, Falling-Knife Guard, and Trap block work cleanly', () => {
+  // Base / stabilizing history: rose to 520 earlier, pulled back and moved sideways around 380-400
+  const baseBars: PriceRow[] = [];
+  for (let i = 0; i < 130; i++) {
+    const close = i < 40 ? 480 + (i % 5) * 10 : i < 80 ? 440 - (i - 40) * 1.5 : 385 + (i % 4) * 3;
+    baseBars.push({ date: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`, close } as unknown as PriceRow);
+  }
+
+  const sniper = computeBuyZoneAndRiskSignal({
+    ltp: 390,
+    intrinsicValue: 520, // MoS 15% anchor = 442
+    marginOfSafetyPct: 25,
+    eps: 25,
+    ownValuationBand: {
+      status: 'Below Own History',
+      sampleCount: 4,
+      ownPeMedian: 18,
+      ownPeMin: 14,
+      ownPeMax: 24,
+      ownPeDiscountPct: 14,
+      ownPbMedian: 2.0,
+      ownPbDiscountPct: 10,
+      note: 'Below own median',
+    },
+    reactionBroker: {
+      priceRet30dPct: 1.5,
+      priceRet60dPct: -3,
+      priceRet90dPct: -12,
+      reactionGapPct: 22,
+      uncrowdedSetup: true,
+      smartBrokerLabel: 'Smart Accumulation',
+      smartNetValueCr: 1.5,
+      supportToLtpSmartAvgCost: 395,
+      supportToLtpTop5AvgCost: 392,
+      distanceFromSupCostPct: -1.3,
+      washRiskLevel: 'Low',
+      note: 'Accumulating',
+    },
+    coreQuality: { flag: 'Core-Driven', oneOffGapPct: 2, ocfToProfitRatio: 1.1, note: 'Clean' },
+    verdict: 'Undervalued & Improving',
+    earlySignalCount: 2,
+    priceHistory: baseBars,
+  });
+
+  assert.equal(sniper.status, 'In Buy Zone');
+  assert.equal(sniper.trendState, 'Base / Stabilizing');
+  assert.equal(sniper.actionTag, 'SNIPER BUY ZONE');
+  assert.ok(sniper.drawdown52wPct !== null && sniper.drawdown52wPct < 0);
+  assert.ok(sniper.anchorsUsed.length >= 3);
+
+  // Sharp falling-knife history: steep continuous selloff below SMA20/SMA50
+  const knifeBars: PriceRow[] = [];
+  for (let i = 0; i < 80; i++) {
+    const close = i < 40 ? 500 : 500 - (i - 40) * 4; // ends at 344
+    knifeBars.push({ date: `2026-02-${String((i % 28) + 1).padStart(2, '0')}`, close } as unknown as PriceRow);
+  }
+  const knife = computeBuyZoneAndRiskSignal({
+    ltp: 330,
+    intrinsicValue: 500,
+    marginOfSafetyPct: 34,
+    eps: 25,
+    ownValuationBand: {
+      status: 'Below Own History',
+      sampleCount: 4,
+      ownPeMedian: 18,
+      ownPeMin: 14,
+      ownPeMax: 24,
+      ownPeDiscountPct: 20,
+      ownPbMedian: null,
+      ownPbDiscountPct: null,
+      note: 'Below',
+    },
+    reactionBroker: {
+      priceRet30dPct: -18,
+      priceRet60dPct: -25,
+      priceRet90dPct: -30,
+      reactionGapPct: 20,
+      uncrowdedSetup: false,
+      smartBrokerLabel: null,
+      smartNetValueCr: null,
+      supportToLtpSmartAvgCost: null,
+      supportToLtpTop5AvgCost: null,
+      distanceFromSupCostPct: null,
+      washRiskLevel: null,
+      note: 'Sharp drop',
+    },
+    coreQuality: { flag: 'Core-Driven', oneOffGapPct: 1, ocfToProfitRatio: 1.0, note: 'Clean' },
+    verdict: 'Undervalued & Improving',
+    earlySignalCount: 1,
+    priceHistory: knifeBars,
+  });
+
+  assert.equal(knife.trendState, 'Falling Knife');
+  assert.equal(knife.actionTag, 'DIP WATCH');
+
+  // Anomaly row must be blocked from Buy Zone
+  const blocked = computeBuyZoneAndRiskSignal({
+    ltp: 300,
+    intrinsicValue: 600,
+    marginOfSafetyPct: 50,
+    eps: 25,
+    ownValuationBand: sniper.anchorsUsed.length ? { status: 'Below Own History', sampleCount: 3, ownPeMedian: 20, ownPeMin: 15, ownPeMax: 25, ownPeDiscountPct: 20, ownPbMedian: null, ownPbDiscountPct: null, note: '' } : { status: 'Insufficient History', sampleCount: 0, ownPeMedian: null, ownPeMin: null, ownPeMax: null, ownPeDiscountPct: null, ownPbMedian: null, ownPbDiscountPct: null, note: '' },
+    reactionBroker: sniper.anchorsUsed.length ? { priceRet30dPct: 0, priceRet60dPct: 0, priceRet90dPct: 0, reactionGapPct: 0, uncrowdedSetup: false, smartBrokerLabel: null, smartNetValueCr: null, supportToLtpSmartAvgCost: null, supportToLtpTop5AvgCost: null, distanceFromSupCostPct: null, washRiskLevel: null, note: '' } : { priceRet30dPct: null, priceRet60dPct: null, priceRet90dPct: null, reactionGapPct: null, uncrowdedSetup: false, smartBrokerLabel: null, smartNetValueCr: null, supportToLtpSmartAvgCost: null, supportToLtpTop5AvgCost: null, distanceFromSupCostPct: null, washRiskLevel: null, note: '' },
+    coreQuality: { flag: 'Data Anomaly', oneOffGapPct: null, ocfToProfitRatio: null, note: 'NP > Rev' },
+    verdict: 'Fair / Mixed',
+    earlySignalCount: 0,
+    priceHistory: baseBars,
+  });
+  assert.equal(blocked.status, 'Blocked (Trap)');
+  assert.equal(blocked.actionTag, 'WAIT');
+});
+
+test('Migration 014 persists extended snapshot columns and Sniper Watchlist CRUD round-trips', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-sniper-test-'));
+  try {
+    const comp = makeCompany({
+      symbol: 'SNIPERCO',
+      sectorGroup: 'Hydropower',
+      ltp: 350,
+      pe: 14,
+      pb: 1.5,
+      intrinsicValue: 480,
+      revenueYoyPct: 20,
+      opProfitYoyPct: 22,
+      netProfitYoyPct: 25,
+      epsYoyPct: 22,
+      roePct: 16,
+      netProfitCr: 15,
+      ocfCr: 22,
+    });
+    const rec = makeRecord({ symbol: 'SNIPERCO', fy: '2082/83', quarter: 'Q4', sortKey: 20824, pubDate: '2026-08-01', revenue: 6e8, netProfit: 1.5e8, eps: 25, shareCapital: 6e8 });
+    rec.metrics.ebit.value = 2.8e8;
+    rec.metrics.depreciation.value = 1e8;
+    rec.metrics.interestExpense.value = 8e7;
+    const digest = scoreQuarterlyReportUniverse([comp], {
+      asOfDate: '2026-12-25',
+      sessionMode: 'EOD',
+      historyBySymbol: new Map([['SNIPERCO', [rec]]]),
+    });
+
+    const saved = saveQuarterlyReportSnapshots(tmpDir, digest, '2026-12-25');
+    assert.equal(saved.savedCount, 1);
+
+    const db = getAppDb(tmpDir);
+    const snapRow = db.get<{
+      symbol: string;
+      ebitda_cr: number | null;
+      buy_zone_status: string | null;
+      paid_up_capital_cr: number | null;
+    }>(`SELECT symbol, ebitda_cr, buy_zone_status, paid_up_capital_cr FROM quarterly_report_snapshots WHERE symbol = ?`, ['SNIPERCO']);
+    assert.equal(snapRow?.symbol, 'SNIPERCO');
+    assert.equal(snapRow?.ebitda_cr, 38);
+    assert.equal(snapRow?.paid_up_capital_cr, 60);
+    assert.ok(snapRow?.buy_zone_status);
+
+    upsertSniperWatchItem(tmpDir, {
+      symbol: 'SNIPERCO',
+      targetBuyPrice: 360,
+      thesisNote: 'Low price hydro ramp-up',
+      primaryArchetype: 'Op. Leverage',
+      earlySignalScore: 82,
+      alertEnabled: true,
+    });
+    const list = listSniperWatchlist(tmpDir, digest.rows);
+    assert.equal(list.length, 1);
+    assert.equal(list[0].triggered, true); // LTP 350 <= target 360
+    assert.equal(list[0].symbol, 'SNIPERCO');
+
+    const removed = deleteSniperWatchItem(tmpDir, 'SNIPERCO');
+    assert.equal(removed, true);
+    assert.equal(listSniperWatchlist(tmpDir).length, 0);
+  } finally {
+    closeAllAppDbs();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

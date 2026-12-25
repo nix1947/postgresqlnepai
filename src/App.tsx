@@ -1404,7 +1404,7 @@ export default function App() {
         <MarketTrendCommandBar />
 
         <main
-          className={`flex-1 p-4 sm:p-6 ${
+          className={`flex-1 min-w-0 p-4 sm:p-6 ${
             focusMode ? 'lg:p-5 max-w-[1620px]' : 'lg:p-8 max-w-[1440px]'
           } w-full mx-auto space-y-6`}
         >

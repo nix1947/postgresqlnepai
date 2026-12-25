@@ -1017,10 +1017,98 @@ export const SYNC_TABLE_SPECS: SyncTableSpec[] = [
       ['price_ret_60d_pct', 'float'], ['reaction_gap_pct', 'float'],
       ['smart_broker_label', 'text'], ['own_pe_discount_pct', 'float'],
       ['session_mode', 'text'], ['ret_3m_pct', 'float'], ['ret_6m_pct', 'float'],
-      ['ret_12m_pct', 'float'], ['created_at', 'text'],
+      ['ret_12m_pct', 'float'],
+      ['paid_up_capital_cr', 'float'], ['market_cap_cr', 'float'], ['cap_category', 'text'],
+      ['primary_archetype', 'text'], ['early_signal_score', 'float'], ['early_signal_count', 'int'],
+      ['ebitda_cr', 'float'], ['interest_coverage', 'float'], ['reserve_to_capital_ratio', 'float'],
+      ['fcf_yield_pct', 'float'], ['net_debt_cr', 'float'], ['price_to_ebitda', 'float'],
+      ['buy_zone_status', 'text'], ['buy_zone_low', 'float'], ['buy_zone_high', 'float'],
+      ['drawdown_52w_pct', 'float'],
+      ['created_at', 'text'],
+    ]),
+  },
+  {
+    tableName: 'undervalued_sniper_watchlist',
+    conflictCols: ['symbol'],
+    incrementalColumn: 'updated_at',
+    orderBy: 'symbol ASC',
+    columns: cols([
+      ['symbol', 'text'], ['target_buy_price', 'float'], ['thesis_note', 'text'],
+      ['primary_archetype', 'text'], ['early_signal_score', 'float'],
+      ['alert_enabled', 'int'], ['added_at', 'text'], ['updated_at', 'text'],
     ]),
   },
 ];
+
+async function ensureQuarterlyAndSniperPgSchema(pg: PgQueryable, tableName: string): Promise<void> {
+  if (tableName === 'quarterly_report_snapshots') {
+    await pg.query(`
+      CREATE TABLE IF NOT EXISTS quarterly_report_snapshots (
+        snapshot_date TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        sector TEXT NOT NULL,
+        sector_group TEXT NOT NULL,
+        period_label TEXT NOT NULL,
+        quarter TEXT NOT NULL,
+        verdict TEXT NOT NULL,
+        undervalued_score DOUBLE PRECISION NOT NULL,
+        report_quality_score DOUBLE PRECISION NOT NULL,
+        valuation_score DOUBLE PRECISION NOT NULL,
+        earnings_quality_flag TEXT,
+        dilution_status TEXT,
+        inflection_label TEXT,
+        entry_ltp DOUBLE PRECISION,
+        pe DOUBLE PRECISION,
+        pb DOUBLE PRECISION,
+        margin_of_safety_pct DOUBLE PRECISION,
+        price_ret_60d_pct DOUBLE PRECISION,
+        reaction_gap_pct DOUBLE PRECISION,
+        smart_broker_label TEXT,
+        own_pe_discount_pct DOUBLE PRECISION,
+        session_mode TEXT NOT NULL DEFAULT 'EOD',
+        ret_3m_pct DOUBLE PRECISION,
+        ret_6m_pct DOUBLE PRECISION,
+        ret_12m_pct DOUBLE PRECISION,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (snapshot_date, symbol)
+      )
+    `);
+    const extraCols = [
+      'paid_up_capital_cr DOUBLE PRECISION',
+      'market_cap_cr DOUBLE PRECISION',
+      'cap_category TEXT',
+      'primary_archetype TEXT',
+      'early_signal_score DOUBLE PRECISION',
+      'early_signal_count INTEGER',
+      'ebitda_cr DOUBLE PRECISION',
+      'interest_coverage DOUBLE PRECISION',
+      'reserve_to_capital_ratio DOUBLE PRECISION',
+      'fcf_yield_pct DOUBLE PRECISION',
+      'net_debt_cr DOUBLE PRECISION',
+      'price_to_ebitda DOUBLE PRECISION',
+      'buy_zone_status TEXT',
+      'buy_zone_low DOUBLE PRECISION',
+      'buy_zone_high DOUBLE PRECISION',
+      'drawdown_52w_pct DOUBLE PRECISION',
+    ];
+    for (const def of extraCols) {
+      await pg.query(`ALTER TABLE quarterly_report_snapshots ADD COLUMN IF NOT EXISTS ${def}`);
+    }
+  } else if (tableName === 'undervalued_sniper_watchlist') {
+    await pg.query(`
+      CREATE TABLE IF NOT EXISTS undervalued_sniper_watchlist (
+        symbol TEXT PRIMARY KEY,
+        target_buy_price DOUBLE PRECISION,
+        thesis_note TEXT,
+        primary_archetype TEXT,
+        early_signal_score DOUBLE PRECISION,
+        alert_enabled INTEGER NOT NULL DEFAULT 1,
+        added_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `);
+  }
+}
 
 const SPEC_MAP = new Map<string, SyncTableSpec>(SYNC_TABLE_SPECS.map((s) => [s.tableName, s]));
 
@@ -1223,6 +1311,9 @@ export async function runSqliteToPostgresSync(opts: SyncRunOptions): Promise<Syn
   for (const spec of targetSpecs) {
     const table = spec.tableName;
     try {
+      if (table === 'quarterly_report_snapshots' || table === 'undervalued_sniper_watchlist') {
+        await ensureQuarterlyAndSniperPgSchema(opts.pg, table);
+      }
       const sqliteCountRow = opts.sqliteDb.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM "${table}"`);
       const sqliteCount = Number(sqliteCountRow?.cnt ?? 0);
 

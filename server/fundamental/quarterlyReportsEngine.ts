@@ -5,9 +5,11 @@ import type {
 } from '../../src/types/fundamental.ts';
 import type { PriceRow } from '../../src/types/market.ts';
 import type {
+  BuyZoneStatus,
   EarlyArchetypeId,
   MarketCapCategory,
   OwnHistoricalValuationBand,
+  QuarterlyBuyZoneSignal,
   QuarterlyCoreQualitySignal,
   QuarterlyDerivedRatios,
   QuarterlyDilutionSignal,
@@ -21,6 +23,9 @@ import type {
   QuarterlyValidationBucket,
   QuarterlyValidationResponse,
   QuarterlyVerdict,
+  SniperActionTag,
+  SniperWatchItem,
+  TrendGuardState,
 } from '../../src/types/quarterlyReports.ts';
 import type { SmartBrokerSymbolGuard } from '../../src/types/smartBrokerGuard.ts';
 import { getAppDb } from '../db/bootstrap.ts';
@@ -1401,6 +1406,222 @@ export function computeEarlyArchetypeSignals(ctx: EarlyArchetypeContext): {
   };
 }
 
+function calcSma(closes: number[], period: number): number | null {
+  if (closes.length < period) return null;
+  const slice = closes.slice(-period);
+  return round2(slice.reduce((s, v) => s + v, 0) / period);
+}
+
+function calcWilderRsi(closes: number[], period = 14): number | null {
+  if (closes.length <= period) return null;
+  let gains = 0;
+  let losses = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = closes[i] - closes[i - 1];
+    if (diff > 0) gains += diff;
+    else losses -= diff;
+  }
+  let avgGain = gains / period;
+  let avgLoss = losses / period;
+  for (let i = period + 1; i < closes.length; i++) {
+    const diff = closes[i] - closes[i - 1];
+    avgGain = (avgGain * (period - 1) + (diff > 0 ? diff : 0)) / period;
+    avgLoss = (avgLoss * (period - 1) + (diff < 0 ? -diff : 0)) / period;
+  }
+  if (avgLoss === 0) return 100;
+  const rs = avgGain / avgLoss;
+  return round1(100 - 100 / (1 + rs));
+}
+
+function percentileVal(sorted: number[], pct: number): number | null {
+  if (sorted.length === 0) return null;
+  const idx = clamp(Math.floor((sorted.length - 1) * pct), 0, sorted.length - 1);
+  return round2(sorted[idx]);
+}
+
+export interface BuyZoneContext {
+  ltp: number | null;
+  intrinsicValue: number | null;
+  marginOfSafetyPct: number | null;
+  eps: number | null;
+  ownValuationBand: OwnHistoricalValuationBand;
+  reactionBroker: QuarterlyReactionAndBrokerSignal;
+  coreQuality: QuarterlyCoreQualitySignal;
+  verdict: QuarterlyVerdict;
+  earlySignalCount: number;
+  priceHistory: PriceRow[] | undefined;
+}
+
+/**
+ * Zero-hardcode Dynamic Buy-Zone & 52W Falling-Knife Guard.
+ * Combines Fair Value MoS anchor, own historical P/E band, Smart Broker Sup->LTP cost,
+ * and 120d statistical support into a concrete entry band + trend stabilization check.
+ */
+export function computeBuyZoneAndRiskSignal(ctx: BuyZoneContext): QuarterlyBuyZoneSignal {
+  const closes = (ctx.priceHistory ?? [])
+    .map((b) => b.close)
+    .filter((c) => Number.isFinite(c) && c > 0);
+  const effectiveCloses =
+    ctx.ltp !== null && ctx.ltp > 0 && closes.length > 0 && closes[closes.length - 1] !== ctx.ltp
+      ? [...closes, ctx.ltp]
+      : closes;
+
+  const last252 = effectiveCloses.slice(-252);
+  const last120 = effectiveCloses.slice(-120);
+  const high52w = last252.length >= 20 ? round2(Math.max(...last252)) : null;
+  const low52w = last252.length >= 20 ? round2(Math.min(...last252)) : null;
+  const drawdown52wPct =
+    high52w !== null && high52w > 0 && ctx.ltp !== null && ctx.ltp > 0
+      ? round1(((ctx.ltp - high52w) / high52w) * 100)
+      : null;
+
+  const sorted120 = [...last120].sort((a, b) => a - b);
+  const support120d = last120.length >= 30 ? percentileVal(sorted120, 0.2) : null;
+  const sma20 = calcSma(effectiveCloses, 20);
+  const sma50 = calcSma(effectiveCloses, 50);
+  const rsi14 = calcWilderRsi(effectiveCloses, 14);
+
+  // Build value/cost/support anchors honestly
+  const anchors: Array<{ label: string; price: number }> = [];
+  if (ctx.intrinsicValue !== null && ctx.intrinsicValue > 0) {
+    anchors.push({ label: 'MoS 15% Anchor', price: round1(ctx.intrinsicValue * 0.85) });
+  }
+  if (
+    ctx.ownValuationBand.ownPeMedian !== null &&
+    ctx.ownValuationBand.ownPeMedian > 0 &&
+    ctx.eps !== null &&
+    ctx.eps > 0
+  ) {
+    anchors.push({
+      label: 'Own Med P/E -10%',
+      price: round1(ctx.ownValuationBand.ownPeMedian * ctx.eps * 0.9),
+    });
+  }
+  const supCost = ctx.reactionBroker.supportToLtpSmartAvgCost ?? ctx.reactionBroker.supportToLtpTop5AvgCost;
+  if (supCost !== null && supCost > 0) {
+    anchors.push({ label: 'Sup->LTP Cost', price: round1(supCost) });
+  }
+  if (support120d !== null && support120d > 0) {
+    anchors.push({ label: '120d Support', price: round1(support120d) });
+  }
+
+  let buyZoneLow: number | null = null;
+  let buyZoneHigh: number | null = null;
+  if (anchors.length === 1) {
+    buyZoneLow = round1(anchors[0].price * 0.94);
+    buyZoneHigh = round1(anchors[0].price * 1.02);
+  } else if (anchors.length >= 2) {
+    const vals = anchors.map((a) => a.price).sort((a, b) => a - b);
+    buyZoneLow = round1(vals[0]);
+    buyZoneHigh = round1(median(vals) ?? vals[vals.length - 1]);
+    if (buyZoneHigh < buyZoneLow) buyZoneHigh = buyZoneLow;
+  }
+
+  const distanceToZonePct =
+    ctx.ltp !== null && ctx.ltp > 0 && buyZoneHigh !== null && buyZoneHigh > 0
+      ? round1(((ctx.ltp - buyZoneHigh) / buyZoneHigh) * 100)
+      : null;
+
+  // Trend / Falling-Knife Guard
+  let trendState: TrendGuardState = 'Unavailable';
+  const ret30 = ctx.reactionBroker.priceRet30dPct;
+  if (effectiveCloses.length >= 20 && ctx.ltp !== null && ctx.ltp > 0) {
+    if (rsi14 !== null && rsi14 > 68 || (ret30 !== null && ret30 >= 18)) {
+      trendState = 'Extended';
+    } else if (
+      sma20 !== null &&
+      sma50 !== null &&
+      ctx.ltp < sma20 &&
+      sma20 < sma50 &&
+      ret30 !== null &&
+      ret30 <= -8
+    ) {
+      trendState = 'Falling Knife';
+    } else if (
+      rsi14 !== null &&
+      rsi14 < 34 &&
+      (sma20 === null || ctx.ltp < sma20)
+    ) {
+      trendState = 'Deep Oversold';
+    } else if (
+      (support120d !== null && ctx.ltp <= support120d * 1.12) ||
+      (sma20 !== null && ctx.ltp >= sma20 * 0.96 && (rsi14 === null || (rsi14 >= 34 && rsi14 <= 62)))
+    ) {
+      trendState = 'Base / Stabilizing';
+    } else {
+      trendState = 'Neutral';
+    }
+  }
+
+  const isTrap =
+    ctx.coreQuality.flag === 'Data Anomaly' ||
+    ctx.coreQuality.flag === 'One-Off Risk' ||
+    ctx.coreQuality.flag === 'Cash-Flow Alert';
+
+  let status: BuyZoneStatus = 'Unavailable';
+  if (isTrap) {
+    status = 'Blocked (Trap)';
+  } else if (distanceToZonePct !== null) {
+    if (distanceToZonePct <= 0) status = 'In Buy Zone';
+    else if (distanceToZonePct <= 8) status = 'Near Buy Zone';
+    else status = 'Above Zone';
+  }
+
+  const hasValueEdge =
+    ctx.earlySignalCount >= 1 ||
+    ctx.verdict === 'Undervalued & Improving' ||
+    (ctx.marginOfSafetyPct !== null && ctx.marginOfSafetyPct >= 10);
+
+  let actionTag: SniperActionTag = 'WAIT';
+  if (
+    status === 'In Buy Zone' &&
+    hasValueEdge &&
+    trendState !== 'Falling Knife' &&
+    trendState !== 'Deep Oversold' &&
+    trendState !== 'Extended'
+  ) {
+    actionTag = 'SNIPER BUY ZONE';
+  } else if (
+    (status === 'Near Buy Zone' && hasValueEdge && trendState !== 'Extended') ||
+    (status === 'In Buy Zone' && (trendState === 'Falling Knife' || trendState === 'Deep Oversold'))
+  ) {
+    actionTag = 'DIP WATCH';
+  }
+
+  const parts: string[] = [];
+  if (buyZoneLow !== null && buyZoneHigh !== null) {
+    parts.push(`Zone Rs ${buyZoneLow}–${buyZoneHigh}`);
+  }
+  if (distanceToZonePct !== null) {
+    parts.push(
+      distanceToZonePct <= 0
+        ? `At/below target (${distanceToZonePct.toFixed(1)}%)`
+        : `${distanceToZonePct.toFixed(1)}% above zone`
+    );
+  }
+  if (drawdown52wPct !== null) parts.push(`52W DD ${drawdown52wPct.toFixed(1)}%`);
+  if (rsi14 !== null) parts.push(`RSI ${rsi14.toFixed(0)}`);
+  if (trendState !== 'Unavailable') parts.push(trendState);
+
+  return {
+    status,
+    actionTag,
+    buyZoneLow,
+    buyZoneHigh,
+    distanceToZonePct,
+    anchorsUsed: anchors.map((a) => a.label),
+    high52w,
+    low52w,
+    drawdown52wPct,
+    support120d,
+    sma20,
+    sma50,
+    rsi14,
+    trendState,
+    note: parts.length > 0 ? parts.join(' · ') : 'Price history or fair-value anchors pending.',
+  };
+}
+
 function emptyValidationSummary(): QuarterlyValidationResponse {
   return {
     status: 'empty',
@@ -2009,6 +2230,25 @@ export function scoreQuarterlyReportUniverse(
       ownValuationBand,
     });
 
+    const buyZone = computeBuyZoneAndRiskSignal({
+      ltp,
+      intrinsicValue: km.intrinsicValue,
+      marginOfSafetyPct: effectiveMos,
+      eps: km.eps,
+      ownValuationBand,
+      reactionBroker,
+      coreQuality,
+      verdict,
+      earlySignalCount: earlyResult.earlySignalCount,
+      priceHistory,
+    });
+
+    if (buyZone.actionTag === 'SNIPER BUY ZONE') {
+      strengths.unshift(`SNIPER BUY ZONE (${buyZone.note})`);
+    } else if (buyZone.trendState === 'Falling Knife') {
+      watchouts.unshift(`Falling Knife risk — price below SMA20/SMA50 & down ${reactionBroker.priceRet30dPct ?? 0}% (30d); wait for base`);
+    }
+
     if (earlyResult.earlySignalCount > 0 && earlyResult.primaryArchetype !== 'None') {
       const strongNames = earlyResult.earlySignals
         .filter((s) => s.status === 'Strong')
@@ -2104,6 +2344,7 @@ export function scoreQuarterlyReportUniverse(
       earlySignalCount: earlyResult.earlySignalCount,
       primaryArchetype: earlyResult.primaryArchetype,
       primaryArchetypeId: earlyResult.primaryArchetypeId,
+      buyZone,
 
       undervaluedScore,
       reportQualityScore: round1(adjustedQuality),
@@ -2173,6 +2414,10 @@ export function scoreQuarterlyReportUniverse(
     cash_flow_fortress: 0,
     deep_value_divergence: 0,
   };
+  let sniperBuyZoneCount = 0;
+  let inBuyZoneCount = 0;
+  let nearBuyZoneCount = 0;
+  let fallingKnifeCount = 0;
   let lowCapCount = 0;
   let midCapCount = 0;
   let highCapCount = 0;
@@ -2194,6 +2439,10 @@ export function scoreQuarterlyReportUniverse(
     for (const sig of r.earlySignals) {
       if (sig.status === 'Strong') archetypeCounts[sig.id] += 1;
     }
+    if (r.buyZone.actionTag === 'SNIPER BUY ZONE') sniperBuyZoneCount += 1;
+    if (r.buyZone.status === 'In Buy Zone') inBuyZoneCount += 1;
+    if (r.buyZone.status === 'Near Buy Zone') nearBuyZoneCount += 1;
+    if (r.buyZone.trendState === 'Falling Knife') fallingKnifeCount += 1;
     if (r.capCategory === 'Low Cap') lowCapCount += 1;
     else if (r.capCategory === 'Mid Cap') midCapCount += 1;
     else if (r.capCategory === 'High Cap') highCapCount += 1;
@@ -2223,6 +2472,10 @@ export function scoreQuarterlyReportUniverse(
       earlySetupCount,
       multiArchetypeCount,
       archetypeCounts,
+      sniperBuyZoneCount,
+      inBuyZoneCount,
+      nearBuyZoneCount,
+      fallingKnifeCount,
       lowCapCount,
       midCapCount,
       highCapCount,
@@ -2391,8 +2644,14 @@ export function saveQuarterlyReportSnapshots(
            verdict, undervalued_score, report_quality_score, valuation_score,
            earnings_quality_flag, dilution_status, inflection_label,
            entry_ltp, pe, pb, margin_of_safety_pct, price_ret_60d_pct, reaction_gap_pct,
-           smart_broker_label, own_pe_discount_pct, session_mode, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           smart_broker_label, own_pe_discount_pct, session_mode,
+           paid_up_capital_cr, market_cap_cr, cap_category,
+           primary_archetype, early_signal_score, early_signal_count,
+           ebitda_cr, interest_coverage, reserve_to_capital_ratio,
+           fcf_yield_pct, net_debt_cr, price_to_ebitda,
+           buy_zone_status, buy_zone_low, buy_zone_high, drawdown_52w_pct,
+           created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(snapshot_date, symbol) DO UPDATE SET
            period_label = excluded.period_label,
            quarter = excluded.quarter,
@@ -2411,7 +2670,23 @@ export function saveQuarterlyReportSnapshots(
            reaction_gap_pct = excluded.reaction_gap_pct,
            smart_broker_label = excluded.smart_broker_label,
            own_pe_discount_pct = excluded.own_pe_discount_pct,
-           session_mode = excluded.session_mode`,
+           session_mode = excluded.session_mode,
+           paid_up_capital_cr = excluded.paid_up_capital_cr,
+           market_cap_cr = excluded.market_cap_cr,
+           cap_category = excluded.cap_category,
+           primary_archetype = excluded.primary_archetype,
+           early_signal_score = excluded.early_signal_score,
+           early_signal_count = excluded.early_signal_count,
+           ebitda_cr = excluded.ebitda_cr,
+           interest_coverage = excluded.interest_coverage,
+           reserve_to_capital_ratio = excluded.reserve_to_capital_ratio,
+           fcf_yield_pct = excluded.fcf_yield_pct,
+           net_debt_cr = excluded.net_debt_cr,
+           price_to_ebitda = excluded.price_to_ebitda,
+           buy_zone_status = excluded.buy_zone_status,
+           buy_zone_low = excluded.buy_zone_low,
+           buy_zone_high = excluded.buy_zone_high,
+           drawdown_52w_pct = excluded.drawdown_52w_pct`,
         [
           snapshotDate,
           r.symbol.toUpperCase(),
@@ -2435,6 +2710,22 @@ export function saveQuarterlyReportSnapshots(
           r.reactionBroker.smartBrokerLabel,
           r.ownValuationBand.ownPeDiscountPct,
           response.summary.sessionMode,
+          r.paidUpCapitalCr,
+          r.marketCapCr,
+          r.capCategory,
+          r.primaryArchetype,
+          r.earlySignalScore,
+          r.earlySignalCount,
+          r.derivedRatios.ebitdaCr,
+          r.derivedRatios.interestCoverage,
+          r.derivedRatios.reserveToCapitalRatio,
+          r.derivedRatios.fcfYieldPct,
+          r.derivedRatios.netDebtCr,
+          r.derivedRatios.priceToEbitda,
+          r.buyZone.status,
+          r.buyZone.buyZoneLow,
+          r.buyZone.buyZoneHigh,
+          r.buyZone.drawdown52wPct,
           nowIso,
         ]
       );
@@ -2442,6 +2733,163 @@ export function saveQuarterlyReportSnapshots(
   });
 
   return { snapshotDate, savedCount: response.rows.length };
+}
+
+/** Idempotent auto-capture for EOD sessions so snapshots accumulate automatically without duplicate churn. */
+export function autoCaptureQuarterlyEodSnapshot(
+  dataDir: string,
+  store: MarketStore,
+  vault: FundamentalVault
+): { captured: boolean; snapshotDate: string | null; savedCount: number } {
+  const latestDate = store.getDates().at(-1) ?? null;
+  if (!latestDate) return { captured: false, snapshotDate: null, savedCount: 0 };
+
+  const db = getAppDb(dataDir);
+  const existing = db.get<{ cnt: number }>(
+    `SELECT COUNT(*) AS cnt FROM quarterly_report_snapshots WHERE snapshot_date = ?`,
+    [latestDate]
+  );
+  if (Number(existing?.cnt ?? 0) > 0) {
+    // Still backfill forward returns even if snapshot already exists
+    backfillQuarterlyReportForwardReturns(dataDir, store);
+    return { captured: false, snapshotDate: latestDate, savedCount: 0 };
+  }
+
+  const payload = buildQuarterlyReportsDigest(store, vault, {
+    dataDir,
+    equityOnly: true,
+    sessionMode: 'EOD',
+  });
+  if (payload.rows.length === 0) return { captured: false, snapshotDate: latestDate, savedCount: 0 };
+  const saved = saveQuarterlyReportSnapshots(dataDir, payload, latestDate);
+  return { captured: true, snapshotDate: saved.snapshotDate, savedCount: saved.savedCount };
+}
+
+export function listSniperWatchlist(
+  dataDir: string,
+  currentRows?: QuarterlyReportRow[]
+): SniperWatchItem[] {
+  const db = getAppDb(dataDir);
+  const rows = db.query<{
+    symbol: string;
+    target_buy_price: number | null;
+    thesis_note: string | null;
+    primary_archetype: string | null;
+    early_signal_score: number | null;
+    alert_enabled: number;
+    added_at: string;
+    updated_at: string;
+  }>(
+    `SELECT symbol, target_buy_price, thesis_note, primary_archetype,
+            early_signal_score, alert_enabled, added_at, updated_at
+     FROM undervalued_sniper_watchlist
+     ORDER BY updated_at DESC`
+  );
+
+  const bySymbol = new Map<string, QuarterlyReportRow>();
+  if (currentRows) {
+    for (const r of currentRows) bySymbol.set(r.symbol.toUpperCase(), r);
+  }
+
+  return rows.map((r) => {
+    const sym = r.symbol.toUpperCase();
+    const live = bySymbol.get(sym);
+    const currentLtp = live?.ltp ?? null;
+    const effectiveTriggerPrice =
+      r.target_buy_price !== null && r.target_buy_price > 0
+        ? r.target_buy_price
+        : live?.buyZone.buyZoneHigh ?? null;
+    const distancePct =
+      currentLtp !== null && effectiveTriggerPrice !== null && effectiveTriggerPrice > 0
+        ? round1(((currentLtp - effectiveTriggerPrice) / effectiveTriggerPrice) * 100)
+        : null;
+    const triggered =
+      Boolean(r.alert_enabled) &&
+      currentLtp !== null &&
+      effectiveTriggerPrice !== null &&
+      currentLtp <= effectiveTriggerPrice;
+
+    return {
+      symbol: sym,
+      targetBuyPrice: r.target_buy_price,
+      thesisNote: r.thesis_note,
+      primaryArchetype: live?.primaryArchetype ?? r.primary_archetype,
+      earlySignalScore: live?.earlySignalScore ?? r.early_signal_score,
+      alertEnabled: Boolean(r.alert_enabled),
+      addedAt: r.added_at,
+      updatedAt: r.updated_at,
+      currentLtp,
+      effectiveTriggerPrice,
+      distancePct,
+      triggered,
+      buyZoneStatus: live?.buyZone.status,
+      actionTag: live?.buyZone.actionTag,
+      trendState: live?.buyZone.trendState,
+    };
+  });
+}
+
+export function upsertSniperWatchItem(
+  dataDir: string,
+  input: {
+    symbol: string;
+    targetBuyPrice?: number | null;
+    thesisNote?: string | null;
+    primaryArchetype?: string | null;
+    earlySignalScore?: number | null;
+    alertEnabled?: boolean;
+  }
+): SniperWatchItem {
+  const sym = input.symbol.trim().toUpperCase();
+  if (!sym || !/^[A-Z0-9._-]{1,20}$/.test(sym)) {
+    throw new Error('Invalid symbol');
+  }
+  const target =
+    input.targetBuyPrice !== undefined && input.targetBuyPrice !== null && Number.isFinite(Number(input.targetBuyPrice)) && Number(input.targetBuyPrice) > 0
+      ? round2(Number(input.targetBuyPrice))
+      : null;
+  const note = typeof input.thesisNote === 'string' ? input.thesisNote.trim().slice(0, 280) || null : null;
+  const archetype = typeof input.primaryArchetype === 'string' ? input.primaryArchetype.trim().slice(0, 80) || null : null;
+  const score =
+    input.earlySignalScore !== undefined && input.earlySignalScore !== null && Number.isFinite(Number(input.earlySignalScore))
+      ? round1(Number(input.earlySignalScore))
+      : null;
+  const alertEnabled = input.alertEnabled === false ? 0 : 1;
+  const nowIso = new Date().toISOString();
+
+  const db = getAppDb(dataDir);
+  db.run(
+    `INSERT INTO undervalued_sniper_watchlist (
+       symbol, target_buy_price, thesis_note, primary_archetype,
+       early_signal_score, alert_enabled, added_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(symbol) DO UPDATE SET
+       target_buy_price = excluded.target_buy_price,
+       thesis_note = COALESCE(excluded.thesis_note, undervalued_sniper_watchlist.thesis_note),
+       primary_archetype = COALESCE(excluded.primary_archetype, undervalued_sniper_watchlist.primary_archetype),
+       early_signal_score = COALESCE(excluded.early_signal_score, undervalued_sniper_watchlist.early_signal_score),
+       alert_enabled = excluded.alert_enabled,
+       updated_at = excluded.updated_at`,
+    [sym, target, note, archetype, score, alertEnabled, nowIso, nowIso]
+  );
+
+  return {
+    symbol: sym,
+    targetBuyPrice: target,
+    thesisNote: note,
+    primaryArchetype: archetype,
+    earlySignalScore: score,
+    alertEnabled: Boolean(alertEnabled),
+    addedAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export function deleteSniperWatchItem(dataDir: string, symbol: string): boolean {
+  const sym = symbol.trim().toUpperCase();
+  const db = getAppDb(dataDir);
+  const res = db.run(`DELETE FROM undervalued_sniper_watchlist WHERE symbol = ?`, [sym]);
+  return (res?.changes ?? 0) > 0;
 }
 
 export function buildQuarterlyReportsDigest(

@@ -158,6 +158,60 @@ export interface QuarterlyEarlySignal {
   missing: string[];
 }
 
+export type BuyZoneStatus =
+  | 'In Buy Zone'
+  | 'Near Buy Zone'
+  | 'Above Zone'
+  | 'Blocked (Trap)'
+  | 'Unavailable';
+
+export type TrendGuardState =
+  | 'Base / Stabilizing'
+  | 'Deep Oversold'
+  | 'Falling Knife'
+  | 'Extended'
+  | 'Neutral'
+  | 'Unavailable';
+
+export type SniperActionTag = 'SNIPER BUY ZONE' | 'DIP WATCH' | 'WAIT';
+
+export interface QuarterlyBuyZoneSignal {
+  status: BuyZoneStatus;
+  actionTag: SniperActionTag;
+  buyZoneLow: number | null;
+  buyZoneHigh: number | null;
+  distanceToZonePct: number | null; // <=0 means at or below buyZoneHigh
+  anchorsUsed: string[]; // e.g. ['MoS 15% Anchor', 'Own Median P/E', 'Sup->LTP Cost', '120d Support']
+  high52w: number | null;
+  low52w: number | null;
+  drawdown52wPct: number | null; // negative % from 52w high
+  support120d: number | null;
+  sma20: number | null;
+  sma50: number | null;
+  rsi14: number | null;
+  trendState: TrendGuardState;
+  note: string;
+}
+
+export interface SniperWatchItem {
+  symbol: string;
+  targetBuyPrice: number | null;
+  thesisNote: string | null;
+  primaryArchetype: string | null;
+  earlySignalScore: number | null;
+  alertEnabled: boolean;
+  addedAt: string;
+  updatedAt: string;
+  // Live-enriched fields
+  currentLtp?: number | null;
+  effectiveTriggerPrice?: number | null;
+  distancePct?: number | null;
+  triggered?: boolean;
+  buyZoneStatus?: BuyZoneStatus;
+  actionTag?: SniperActionTag;
+  trendState?: TrendGuardState;
+}
+
 export interface QuarterlyReportRow {
   symbol: string;
   companyName: string;
@@ -249,6 +303,9 @@ export interface QuarterlyReportRow {
   primaryArchetype: string; // e.g. 'Operating Leverage', 'Reserve Compounder', 'None'
   primaryArchetypeId: EarlyArchetypeId | null;
 
+  // Buy-Zone & 52W Falling-Knife Guard
+  buyZone: QuarterlyBuyZoneSignal;
+
   // Transparent scores (0–100)
   undervaluedScore: number;
   reportQualityScore: number;
@@ -315,6 +372,10 @@ export interface QuarterlyReportsSummary {
   earlySetupCount: number;
   multiArchetypeCount: number;
   archetypeCounts: Record<EarlyArchetypeId, number>;
+  sniperBuyZoneCount: number;
+  inBuyZoneCount: number;
+  nearBuyZoneCount: number;
+  fallingKnifeCount: number;
   lowCapCount: number;
   midCapCount: number;
   highCapCount: number;
