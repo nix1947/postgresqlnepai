@@ -91,13 +91,34 @@ type SortKey =
   | 'coreFlag'
   | 'inflection'
   | 'reactionGapPct'
+  | 'primaryArchetype'
+  | 'earlySignalScore'
+  | 'ebitdaCr'
+  | 'interestCoverage'
+  | 'priceToEbitda'
+  | 'fcfYieldPct'
+  | 'reserveToCapitalRatio'
+  | 'netDebtCr'
   | 'pe'
   | 'pb'
   | 'marginOfSafetyPct';
 
 type SortDir = 'asc' | 'desc';
 
-type SignalFilter = 'ALL' | 'UNCROWDED' | 'TURNAROUND' | 'CORE_ONLY' | 'AVOID_TRAPS' | 'BELOW_OWN_BAND';
+type SignalFilter =
+  | 'ALL'
+  | 'EARLY_ANY'
+  | 'EARLY_MULTI'
+  | 'ARCH_OP_LEV'
+  | 'ARCH_RESERVE'
+  | 'ARCH_QUALITY'
+  | 'ARCH_CASH'
+  | 'ARCH_DIVERGENCE'
+  | 'UNCROWDED'
+  | 'TURNAROUND'
+  | 'CORE_ONLY'
+  | 'AVOID_TRAPS'
+  | 'BELOW_OWN_BAND';
 
 const QUARTER_OPTIONS = ['ALL', 'Q4', 'Q3', 'Q2', 'Q1', 'Annual'] as const;
 const CAP_OPTIONS: Array<'ALL' | MarketCapCategory> = ['ALL', 'Low Cap', 'Mid Cap', 'High Cap', 'Unknown'];
@@ -172,6 +193,13 @@ function coreFlagTone(flag: string): string {
   return 'text-slate-500 dark:text-slate-400';
 }
 
+function archetypeStatusTone(status: string): string {
+  if (status === 'Strong') return 'text-emerald-700 dark:text-emerald-400';
+  if (status === 'Developing') return 'text-blue-700 dark:text-blue-400';
+  if (status === 'Weak') return 'text-amber-700 dark:text-amber-400';
+  return 'text-slate-400 dark:text-slate-500';
+}
+
 function isBfi(group: string): boolean {
   return group === 'Banking' || group === 'Microfinance';
 }
@@ -197,6 +225,22 @@ function getSortValue(r: QuarterlyReportRow, key: SortKey): string | number | nu
       return r.inflection.label;
     case 'reactionGapPct':
       return r.reactionBroker.reactionGapPct;
+    case 'primaryArchetype':
+      return r.primaryArchetype;
+    case 'earlySignalScore':
+      return r.earlySignalScore;
+    case 'ebitdaCr':
+      return r.derivedRatios.ebitdaCr;
+    case 'interestCoverage':
+      return r.derivedRatios.interestCoverage;
+    case 'priceToEbitda':
+      return r.derivedRatios.priceToEbitda;
+    case 'fcfYieldPct':
+      return r.derivedRatios.fcfYieldPct;
+    case 'reserveToCapitalRatio':
+      return r.derivedRatios.reserveToCapitalRatio;
+    case 'netDebtCr':
+      return r.derivedRatios.netDebtCr;
     default:
       return r[key];
   }
@@ -343,6 +387,13 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       if (sectorFilter !== 'ALL' && r.sector !== sectorFilter) return false;
       if (verdictFilter !== 'ALL' && r.verdict !== verdictFilter) return false;
       if (capFilter !== 'ALL' && r.capCategory !== capFilter) return false;
+      if (signalFilter === 'EARLY_ANY' && r.earlySignalCount < 1) return false;
+      if (signalFilter === 'EARLY_MULTI' && r.earlySignalCount < 2) return false;
+      if (signalFilter === 'ARCH_OP_LEV' && !r.earlySignals.some((s) => s.id === 'operating_leverage' && s.status === 'Strong')) return false;
+      if (signalFilter === 'ARCH_RESERVE' && !r.earlySignals.some((s) => s.id === 'reserve_compounder' && s.status === 'Strong')) return false;
+      if (signalFilter === 'ARCH_QUALITY' && !r.earlySignals.some((s) => s.id === 'quality_low_band' && s.status === 'Strong')) return false;
+      if (signalFilter === 'ARCH_CASH' && !r.earlySignals.some((s) => s.id === 'cash_flow_fortress' && s.status === 'Strong')) return false;
+      if (signalFilter === 'ARCH_DIVERGENCE' && !r.earlySignals.some((s) => s.id === 'deep_value_divergence' && s.status === 'Strong')) return false;
       if (signalFilter === 'UNCROWDED' && !r.reactionBroker.uncrowdedSetup) return false;
       if (signalFilter === 'TURNAROUND' && r.inflection.label !== 'Turnaround Accelerating') return false;
       if (signalFilter === 'CORE_ONLY' && r.coreQuality.flag !== 'Core-Driven') return false;
@@ -440,6 +491,11 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       'Current Assets (Cr)', 'Current Liabilities (Cr)', 'Current Ratio', 'Debt / Equity',
       'Deposits (Cr)', 'Loans (Cr)', 'CD Ratio %', 'NPL %', 'CAR %',
       'Net Premium (Cr)', 'Claim Ratio %', 'Solvency Ratio',
+      // Derived BS/PL Ratios & Early Archetype Signals
+      'EBITDA (Cr)', 'Interest Coverage (x)', 'Cash EPS', 'P/EBITDA (x)',
+      'Reserves / Paid-Up (x)', 'Retained / Paid-Up %', 'Net Debt (Cr)', 'Net Debt / Equity',
+      'FCF Yield %', 'Owner Earnings Yield %', 'Asset Turnover', 'Leverage (Assets/Equity)',
+      'Primary Early Archetype', 'Early Signal Score', 'Strong Archetype Count', 'Triggered Archetypes',
       // Valuation & 6 Signals
       'P/E', 'Sector P/E %ile', 'P/B', 'Sector P/B %ile', 'PEG', 'Fair Value', 'Margin of Safety %',
       'Core Quality Flag', 'OCF / NP Ratio', 'Dilution Status', 'Share Capital YoY %',
@@ -448,6 +504,10 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     ];
     const lines = [headers.map(csvCell).join(',')];
     for (const r of filteredRows) {
+      const triggeredNames = r.earlySignals
+        .filter((s) => s.status === 'Strong')
+        .map((s) => s.shortLabel)
+        .join('; ');
       lines.push(
         [
           r.symbol, r.companyName, r.sector, r.sectorGroup, r.fiscalYear, r.quarter, r.periodLabel, r.publicationDate ?? '',
@@ -467,6 +527,10 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           r.currentAssetsCr ?? '', r.currentLiabilitiesCr ?? '', r.currentRatio ?? '', r.debtToEquity ?? '',
           r.depositsCr ?? '', r.loansCr ?? '', r.cdRatioPct ?? '', r.nplPct ?? '', r.carPct ?? '',
           r.netPremiumCr ?? '', r.claimRatioPct ?? '', r.solvencyRatio ?? '',
+          r.derivedRatios.ebitdaCr ?? '', r.derivedRatios.interestCoverage ?? '', r.derivedRatios.cashEarningsPerShare ?? '', r.derivedRatios.priceToEbitda ?? '',
+          r.derivedRatios.reserveToCapitalRatio ?? '', r.derivedRatios.retainedToCapitalPct ?? '', r.derivedRatios.netDebtCr ?? '', r.derivedRatios.netDebtToEquity ?? '',
+          r.derivedRatios.fcfYieldPct ?? '', r.derivedRatios.ownerEarningsYieldPct ?? '', r.derivedRatios.assetTurnover ?? '', r.derivedRatios.leverageRatio ?? '',
+          r.primaryArchetype, r.earlySignalScore, r.earlySignalCount, triggeredNames,
           r.pe ?? '', r.sectorPePercentile ?? '', r.pb ?? '', r.sectorPbPercentile ?? '', r.peg ?? '', r.intrinsicValue ?? '', r.marginOfSafetyPct ?? '',
           r.coreQuality.flag, r.coreQuality.ocfToProfitRatio ?? '', r.dilution.status, r.dilution.shareCapitalYoyPct ?? '',
           r.inflection.label, r.reactionBroker.priceRet60dPct ?? '', r.reactionBroker.reactionGapPct ?? '', r.reactionBroker.smartBrokerLabel ?? '',
@@ -607,12 +671,12 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           {[
             { label: 'Analyzed', val: String(summary?.totalEvaluated ?? 0), cls: 'text-slate-900 dark:text-slate-100' },
             { label: 'Undervalued', val: String(summary?.undervaluedImprovingCount ?? 0), cls: 'text-emerald-700 dark:text-emerald-400' },
+            { label: 'Early Setups', val: String(summary?.earlySetupCount ?? 0), sub: `${summary?.multiArchetypeCount ?? 0} multi-signal`, cls: 'text-emerald-700 dark:text-emerald-400' },
             { label: 'Low / Mid / High', val: `${summary?.lowCapCount ?? 0} / ${summary?.midCapCount ?? 0} / ${summary?.highCapCount ?? 0}`, cls: 'text-slate-900 dark:text-slate-100' },
             { label: 'Turnarounds', val: String(summary?.turnaroundCount ?? 0), cls: 'text-blue-700 dark:text-blue-400' },
             { label: 'Uncrowded', val: String(summary?.uncrowdedCount ?? 0), cls: 'text-emerald-700 dark:text-emerald-400' },
             { label: 'One-Off / OCF', val: String(summary?.oneOffRiskCount ?? 0), cls: 'text-red-700 dark:text-red-400' },
-            { label: 'Active FY', val: fyFilter === 'ALL' ? 'Latest' : fyFilter, cls: 'text-blue-700 dark:text-blue-400' },
-            { label: 'Mode', val: `${summary?.sessionMode ?? sessionMode}`, sub: summary?.asOfDate ?? undefined, cls: 'text-slate-900 dark:text-slate-100' },
+            { label: 'FY / Mode', val: fyFilter === 'ALL' ? 'Latest' : fyFilter, sub: `${summary?.sessionMode ?? sessionMode}${summary?.asOfDate ? ` · ${summary.asOfDate}` : ''}`, cls: 'text-blue-700 dark:text-blue-400' },
           ].map((k) => (
             <div
               key={k.label}
@@ -664,31 +728,60 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           )}
         </div>
 
-        {/* Signal Quick Filters */}
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 w-fit">
-          {(
-            [
-              { id: 'ALL', label: 'All Signals' },
-              { id: 'AVOID_TRAPS', label: 'Hide Traps (Clean Only)' },
-              { id: 'CORE_ONLY', label: 'Core-Driven Only' },
-              { id: 'TURNAROUND', label: 'Turnaround Accelerating' },
-              { id: 'UNCROWDED', label: 'Uncrowded Reaction Gap' },
-              { id: 'BELOW_OWN_BAND', label: 'Below Own 3Y Band' },
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setSignalFilter(tab.id)}
-              className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                signalFilter === tab.id
-                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* Early BS/PL Archetype Quick Filters */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-md border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 w-fit">
+            {(
+              [
+                { id: 'EARLY_ANY', label: `All Early Setups (${summary?.earlySetupCount ?? 0})` },
+                { id: 'EARLY_MULTI', label: `Multi-Signal ≥2 (${summary?.multiArchetypeCount ?? 0})` },
+                { id: 'ARCH_OP_LEV', label: `Op. Leverage (${summary?.archetypeCounts?.operating_leverage ?? 0})` },
+                { id: 'ARCH_RESERVE', label: `Reserve Comp. (${summary?.archetypeCounts?.reserve_compounder ?? 0})` },
+                { id: 'ARCH_QUALITY', label: `Quality Low Band (${summary?.archetypeCounts?.quality_low_band ?? 0})` },
+                { id: 'ARCH_CASH', label: `Cash Fortress (${summary?.archetypeCounts?.cash_flow_fortress ?? 0})` },
+                { id: 'ARCH_DIVERGENCE', label: `Deep-Value Div. (${summary?.archetypeCounts?.deep_value_divergence ?? 0})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSignalFilter(signalFilter === tab.id ? 'ALL' : tab.id)}
+                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  signalFilter === tab.id
+                    ? 'bg-emerald-700 text-white'
+                    : 'text-emerald-900/80 dark:text-emerald-200/90 hover:bg-white dark:hover:bg-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 w-fit">
+            {(
+              [
+                { id: 'ALL', label: 'All Signals' },
+                { id: 'AVOID_TRAPS', label: 'Hide Traps (Clean Only)' },
+                { id: 'CORE_ONLY', label: 'Core-Driven Only' },
+                { id: 'TURNAROUND', label: 'Turnaround Accelerating' },
+                { id: 'UNCROWDED', label: 'Uncrowded Reaction Gap' },
+                { id: 'BELOW_OWN_BAND', label: 'Below Own 3Y Band' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSignalFilter(tab.id)}
+                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                  signalFilter === tab.id
+                    ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Category & FY Dropdown Filters */}
@@ -864,6 +957,8 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                     <>
                       {renderSortHeader('verdict', 'Verdict', 'left')}
                       {renderSortHeader('undervaluedScore', 'Score', 'right')}
+                      {renderSortHeader('primaryArchetype', 'Early Setup', 'left')}
+                      {renderSortHeader('earlySignalScore', 'Setup Sc.', 'right')}
                       {renderSortHeader('coreFlag', 'Quality / Trap', 'left')}
                       {renderSortHeader('inflection', 'Inflection', 'left')}
                       {renderSortHeader('reactionGapPct', '60d Gap', 'right')}
@@ -878,8 +973,11 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                       {renderSortHeader('revenueCr', 'Op. Rev (YoY)', 'right')}
                       {renderSortHeader('operatingProfitCr', 'Op. Profit (YoY)', 'right')}
                       {renderSortHeader('ebitCr', 'EBIT', 'right')}
+                      {renderSortHeader('ebitdaCr', 'EBITDA', 'right')}
                       {renderSortHeader('depreciationCr', 'Depr.', 'right')}
                       {renderSortHeader('interestExpenseCr', 'Interest Exp', 'right')}
+                      {renderSortHeader('interestCoverage', 'Int. Cov', 'right')}
+                      {renderSortHeader('priceToEbitda', 'P/EBITDA', 'right')}
                       {renderSortHeader('netProfitCr', 'Net Profit (YoY)', 'right')}
                       {renderSortHeader('operatingMarginPct', 'Op. Margin', 'right')}
                       {renderSortHeader('netMarginPct', 'Net Margin', 'right')}
@@ -890,6 +988,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                       {renderSortHeader('ocfCr', 'OCF', 'right')}
                       {renderSortHeader('capexCr', 'CapEx', 'right')}
                       {renderSortHeader('fcfCr', 'FCF', 'right')}
+                      {renderSortHeader('fcfYieldPct', 'FCF Yield', 'right')}
                       {renderSortHeader('ownerEarningsCr', 'Owner Earn', 'right')}
                       {renderSortHeader('dividendYieldPct', 'Div Yield', 'right')}
                       {renderSortHeader('payoutRatioPct', 'Payout %', 'right')}
@@ -905,9 +1004,11 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                       {renderSortHeader('totalAssetsCr', 'Total Assets', 'right')}
                       {renderSortHeader('totalLiabilitiesCr', 'Total Liab.', 'right')}
                       {renderSortHeader('reservesCr', 'Reserves', 'right')}
+                      {renderSortHeader('reserveToCapitalRatio', 'Res/Cap', 'right')}
                       {renderSortHeader('retainedEarningsCr', 'Retained Earn', 'right')}
                       {renderSortHeader('totalDebtCr', 'Total Debt', 'right')}
                       {renderSortHeader('cashCr', 'Cash', 'right')}
+                      {renderSortHeader('netDebtCr', 'Net Debt', 'right')}
                       {renderSortHeader('currentAssetsCr', 'Curr. Assets', 'right')}
                       {renderSortHeader('currentLiabilitiesCr', 'Curr. Liab.', 'right')}
                       {renderSortHeader('currentRatio', 'Curr. Ratio', 'right')}
@@ -983,6 +1084,19 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                             {row.undervaluedScore.toFixed(0)}
                           </td>
                           <td className="py-2 px-2 whitespace-nowrap text-[11px]">
+                            <div className={`font-medium ${row.earlySignalCount > 0 ? 'text-emerald-700 dark:text-emerald-400' : row.primaryArchetype === 'Developing' ? 'text-blue-700 dark:text-blue-400' : 'text-slate-500 dark:text-slate-400'}`}>
+                              {row.primaryArchetype}
+                            </div>
+                            {row.earlySignalCount > 1 && (
+                              <div className="text-[10px] font-mono text-emerald-600/90 dark:text-emerald-400/90">
+                                {row.earlySignalCount} strong
+                              </div>
+                            )}
+                          </td>
+                          <td className={`py-2 px-2 whitespace-nowrap text-right font-mono font-semibold tabular-nums ${row.earlySignalScore >= 70 ? 'text-emerald-700 dark:text-emerald-400' : row.earlySignalScore >= 50 ? 'text-blue-700 dark:text-blue-400' : 'text-slate-600 dark:text-slate-400'}`}>
+                            {row.earlySignalScore.toFixed(0)}
+                          </td>
+                          <td className="py-2 px-2 whitespace-nowrap text-[11px]">
                             <div className={`font-medium ${coreFlagTone(row.coreQuality.flag)}`}>{row.coreQuality.flag}</div>
                             {row.dilution.status === 'Diluted' && (
                               <div className="text-[10px] text-amber-700 dark:text-amber-400">Diluted</div>
@@ -1022,8 +1136,11 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                             <div className={`text-[10px] ${pctTone(row.operatingProfitYoyPct)}`}>{fmtSignedPct(row.operatingProfitYoyPct)}</div>
                           </td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.ebitCr)}</td>
+                          <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">{fmtCr(row.derivedRatios.ebitdaCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.depreciationCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.interestExpenseCr)}</td>
+                          <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtOpt(row.derivedRatios.interestCoverage, 'x', 2)}</td>
+                          <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtOpt(row.derivedRatios.priceToEbitda, 'x', 1)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums">
                             <div className="text-slate-900 dark:text-slate-100">{fmtCr(row.netProfitCr)}</div>
                             <div className={`text-[10px] ${pctTone(row.netProfitYoyPct)}`}>{fmtSignedPct(row.netProfitYoyPct)}</div>
@@ -1040,6 +1157,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.ocfCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.capexCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.fcfCr)}</td>
+                          <td className={`py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums ${pctTone(row.derivedRatios.fcfYieldPct)}`}>{fmtOpt(row.derivedRatios.fcfYieldPct, '%', 2)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.ownerEarningsCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtOpt(row.dividendYieldPct, '%', 2)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtOpt(row.payoutRatioPct, '%', 1)}</td>
@@ -1058,9 +1176,11 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">{fmtCr(row.totalAssetsCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.totalLiabilitiesCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.reservesCr)}</td>
+                          <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">{fmtOpt(row.derivedRatios.reserveToCapitalRatio, 'x', 2)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.retainedEarningsCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.totalDebtCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.cashCr)}</td>
+                          <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.derivedRatios.netDebtCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.currentAssetsCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtCr(row.currentLiabilitiesCr)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtOpt(row.currentRatio, 'x', 2)}</td>
@@ -1113,6 +1233,58 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Early-Entry BS/PL Undervalued Archetype Signals */}
+          {selected.earlySignals?.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  Early-Entry BS/PL Undervalued Archetypes (Zero Hardcode)
+                </h3>
+                <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                  Setup Score: <strong className="text-slate-900 dark:text-slate-100">{selected.earlySignalScore.toFixed(0)}/100</strong> · {selected.earlySignalCount} Strong Archetype(s)
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-2.5 text-xs">
+                {selected.earlySignals.map((sig) => (
+                  <div
+                    key={sig.id}
+                    className={`border rounded-md p-2.5 space-y-1 ${
+                      sig.status === 'Strong'
+                        ? 'border-emerald-300 dark:border-emerald-800/80 bg-emerald-50/40 dark:bg-emerald-950/20'
+                        : sig.status === 'Developing'
+                          ? 'border-blue-200 dark:border-blue-900/60 bg-blue-50/30 dark:bg-blue-950/20'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-1.5">
+                      <span className="font-semibold text-[11px] text-slate-900 dark:text-slate-100 leading-tight">
+                        {sig.label}
+                      </span>
+                      <span className={`font-semibold text-[10px] whitespace-nowrap ${archetypeStatusTone(sig.status)}`}>
+                        {sig.status}
+                      </span>
+                    </div>
+                    <div className="font-mono tabular-nums text-[10px] text-slate-600 dark:text-slate-400">
+                      Checks: {sig.evidenceMet}/{sig.availableChecks} met ({sig.score.toFixed(0)}/100)
+                    </div>
+                    {sig.reasons.length > 0 && (
+                      <ul className="space-y-0.5 text-[10px] text-slate-700 dark:text-slate-300">
+                        {sig.reasons.slice(0, 3).map((reason) => (
+                          <li key={reason}>• {reason}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {sig.status === 'Unavailable' && sig.missing.length > 0 && (
+                      <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                        Missing: {sig.missing.slice(0, 2).join(', ')}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 text-xs">
             <div className="border border-slate-200 dark:border-slate-800 rounded-md p-3 bg-slate-50/50 dark:bg-slate-950/40 space-y-1">

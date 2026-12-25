@@ -527,3 +527,156 @@ test('Balance Sheet & P&L statement columns and fiscalYears populate cleanly', (
   assert.equal(r.capexCr, 8);
   assert.deepEqual(res.summary.fiscalYears, ['2082/83', '2081/82']);
 });
+
+test('Early BS/PL archetypes detect Operating Leverage, Reserve Compounder, Quality Low-Band, and Cash Fortress cleanly', () => {
+  // 1) Hydro ramp-up / operating leverage (high depreciation masks cash EBITDA, safe interest coverage, cheap valuation)
+  const hydro = makeCompany({
+    symbol: 'HYD_EARLY',
+    sectorGroup: 'Hydropower',
+    ltp: 320,
+    pe: 18,
+    pb: 1.6,
+    intrinsicValue: 440,
+    revenueYoyPct: 22,
+    opProfitYoyPct: 24,
+    netProfitYoyPct: 18,
+    epsYoyPct: 18,
+    roePct: 14,
+    netProfitCr: 15,
+    ocfCr: 30,
+  });
+  hydro.keyMetrics.debtToEquity = 1.1;
+  hydro.keyMetrics.fcfCr = 20;
+  const hydroRec = makeRecord({ symbol: 'HYD_EARLY', fy: '2082/83', quarter: 'Q4', sortKey: 20824, pubDate: '2026-08-01', revenue: 1e9, netProfit: 1.5e8, eps: 18, shareCapital: 8e8 });
+  hydroRec.metrics.ebit.value = 3.5e8;
+  hydroRec.metrics.depreciation.value = 1.5e8; // EBITDA = 50 Cr vs NP 15 Cr
+  hydroRec.metrics.interestExpense.value = 1.2e8; // Int cov = 2.92x
+  hydroRec.metrics.netWorth.value = 1.2e9;
+  hydroRec.metrics.totalDebt.value = 1.32e9;
+  hydroRec.metrics.cashAndEquivalents.value = 2e8;
+  hydroRec.metrics.freeCashFlow.value = 2e8;
+  hydroRec.metrics.currentAssets.value = 4e8;
+  hydroRec.metrics.currentLiabilities.value = 2e8;
+
+  // 2) Reserve & BVPS compounder (high reserves vs paid-up, positive retained, low debt, cheap P/B & MoS)
+  const comp = makeCompany({
+    symbol: 'COMP_EARLY',
+    sectorGroup: 'Other',
+    ltp: 450,
+    pe: 13,
+    pb: 1.3,
+    intrinsicValue: 620,
+    revenueYoyPct: 16,
+    opProfitYoyPct: 18,
+    netProfitYoyPct: 20,
+    epsYoyPct: 20,
+    roePct: 18,
+    netProfitCr: 22,
+    ocfCr: 24,
+  });
+  comp.keyMetrics.bvpsYoyPct = 14;
+  comp.keyMetrics.debtToEquity = 0.25;
+  comp.keyMetrics.fcfCr = 18;
+  const compRec = makeRecord({ symbol: 'COMP_EARLY', fy: '2082/83', quarter: 'Q4', sortKey: 20824, pubDate: '2026-08-01', revenue: 8e8, netProfit: 2.2e8, eps: 35, shareCapital: 5e8 });
+  compRec.metrics.reserves.value = 6e8; // 1.2x paid-up
+  compRec.metrics.retainedEarnings.value = 2.5e8; // 50% of paid-up
+  compRec.metrics.totalDebt.value = 1e8;
+  compRec.metrics.cashAndEquivalents.value = 2.2e8; // net cash
+  compRec.metrics.netWorth.value = 1.35e9;
+  compRec.metrics.freeCashFlow.value = 1.8e8;
+  compRec.metrics.currentAssets.value = 5e8;
+  compRec.metrics.currentLiabilities.value = 2e8;
+
+  // 3) Quality BFI at low band (low NPL, strong CAR, disciplined CD, retained buffer, dividend yield, good MoS)
+  const bank = makeCompany({
+    symbol: 'BANK_EARLY',
+    sectorGroup: 'Banking',
+    ltp: 380,
+    pe: 11,
+    pb: 1.4,
+    intrinsicValue: 520,
+    revenueYoyPct: 10,
+    opProfitYoyPct: 12,
+    netProfitYoyPct: 14,
+    epsYoyPct: 14,
+    roePct: 15,
+    nplPct: 1.1,
+    carPct: 13.8,
+  });
+  bank.keyMetrics.nplQoqDeltaPct = -0.15;
+  const bankRec = makeRecord({ symbol: 'BANK_EARLY', fy: '2082/83', quarter: 'Q4', sortKey: 20824, pubDate: '2026-08-01', revenue: 4e9, netProfit: 2.2e9, eps: 34, shareCapital: 6e9 });
+  bankRec.metrics.reserves.value = 5e9;
+  bankRec.metrics.retainedEarnings.value = 1.8e9;
+  bankRec.metrics.cdRatioPct.value = 78.5;
+  bankRec.metrics.nplPct.value = 1.1;
+  bankRec.metrics.carPct.value = 13.8;
+  bankRec.metrics.dividendYieldPct.value = 4.2;
+  bankRec.metrics.payoutRatioPct.value = 60;
+
+  // 4) Anomalous row (NP > 1.15 * Rev) must NOT earn any Strong archetype
+  const anom = makeCompany({
+    symbol: 'ANOM_CO',
+    sectorGroup: 'Manufacturing',
+    ltp: 1000,
+    pe: 8,
+    pb: 1.1,
+    intrinsicValue: 1500,
+    revenueYoyPct: 20,
+    opProfitYoyPct: 20,
+    netProfitYoyPct: 20,
+    epsYoyPct: 20,
+    roePct: 30,
+    netProfitCr: 40,
+  });
+  anom.keyMetrics.revenueCr = 2;
+  const anomRec = makeRecord({ symbol: 'ANOM_CO', fy: '2082/83', quarter: 'Q4', sortKey: 20824, pubDate: '2026-08-01', revenue: 2e7, netProfit: 4e8, eps: 50, shareCapital: 5e8 });
+  anomRec.metrics.reserves.value = 6e8;
+  anomRec.metrics.retainedEarnings.value = 2e8;
+  anomRec.metrics.debtToEquity.value = 0.2;
+
+  const res = scoreQuarterlyReportUniverse([hydro, comp, bank, anom], {
+    historyBySymbol: new Map([
+      ['HYD_EARLY', [hydroRec]],
+      ['COMP_EARLY', [compRec]],
+      ['BANK_EARLY', [bankRec]],
+      ['ANOM_CO', [anomRec]],
+    ]),
+    benchmarkFdRatePct: 6.5,
+  });
+
+  const rHydro = res.rows.find((r) => r.symbol === 'HYD_EARLY')!;
+  const rComp = res.rows.find((r) => r.symbol === 'COMP_EARLY')!;
+  const rBank = res.rows.find((r) => r.symbol === 'BANK_EARLY')!;
+  const rAnom = res.rows.find((r) => r.symbol === 'ANOM_CO')!;
+
+  assert.equal(rHydro.derivedRatios.ebitdaCr, 50);
+  assert.equal(rHydro.derivedRatios.interestCoverage, 2.92);
+  assert.equal(
+    rHydro.earlySignals.find((s) => s.id === 'operating_leverage')?.status,
+    'Strong'
+  );
+  assert.equal(
+    rHydro.earlySignals.find((s) => s.id === 'cash_flow_fortress')?.status,
+    'Strong'
+  );
+
+  assert.equal(rComp.derivedRatios.reserveToCapitalRatio, 1.2);
+  assert.equal(rComp.derivedRatios.netDebtCr, -12);
+  assert.equal(
+    rComp.earlySignals.find((s) => s.id === 'reserve_compounder')?.status,
+    'Strong'
+  );
+  assert.ok(rComp.earlySignalCount >= 2);
+
+  assert.equal(
+    rBank.earlySignals.find((s) => s.id === 'quality_low_band')?.status,
+    'Strong'
+  );
+
+  assert.equal(rAnom.coreQuality.flag, 'Data Anomaly');
+  assert.equal(rAnom.earlySignalCount, 0);
+  assert.ok(res.summary.earlySetupCount >= 3);
+  assert.ok(res.summary.archetypeCounts.operating_leverage >= 1);
+  assert.ok(res.summary.archetypeCounts.reserve_compounder >= 1);
+  assert.ok(res.summary.archetypeCounts.quality_low_band >= 1);
+});

@@ -121,6 +121,43 @@ export interface QuarterlyHistoryPoint {
   carPct: number | null;
 }
 
+export type EarlyArchetypeId =
+  | 'operating_leverage'
+  | 'reserve_compounder'
+  | 'quality_low_band'
+  | 'cash_flow_fortress'
+  | 'deep_value_divergence';
+
+export type EarlyArchetypeStatus = 'Strong' | 'Developing' | 'Weak' | 'Unavailable';
+
+export interface QuarterlyDerivedRatios {
+  ebitdaCr: number | null;
+  interestCoverage: number | null;
+  cashEarningsPerShare: number | null;
+  priceToEbitda: number | null;
+  reserveToCapitalRatio: number | null;
+  retainedToCapitalPct: number | null;
+  netDebtCr: number | null;
+  netDebtToEquity: number | null;
+  fcfYieldPct: number | null;
+  ownerEarningsYieldPct: number | null;
+  assetTurnover: number | null;
+  leverageRatio: number | null;
+}
+
+export interface QuarterlyEarlySignal {
+  id: EarlyArchetypeId;
+  label: string;
+  shortLabel: string;
+  status: EarlyArchetypeStatus;
+  score: number; // 0-100 confidence-adjusted
+  evidenceMet: number;
+  evidenceTotal: number;
+  availableChecks: number;
+  reasons: string[];
+  missing: string[];
+}
+
 export interface QuarterlyReportRow {
   symbol: string;
   companyName: string;
@@ -204,6 +241,14 @@ export interface QuarterlyReportRow {
   claimRatioPct: number | null;
   solvencyRatio: number | null;
 
+  // Derived BS/PL/CF ratios & Early Undervalued Archetype Signals
+  derivedRatios: QuarterlyDerivedRatios;
+  earlySignals: QuarterlyEarlySignal[];
+  earlySignalScore: number; // 0-100
+  earlySignalCount: number; // count of 'Strong' archetypes
+  primaryArchetype: string; // e.g. 'Operating Leverage', 'Reserve Compounder', 'None'
+  primaryArchetypeId: EarlyArchetypeId | null;
+
   // Transparent scores (0–100)
   undervaluedScore: number;
   reportQualityScore: number;
@@ -267,6 +312,9 @@ export interface QuarterlyReportsSummary {
   dilutedCount: number;
   turnaroundCount: number;
   uncrowdedCount: number;
+  earlySetupCount: number;
+  multiArchetypeCount: number;
+  archetypeCounts: Record<EarlyArchetypeId, number>;
   lowCapCount: number;
   midCapCount: number;
   highCapCount: number;

@@ -5,10 +5,13 @@ import type {
 } from '../../src/types/fundamental.ts';
 import type { PriceRow } from '../../src/types/market.ts';
 import type {
+  EarlyArchetypeId,
   MarketCapCategory,
   OwnHistoricalValuationBand,
   QuarterlyCoreQualitySignal,
+  QuarterlyDerivedRatios,
   QuarterlyDilutionSignal,
+  QuarterlyEarlySignal,
   QuarterlyHistoryPoint,
   QuarterlyInflectionSignal,
   QuarterlyReactionAndBrokerSignal,
@@ -695,6 +698,709 @@ export function computeOwnHistoricalBand(
   };
 }
 
+export interface DerivedRatioInputs {
+  sectorGroup: SectorGroup;
+  marketCapCr: number | null;
+  paidUpCapitalCr: number | null;
+  outstandingShares: number | null;
+  operatingProfitCr: number | null;
+  ebitCr: number | null;
+  depreciationCr: number | null;
+  interestExpenseCr: number | null;
+  netProfitCr: number | null;
+  revenueCr: number | null;
+  netWorthCr: number | null;
+  totalAssetsCr: number | null;
+  reservesCr: number | null;
+  retainedEarningsCr: number | null;
+  totalDebtCr: number | null;
+  cashCr: number | null;
+  fcfCr: number | null;
+  ownerEarningsCr: number | null;
+}
+
+/** Computes transparent Balance Sheet, P&L, and Cash Flow derived ratios (zero fabrication). */
+export function computeDerivedRatios(inp: DerivedRatioInputs): QuarterlyDerivedRatios {
+  const bfi = isBfiOrMicro(inp.sectorGroup);
+
+  const operatingBase = inp.ebitCr ?? (!bfi ? inp.operatingProfitCr : null);
+  const ebitdaCr =
+    !bfi && operatingBase !== null && inp.depreciationCr !== null
+      ? round2(operatingBase + inp.depreciationCr)
+      : null;
+
+  const interestCoverage =
+    !bfi &&
+    operatingBase !== null &&
+    inp.interestExpenseCr !== null &&
+    inp.interestExpenseCr > 0
+      ? round2(operatingBase / inp.interestExpenseCr)
+      : null;
+
+  const effShares =
+    inp.outstandingShares !== null && inp.outstandingShares > 0
+      ? inp.outstandingShares
+      : inp.paidUpCapitalCr !== null && inp.paidUpCapitalCr > 0
+        ? (inp.paidUpCapitalCr * CRORE) / 100
+        : null;
+
+  const cashEarningsPerShare =
+    !bfi &&
+    inp.netProfitCr !== null &&
+    inp.depreciationCr !== null &&
+    effShares !== null &&
+    effShares > 0
+      ? round2(((inp.netProfitCr + inp.depreciationCr) * CRORE) / effShares)
+      : null;
+
+  const priceToEbitda =
+    ebitdaCr !== null && ebitdaCr > 0 && inp.marketCapCr !== null && inp.marketCapCr > 0
+      ? round2(inp.marketCapCr / ebitdaCr)
+      : null;
+
+  const reserveToCapitalRatio =
+    inp.reservesCr !== null && inp.paidUpCapitalCr !== null && inp.paidUpCapitalCr > 0
+      ? round2(inp.reservesCr / inp.paidUpCapitalCr)
+      : null;
+
+  const retainedToCapitalPct =
+    inp.retainedEarningsCr !== null && inp.paidUpCapitalCr !== null && inp.paidUpCapitalCr > 0
+      ? round1((inp.retainedEarningsCr / inp.paidUpCapitalCr) * 100)
+      : null;
+
+  const netDebtCr =
+    inp.totalDebtCr !== null && inp.cashCr !== null
+      ? round2(inp.totalDebtCr - inp.cashCr)
+      : null;
+
+  const netDebtToEquity =
+    netDebtCr !== null && inp.netWorthCr !== null && inp.netWorthCr > 0
+      ? round2(netDebtCr / inp.netWorthCr)
+      : null;
+
+  const fcfYieldPct =
+    inp.fcfCr !== null && inp.marketCapCr !== null && inp.marketCapCr > 0
+      ? round2((inp.fcfCr / inp.marketCapCr) * 100)
+      : null;
+
+  const ownerEarningsYieldPct =
+    inp.ownerEarningsCr !== null && inp.marketCapCr !== null && inp.marketCapCr > 0
+      ? round2((inp.ownerEarningsCr / inp.marketCapCr) * 100)
+      : null;
+
+  const assetTurnover =
+    inp.revenueCr !== null && inp.totalAssetsCr !== null && inp.totalAssetsCr > 0
+      ? round2(inp.revenueCr / inp.totalAssetsCr)
+      : null;
+
+  const leverageRatio =
+    inp.totalAssetsCr !== null && inp.netWorthCr !== null && inp.netWorthCr > 0
+      ? round2(inp.totalAssetsCr / inp.netWorthCr)
+      : null;
+
+  return {
+    ebitdaCr,
+    interestCoverage,
+    cashEarningsPerShare,
+    priceToEbitda,
+    reserveToCapitalRatio,
+    retainedToCapitalPct,
+    netDebtCr,
+    netDebtToEquity,
+    fcfYieldPct,
+    ownerEarningsYieldPct,
+    assetTurnover,
+    leverageRatio,
+  };
+}
+
+interface EarlyCheck {
+  label: string;
+  available: boolean;
+  passed: boolean;
+  reason?: string;
+}
+
+function finalizeArchetype(
+  id: EarlyArchetypeId,
+  label: string,
+  shortLabel: string,
+  checks: EarlyCheck[],
+  blockedByAnomaly: boolean,
+  minChecksRequired = 3
+): QuarterlyEarlySignal {
+  const available = checks.filter((c) => c.available);
+  const met = available.filter((c) => c.passed);
+  const missing = checks.filter((c) => !c.available).map((c) => c.label);
+  const reasons = met.map((c) => c.reason || c.label);
+
+  if (available.length < minChecksRequired) {
+    return {
+      id,
+      label,
+      shortLabel,
+      status: 'Unavailable',
+      score: 0,
+      evidenceMet: met.length,
+      evidenceTotal: checks.length,
+      availableChecks: available.length,
+      reasons,
+      missing,
+    };
+  }
+
+  const hitRate = met.length / available.length;
+  const coverageFactor = Math.min(1, available.length / checks.length);
+  // Confidence-adjusted score: needs breadth of real BS/PL metrics to reach Strong
+  let score = round1(clamp(hitRate * 85 + coverageFactor * 15, 0, 100));
+  if (blockedByAnomaly) score = Math.max(0, round1(score - 35));
+
+  let status: QuarterlyEarlySignal['status'];
+  if (!blockedByAnomaly && met.length >= 3 && hitRate >= 0.72) {
+    status = 'Strong';
+  } else if (!blockedByAnomaly && met.length >= 2 && hitRate >= 0.45) {
+    status = 'Developing';
+  } else {
+    status = 'Weak';
+  }
+
+  return {
+    id,
+    label,
+    shortLabel,
+    status,
+    score,
+    evidenceMet: met.length,
+    evidenceTotal: checks.length,
+    availableChecks: available.length,
+    reasons,
+    missing,
+  };
+}
+
+export interface EarlyArchetypeContext {
+  sectorGroup: SectorGroup;
+  benchmarkFdRatePct: number;
+  revenueYoyPct: number | null;
+  operatingProfitYoyPct: number | null;
+  netProfitYoyPct: number | null;
+  operatingMarginPct: number | null;
+  netProfitCr: number | null;
+  depreciationCr: number | null;
+  ocfCr: number | null;
+  fcfCr: number | null;
+  ownerEarningsCr: number | null;
+  roePct: number | null;
+  roaPct: number | null;
+  roicPct: number | null;
+  bvpsYoyPct: number | null;
+  dividendYieldPct: number | null;
+  payoutRatioPct: number | null;
+  retainedEarningsCr: number | null;
+  totalDebtCr: number | null;
+  cashCr: number | null;
+  currentRatio: number | null;
+  debtToEquity: number | null;
+  nplPct: number | null;
+  nplQoqDeltaPct: number | null;
+  carPct: number | null;
+  cdRatioPct: number | null;
+  claimRatioPct: number | null;
+  solvencyRatio: number | null;
+  earningsYieldPct: number | null;
+  marginOfSafetyPct: number | null;
+  pePctile: number | null;
+  pbPctile: number | null;
+  sectorRoePctile: number | null;
+  sectorReservePctile: number | null;
+  sectorDePctile: number | null;
+  sectorPriceToEbitdaPctile: number | null;
+  sectorNplPctile: number | null;
+  sectorCarPctile: number | null;
+  derived: QuarterlyDerivedRatios;
+  coreQuality: QuarterlyCoreQualitySignal;
+  dilution: QuarterlyDilutionSignal;
+  sectorDrivers: QuarterlySectorDrivers;
+  reactionBroker: QuarterlyReactionAndBrokerSignal;
+  ownValuationBand: OwnHistoricalValuationBand;
+}
+
+/**
+ * Zero-hardcode BS/PL/CF Early-Entry Undervalued Archetype Signals.
+ * Uses sector-relative percentiles, balance-sheet resilience, and cash-flow leverage
+ * to spot undervalued setups before full market re-rating.
+ */
+export function computeEarlyArchetypeSignals(ctx: EarlyArchetypeContext): {
+  earlySignals: QuarterlyEarlySignal[];
+  earlySignalScore: number;
+  earlySignalCount: number;
+  primaryArchetype: string;
+  primaryArchetypeId: EarlyArchetypeId | null;
+} {
+  const bfi = isBfiOrMicro(ctx.sectorGroup);
+  const isIns = ctx.sectorGroup === 'Insurance';
+  const d = ctx.derived;
+  const blocked = ctx.coreQuality.flag === 'Data Anomaly';
+
+  // 1) Operating Leverage / Ramp-Up (Hydro, Manufacturing, Infra — EBITDA & interest coverage unmask forward EPS)
+  const opLevChecks: EarlyCheck[] = !bfi && !isIns
+    ? [
+        {
+          label: 'Revenue / Op. Margin',
+          available: ctx.revenueYoyPct !== null || ctx.operatingMarginPct !== null,
+          passed: (ctx.revenueYoyPct !== null && ctx.revenueYoyPct >= 5) || (ctx.operatingMarginPct !== null && ctx.operatingMarginPct >= 20),
+          reason:
+            ctx.revenueYoyPct !== null && ctx.revenueYoyPct >= 5
+              ? `Op. Revenue ${fmtSignedPct(ctx.revenueYoyPct)} YoY`
+              : ctx.operatingMarginPct !== null
+                ? `Op. Margin ${ctx.operatingMarginPct.toFixed(1)}%`
+                : undefined,
+        },
+        {
+          label: 'Interest Coverage / Cost Trend',
+          available: d.interestCoverage !== null || ctx.sectorDrivers.interestToRevenueDeltaPct !== null,
+          passed:
+            (d.interestCoverage !== null && d.interestCoverage >= 1.8) ||
+            (ctx.sectorDrivers.interestToRevenueDeltaPct !== null && ctx.sectorDrivers.interestToRevenueDeltaPct <= -1),
+          reason:
+            d.interestCoverage !== null && d.interestCoverage >= 1.8
+              ? `Interest Coverage ${d.interestCoverage.toFixed(2)}x`
+              : ctx.sectorDrivers.interestToRevenueDeltaPct !== null
+                ? `Interest/Rev Δ ${fmtSignedPct(ctx.sectorDrivers.interestToRevenueDeltaPct)}`
+                : undefined,
+        },
+        {
+          label: 'EBITDA > Net Profit (Depr. Shield)',
+          available: d.ebitdaCr !== null && ctx.netProfitCr !== null && ctx.depreciationCr !== null,
+          passed:
+            d.ebitdaCr !== null &&
+            ctx.netProfitCr !== null &&
+            ctx.netProfitCr > 0 &&
+            d.ebitdaCr >= ctx.netProfitCr * 1.25 &&
+            (ctx.depreciationCr ?? 0) > 0,
+          reason:
+            d.ebitdaCr !== null && ctx.netProfitCr !== null
+              ? `EBITDA ${d.ebitdaCr.toFixed(1)} Cr vs NP ${ctx.netProfitCr.toFixed(1)} Cr (heavy depr. hides cash earnings)`
+              : undefined,
+        },
+        {
+          label: 'Debt / Balance-Sheet Comfort',
+          available: ctx.sectorDePctile !== null || d.netDebtCr !== null || ctx.debtToEquity !== null,
+          passed:
+            (ctx.sectorDePctile !== null && ctx.sectorDePctile >= 50) ||
+            (d.netDebtCr !== null && d.netDebtCr <= 0) ||
+            (ctx.debtToEquity !== null && ctx.debtToEquity <= 1.5),
+          reason:
+            d.netDebtCr !== null && d.netDebtCr <= 0
+              ? `Net-cash BS (${d.netDebtCr.toFixed(1)} Cr net debt)`
+              : ctx.debtToEquity !== null
+                ? `D/E ${ctx.debtToEquity.toFixed(2)}x${ctx.sectorDePctile !== null ? ` (${ctx.sectorDePctile.toFixed(0)}th %ile safer)` : ''}`
+                : undefined,
+        },
+        {
+          label: 'Cheap Valuation (P/EBITDA, P/B, MoS)',
+          available:
+            ctx.sectorPriceToEbitdaPctile !== null ||
+            ctx.pePctile !== null ||
+            ctx.pbPctile !== null ||
+            ctx.marginOfSafetyPct !== null,
+          passed:
+            (ctx.sectorPriceToEbitdaPctile !== null && ctx.sectorPriceToEbitdaPctile >= 55) ||
+            (ctx.pePctile !== null && ctx.pePctile >= 55) ||
+            (ctx.pbPctile !== null && ctx.pbPctile >= 55) ||
+            (ctx.marginOfSafetyPct !== null && ctx.marginOfSafetyPct >= 5),
+          reason:
+            d.priceToEbitda !== null && ctx.sectorPriceToEbitdaPctile !== null && ctx.sectorPriceToEbitdaPctile >= 55
+              ? `P/EBITDA ${d.priceToEbitda.toFixed(1)}x (${ctx.sectorPriceToEbitdaPctile.toFixed(0)}th %ile cheap)`
+              : ctx.marginOfSafetyPct !== null && ctx.marginOfSafetyPct >= 5
+                ? `MoS ${fmtSignedPct(ctx.marginOfSafetyPct)}`
+                : ctx.pePctile !== null && ctx.pePctile >= 55
+                  ? `P/E ${ctx.pePctile.toFixed(0)}th %ile in sector`
+                  : ctx.pbPctile !== null && ctx.pbPctile >= 55
+                    ? `P/B ${ctx.pbPctile.toFixed(0)}th %ile in sector`
+                    : undefined,
+        },
+      ]
+    : [];
+
+  const opLevSignal = !bfi && !isIns
+    ? finalizeArchetype('operating_leverage', 'Operating Leverage Setup', 'Op. Leverage', opLevChecks, blocked, 3)
+    : finalizeArchetype('operating_leverage', 'Operating Leverage Setup', 'Op. Leverage', [], false, 3);
+
+  // 2) Reserve & BVPS Compounder (strong reserves/capital, retained earnings, compounding book, low leverage, cheap vs book/band)
+  const reserveChecks: EarlyCheck[] = [
+    {
+      label: 'Reserves / Paid-Up Cushion',
+      available: d.reserveToCapitalRatio !== null,
+      passed:
+        (ctx.sectorReservePctile !== null && ctx.sectorReservePctile >= 55) ||
+        (d.reserveToCapitalRatio !== null && d.reserveToCapitalRatio >= 0.5),
+      reason:
+        d.reserveToCapitalRatio !== null
+          ? `Reserves ${d.reserveToCapitalRatio.toFixed(2)}x Paid-Up${ctx.sectorReservePctile !== null ? ` (${ctx.sectorReservePctile.toFixed(0)}th %ile)` : ''}`
+          : undefined,
+    },
+    {
+      label: 'Retained Earnings Positive',
+      available: ctx.retainedEarningsCr !== null || d.retainedToCapitalPct !== null,
+      passed: (ctx.retainedEarningsCr ?? 0) > 0,
+      reason:
+        d.retainedToCapitalPct !== null && d.retainedToCapitalPct > 0
+          ? `Retained ${d.retainedToCapitalPct.toFixed(1)}% of Paid-Up`
+          : ctx.retainedEarningsCr !== null && ctx.retainedEarningsCr > 0
+            ? `Retained Rs ${ctx.retainedEarningsCr.toFixed(1)} Cr`
+            : undefined,
+    },
+    {
+      label: 'BVPS / ROE Compounding',
+      available: ctx.bvpsYoyPct !== null || ctx.sectorRoePctile !== null || ctx.roePct !== null,
+      passed:
+        (ctx.bvpsYoyPct !== null && ctx.bvpsYoyPct >= 5) ||
+        (ctx.sectorRoePctile !== null && ctx.sectorRoePctile >= 55),
+      reason:
+        ctx.bvpsYoyPct !== null && ctx.bvpsYoyPct >= 5
+          ? `BVPS ${fmtSignedPct(ctx.bvpsYoyPct)} YoY`
+          : ctx.roePct !== null && ctx.sectorRoePctile !== null
+            ? `ROE ${ctx.roePct.toFixed(1)}% (${ctx.sectorRoePctile.toFixed(0)}th %ile)`
+            : undefined,
+    },
+    {
+      label: 'Conservative Debt / Liquidity',
+      available: ctx.debtToEquity !== null || d.netDebtCr !== null || ctx.currentRatio !== null || (bfi && ctx.carPct !== null),
+      passed: bfi
+        ? (ctx.sectorCarPctile !== null && ctx.sectorCarPctile >= 50) || (ctx.carPct !== null && ctx.carPct >= 12)
+        : (d.netDebtCr !== null && d.netDebtCr <= 0) ||
+          (ctx.debtToEquity !== null && ctx.debtToEquity <= 0.7) ||
+          (ctx.currentRatio !== null && ctx.currentRatio >= 1.3),
+      reason: bfi
+        ? ctx.carPct !== null ? `CAR ${ctx.carPct.toFixed(1)}%` : undefined
+        : d.netDebtCr !== null && d.netDebtCr <= 0
+          ? `Net Cash Balance Sheet`
+          : ctx.debtToEquity !== null && ctx.debtToEquity <= 0.7
+            ? `Low D/E ${ctx.debtToEquity.toFixed(2)}x`
+            : ctx.currentRatio !== null
+              ? `Current Ratio ${ctx.currentRatio.toFixed(2)}x`
+              : undefined,
+    },
+    {
+      label: 'Below Book / History / Fair Value',
+      available:
+        ctx.pbPctile !== null ||
+        ctx.marginOfSafetyPct !== null ||
+        ctx.ownValuationBand.status !== 'Insufficient History',
+      passed:
+        (ctx.pbPctile !== null && ctx.pbPctile >= 55) ||
+        (ctx.marginOfSafetyPct !== null && ctx.marginOfSafetyPct >= 5) ||
+        ctx.ownValuationBand.status === 'Below Own History',
+      reason:
+        ctx.ownValuationBand.status === 'Below Own History'
+          ? 'Trading below own historical valuation band'
+          : ctx.pbPctile !== null && ctx.pbPctile >= 55
+            ? `P/B ${ctx.pbPctile.toFixed(0)}th %ile cheap in sector`
+            : ctx.marginOfSafetyPct !== null
+              ? `MoS ${fmtSignedPct(ctx.marginOfSafetyPct)}`
+              : undefined,
+    },
+  ];
+  const reserveSignal = finalizeArchetype(
+    'reserve_compounder',
+    'Reserve & BVPS Compounder',
+    'Reserve Comp.',
+    reserveChecks,
+    blocked,
+    3
+  );
+
+  // 3) Quality Franchise at Low Band (BFI low NPL/high CAR/CD discipline, Insurance solvency, or high ROE/ROA leader at low band)
+  const qualityChecks: EarlyCheck[] = [
+    bfi
+      ? {
+          label: 'Asset Quality (NPL & Trend)',
+          available: ctx.nplPct !== null,
+          passed:
+            (ctx.sectorNplPctile !== null && ctx.sectorNplPctile >= 55) ||
+            (ctx.nplQoqDeltaPct !== null && ctx.nplQoqDeltaPct <= 0),
+          reason:
+            ctx.nplPct !== null
+              ? `NPL ${ctx.nplPct.toFixed(2)}%${ctx.sectorNplPctile !== null ? ` (${ctx.sectorNplPctile.toFixed(0)}th %ile cleaner)` : ''}`
+              : undefined,
+        }
+      : isIns
+        ? {
+            label: 'Solvency & Claim Discipline',
+            available: ctx.solvencyRatio !== null || ctx.claimRatioPct !== null,
+            passed:
+              (ctx.solvencyRatio !== null && ctx.solvencyRatio >= 1.5) &&
+              (ctx.claimRatioPct === null || ctx.claimRatioPct <= 75),
+            reason:
+              ctx.solvencyRatio !== null
+                ? `Solvency ${ctx.solvencyRatio.toFixed(2)}x${ctx.claimRatioPct !== null ? ` · Claims ${ctx.claimRatioPct.toFixed(1)}%` : ''}`
+                : undefined,
+          }
+        : {
+            label: 'Capital Return (ROA / ROIC / ROE)',
+            available: ctx.sectorRoePctile !== null || ctx.roaPct !== null || ctx.roicPct !== null,
+            passed:
+              (ctx.sectorRoePctile !== null && ctx.sectorRoePctile >= 60) ||
+              (ctx.roicPct !== null && ctx.roicPct >= ctx.benchmarkFdRatePct * 1.5) ||
+              (ctx.roaPct !== null && ctx.roaPct >= 6),
+            reason:
+              ctx.roicPct !== null
+                ? `ROIC ${ctx.roicPct.toFixed(1)}%`
+                : ctx.roaPct !== null
+                  ? `ROA ${ctx.roaPct.toFixed(1)}%`
+                  : ctx.roePct !== null
+                    ? `ROE ${ctx.roePct.toFixed(1)}%`
+                    : undefined,
+          },
+    bfi
+      ? {
+          label: 'Capital Adequacy & CD Ratio',
+          available: ctx.carPct !== null || ctx.cdRatioPct !== null,
+          passed:
+            ((ctx.sectorCarPctile !== null && ctx.sectorCarPctile >= 50) || (ctx.carPct !== null && ctx.carPct >= 12)) &&
+            (ctx.cdRatioPct === null || (ctx.cdRatioPct >= 65 && ctx.cdRatioPct <= 88)),
+          reason: [
+            ctx.carPct !== null ? `CAR ${ctx.carPct.toFixed(1)}%` : null,
+            ctx.cdRatioPct !== null ? `CD ${ctx.cdRatioPct.toFixed(1)}%` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ') || undefined,
+        }
+      : {
+          label: 'Liquidity / Solvency Buffer',
+          available: ctx.currentRatio !== null || d.leverageRatio !== null || ctx.solvencyRatio !== null,
+          passed:
+            (ctx.currentRatio !== null && ctx.currentRatio >= 1.2) ||
+            (ctx.solvencyRatio !== null && ctx.solvencyRatio >= 1.5) ||
+            (d.leverageRatio !== null && d.leverageRatio <= 2.5),
+          reason:
+            ctx.currentRatio !== null
+              ? `Current Ratio ${ctx.currentRatio.toFixed(2)}x`
+              : ctx.solvencyRatio !== null
+                ? `Solvency ${ctx.solvencyRatio.toFixed(2)}x`
+                : d.leverageRatio !== null
+                  ? `Assets/Equity ${d.leverageRatio.toFixed(2)}x`
+                  : undefined,
+        },
+    {
+      label: 'Profit / Dividend Sustainability',
+      available: ctx.retainedEarningsCr !== null || ctx.dividendYieldPct !== null || ctx.payoutRatioPct !== null,
+      passed:
+        (ctx.retainedEarningsCr !== null && ctx.retainedEarningsCr > 0) ||
+        ((ctx.dividendYieldPct ?? 0) > 0 && (ctx.payoutRatioPct === null || ctx.payoutRatioPct <= 95)),
+      reason:
+        ctx.dividendYieldPct !== null && ctx.dividendYieldPct > 0
+          ? `Div Yield ${ctx.dividendYieldPct.toFixed(2)}%${ctx.payoutRatioPct !== null ? ` (${ctx.payoutRatioPct.toFixed(0)}% payout)` : ''}`
+          : ctx.retainedEarningsCr !== null && ctx.retainedEarningsCr > 0
+            ? `Positive retained buffer Rs ${ctx.retainedEarningsCr.toFixed(1)} Cr`
+            : undefined,
+    },
+    {
+      label: 'Low Historical / Sector Band',
+      available:
+        ctx.ownValuationBand.status !== 'Insufficient History' ||
+        ctx.pePctile !== null ||
+        ctx.pbPctile !== null ||
+        ctx.marginOfSafetyPct !== null,
+      passed:
+        ctx.ownValuationBand.status === 'Below Own History' ||
+        (ctx.pePctile !== null && ctx.pePctile >= 65) ||
+        (ctx.pbPctile !== null && ctx.pbPctile >= 65) ||
+        (ctx.marginOfSafetyPct !== null && ctx.marginOfSafetyPct >= 10),
+      reason:
+        ctx.ownValuationBand.status === 'Below Own History'
+          ? 'Below own multi-year P/E–P/B band'
+          : ctx.pePctile !== null && ctx.pePctile >= 65
+            ? `P/E top cheap (${ctx.pePctile.toFixed(0)}th %ile)`
+            : ctx.pbPctile !== null && ctx.pbPctile >= 65
+              ? `P/B top cheap (${ctx.pbPctile.toFixed(0)}th %ile)`
+              : ctx.marginOfSafetyPct !== null
+                ? `MoS ${fmtSignedPct(ctx.marginOfSafetyPct)}`
+                : undefined,
+    },
+  ];
+  const qualitySignal = finalizeArchetype(
+    'quality_low_band',
+    'Quality Franchise (Low Band)',
+    'Quality Low',
+    qualityChecks,
+    blocked,
+    3
+  );
+
+  // 4) Cash-Flow Fortress (cross-sector real cash earnings & cash yield vs FD benchmark)
+  const cfChecks: EarlyCheck[] = [
+    {
+      label: 'OCF Conversion (OCF ≥ 80% NP)',
+      available: ctx.ocfCr !== null && ctx.netProfitCr !== null && ctx.netProfitCr > 0,
+      passed: ctx.ocfCr !== null && ctx.netProfitCr !== null && ctx.netProfitCr > 0 && ctx.ocfCr >= ctx.netProfitCr * 0.8,
+      reason:
+        ctx.ocfCr !== null && ctx.netProfitCr !== null && ctx.netProfitCr > 0
+          ? `OCF/NP ${(ctx.ocfCr / ctx.netProfitCr).toFixed(2)}x`
+          : undefined,
+    },
+    {
+      label: 'Positive FCF / Owner Earnings',
+      available: ctx.fcfCr !== null || ctx.ownerEarningsCr !== null,
+      passed: (ctx.fcfCr !== null && ctx.fcfCr > 0) || (ctx.ownerEarningsCr !== null && ctx.ownerEarningsCr > 0),
+      reason:
+        ctx.fcfCr !== null && ctx.fcfCr > 0
+          ? `FCF Rs ${ctx.fcfCr.toFixed(2)} Cr`
+          : ctx.ownerEarningsCr !== null && ctx.ownerEarningsCr > 0
+            ? `Owner Earnings Rs ${ctx.ownerEarningsCr.toFixed(2)} Cr`
+            : undefined,
+    },
+    {
+      label: 'Cash Buffer vs Debt / Liquidity',
+      available: (ctx.cashCr !== null && ctx.totalDebtCr !== null) || ctx.currentRatio !== null,
+      passed:
+        (ctx.cashCr !== null && ctx.totalDebtCr !== null && ctx.cashCr >= ctx.totalDebtCr * 0.5) ||
+        (ctx.currentRatio !== null && ctx.currentRatio >= 1.5),
+      reason:
+        ctx.cashCr !== null && ctx.totalDebtCr !== null && ctx.cashCr >= ctx.totalDebtCr * 0.5
+          ? `Cash Rs ${ctx.cashCr.toFixed(1)} Cr covers ≥50% debt`
+          : ctx.currentRatio !== null
+            ? `Current Ratio ${ctx.currentRatio.toFixed(2)}x`
+            : undefined,
+    },
+    {
+      label: 'Cash / Earnings Yield vs FD Rate',
+      available: d.fcfYieldPct !== null || d.ownerEarningsYieldPct !== null || ctx.earningsYieldPct !== null,
+      passed:
+        (d.fcfYieldPct !== null && d.fcfYieldPct >= ctx.benchmarkFdRatePct * 0.8) ||
+        (d.ownerEarningsYieldPct !== null && d.ownerEarningsYieldPct >= ctx.benchmarkFdRatePct) ||
+        (ctx.earningsYieldPct !== null && ctx.earningsYieldPct >= ctx.benchmarkFdRatePct),
+      reason:
+        d.fcfYieldPct !== null && d.fcfYieldPct >= ctx.benchmarkFdRatePct * 0.8
+          ? `FCF Yield ${d.fcfYieldPct.toFixed(2)}% vs FD ${ctx.benchmarkFdRatePct}%`
+          : d.ownerEarningsYieldPct !== null && d.ownerEarningsYieldPct >= ctx.benchmarkFdRatePct
+            ? `Owner Yield ${d.ownerEarningsYieldPct.toFixed(2)}%`
+            : ctx.earningsYieldPct !== null
+              ? `Earnings Yield ${ctx.earningsYieldPct.toFixed(2)}% vs FD ${ctx.benchmarkFdRatePct}%`
+              : undefined,
+    },
+  ];
+  const cfSignal = finalizeArchetype(
+    'cash_flow_fortress',
+    'Cash-Flow Fortress',
+    'Cash Fortress',
+    cfChecks,
+    blocked,
+    3
+  );
+
+  // 5) Quiet Deep-Value Divergence (core growth + low dilution + lagging price + broker/MoS confluence)
+  const divChecks: EarlyCheck[] = [
+    {
+      label: 'Fundamental Growth (Rev/Op/NP/BVPS)',
+      available:
+        ctx.operatingProfitYoyPct !== null ||
+        ctx.netProfitYoyPct !== null ||
+        ctx.bvpsYoyPct !== null ||
+        ctx.revenueYoyPct !== null,
+      passed:
+        (ctx.operatingProfitYoyPct !== null && ctx.operatingProfitYoyPct >= 10) ||
+        (ctx.netProfitYoyPct !== null && ctx.netProfitYoyPct >= 10) ||
+        (ctx.bvpsYoyPct !== null && ctx.bvpsYoyPct >= 8),
+      reason:
+        ctx.operatingProfitYoyPct !== null && ctx.operatingProfitYoyPct >= 10
+          ? `Op. Profit ${fmtSignedPct(ctx.operatingProfitYoyPct)} YoY`
+          : ctx.netProfitYoyPct !== null && ctx.netProfitYoyPct >= 10
+            ? `Net Profit ${fmtSignedPct(ctx.netProfitYoyPct)} YoY`
+            : ctx.bvpsYoyPct !== null
+              ? `BVPS ${fmtSignedPct(ctx.bvpsYoyPct)} YoY`
+              : undefined,
+    },
+    {
+      label: 'Clean Quality & Non-Diluted',
+      available: ctx.coreQuality.flag !== 'Unavailable' || ctx.dilution.status !== 'Unavailable',
+      passed:
+        ctx.coreQuality.flag === 'Core-Driven' &&
+        ctx.dilution.status !== 'Diluted',
+      reason: 'Core-driven profit with no capital dilution trap',
+    },
+    {
+      label: 'Price Lagging Fundamentals',
+      available:
+        ctx.reactionBroker.priceRet60dPct !== null ||
+        ctx.ownValuationBand.status !== 'Insufficient History',
+      passed:
+        ctx.reactionBroker.uncrowdedSetup ||
+        (ctx.reactionBroker.priceRet60dPct !== null && ctx.reactionBroker.priceRet60dPct <= 8) ||
+        ctx.ownValuationBand.status === 'Below Own History',
+      reason:
+        ctx.reactionBroker.uncrowdedSetup && ctx.reactionBroker.reactionGapPct !== null
+          ? `Uncrowded reaction gap ${fmtSignedPct(ctx.reactionBroker.reactionGapPct)}`
+          : ctx.reactionBroker.priceRet60dPct !== null
+            ? `60d price return ${fmtSignedPct(ctx.reactionBroker.priceRet60dPct)} (quiet base)`
+            : 'Trading below own historical valuation band',
+    },
+    {
+      label: 'Smart Broker / MoS Confluence',
+      available: ctx.reactionBroker.smartBrokerLabel !== null || ctx.marginOfSafetyPct !== null,
+      passed:
+        (ctx.reactionBroker.smartBrokerLabel === 'Smart Accumulation' && ctx.reactionBroker.washRiskLevel !== 'High') ||
+        (ctx.marginOfSafetyPct !== null && ctx.marginOfSafetyPct >= 10),
+      reason:
+        ctx.reactionBroker.smartBrokerLabel === 'Smart Accumulation'
+          ? 'Smart Alpha brokers net-accumulating (wash risk clean)'
+          : ctx.marginOfSafetyPct !== null
+            ? `MoS ${fmtSignedPct(ctx.marginOfSafetyPct)}`
+            : undefined,
+    },
+  ];
+  const divSignal = finalizeArchetype(
+    'deep_value_divergence',
+    'Quiet Deep-Value Divergence',
+    'Deep-Value Div.',
+    divChecks,
+    blocked,
+    3
+  );
+
+  const earlySignals = [opLevSignal, reserveSignal, qualitySignal, cfSignal, divSignal];
+  const strongSignals = earlySignals.filter((s) => s.status === 'Strong');
+  const developingSignals = earlySignals.filter((s) => s.status === 'Developing');
+
+  const ranked = [...earlySignals]
+    .filter((s) => s.status !== 'Unavailable')
+    .sort((a, b) => {
+      const rank = (st: QuarterlyEarlySignal['status']) =>
+        st === 'Strong' ? 3 : st === 'Developing' ? 2 : 1;
+      if (rank(b.status) !== rank(a.status)) return rank(b.status) - rank(a.status);
+      return b.score - a.score;
+    });
+
+  const best = ranked[0] ?? null;
+  let earlySignalScore = best ? best.score : 0;
+  // Gentle convergence bonus when 2+ distinct BS/PL archetypes agree
+  if (strongSignals.length >= 2) {
+    earlySignalScore = Math.min(100, round1(earlySignalScore + (strongSignals.length - 1) * 6));
+  } else if (strongSignals.length === 1 && developingSignals.length >= 1) {
+    earlySignalScore = Math.min(100, round1(earlySignalScore + 3));
+  }
+  if (ctx.coreQuality.flag === 'One-Off Risk' || ctx.coreQuality.flag === 'Cash-Flow Alert') {
+    earlySignalScore = Math.max(0, round1(earlySignalScore - 10));
+  }
+  if (ctx.dilution.status === 'Diluted') {
+    earlySignalScore = Math.max(0, round1(earlySignalScore - 8));
+  }
+  if (blocked) {
+    earlySignalScore = Math.min(35, earlySignalScore);
+  }
+
+  const primary = strongSignals.length > 0 ? strongSignals.sort((a, b) => b.score - a.score)[0] : null;
+
+  return {
+    earlySignals,
+    earlySignalScore,
+    earlySignalCount: strongSignals.length,
+    primaryArchetype: primary ? primary.shortLabel : developingSignals.length > 0 ? 'Developing' : 'None',
+    primaryArchetypeId: primary ? primary.id : null,
+  };
+}
+
 function emptyValidationSummary(): QuarterlyValidationResponse {
   return {
     status: 'empty',
@@ -753,6 +1459,9 @@ export function scoreQuarterlyReportUniverse(
     bvpsYoy: number | null;
     npl: number | null;
     car: number | null;
+    debtToEquity: number | null;
+    reserveToCap: number | null;
+    priceToEbitda: number | null;
   };
 
   const peerMetricsBySymbol = new Map<string, PeerMetrics>();
@@ -760,9 +1469,11 @@ export function scoreQuarterlyReportUniverse(
   const marketPool: PeerMetrics[] = [];
 
   for (const row of rowsWithData) {
+    const sym = row.symbol.toUpperCase();
     const km = row.keyMetrics;
+    const latestRec = historyMap.get(sym)?.[0];
     const baseLtp = row.market?.ltp ?? null;
-    const liveLtp = sessionMode === 'LIVE' ? liveMap.get(row.symbol.toUpperCase()) : undefined;
+    const liveLtp = sessionMode === 'LIVE' ? liveMap.get(sym) : undefined;
     const effectiveLtp =
       liveLtp !== undefined && liveLtp > 0 ? liveLtp : baseLtp !== null && baseLtp > 0 ? baseLtp : null;
     const effectivePe =
@@ -771,6 +1482,32 @@ export function scoreQuarterlyReportUniverse(
       effectiveLtp !== null && km.bvps !== null && km.bvps > 0 ? round2(effectiveLtp / km.bvps) : km.pb;
     const effectiveEy =
       effectivePe !== null && effectivePe > 0 ? round2(100 / effectivePe) : km.earningsYieldPct;
+
+    const shareCapitalRaw = metricVal(latestRec, 'shareCapital');
+    const outstandingSharesRaw = metricVal(latestRec, 'outstandingShares');
+    const paidUpCr =
+      shareCapitalRaw !== null && shareCapitalRaw > 0
+        ? toCr(shareCapitalRaw)
+        : outstandingSharesRaw !== null && outstandingSharesRaw > 0
+          ? toCr(outstandingSharesRaw * 100)
+          : null;
+    const mcapCr =
+      effectiveLtp !== null && effectiveLtp > 0
+        ? outstandingSharesRaw !== null && outstandingSharesRaw > 0
+          ? round2((outstandingSharesRaw * effectiveLtp) / CRORE)
+          : shareCapitalRaw !== null && shareCapitalRaw > 0
+            ? round2(((shareCapitalRaw / 100) * effectiveLtp) / CRORE)
+            : null
+        : null;
+    const reservesCr = toCr(metricVal(latestRec, 'reserves'));
+    const reserveToCap = reservesCr !== null && paidUpCr !== null && paidUpCr > 0 ? round2(reservesCr / paidUpCr) : null;
+    const ebitCr = toCr(metricVal(latestRec, 'ebit'));
+    const opCr = km.operatingProfitCr ?? toCr(metricVal(latestRec, 'operatingProfit'));
+    const deprCr = toCr(metricVal(latestRec, 'depreciation'));
+    const opBase = ebitCr ?? (!isBfiOrMicro(row.sectorGroup) ? opCr : null);
+    const ebitdaCr = !isBfiOrMicro(row.sectorGroup) && opBase !== null && deprCr !== null ? opBase + deprCr : null;
+    const priceToEbitda =
+      ebitdaCr !== null && ebitdaCr > 0 && mcapCr !== null && mcapCr > 0 ? round2(mcapCr / ebitdaCr) : null;
 
     const pm: PeerMetrics = {
       sectorGroup: row.sectorGroup,
@@ -787,8 +1524,11 @@ export function scoreQuarterlyReportUniverse(
       bvpsYoy: km.bvpsYoyPct,
       npl: km.nplPct,
       car: km.carPct,
+      debtToEquity: km.debtToEquity,
+      reserveToCap,
+      priceToEbitda,
     };
-    peerMetricsBySymbol.set(row.symbol.toUpperCase(), pm);
+    peerMetricsBySymbol.set(sym, pm);
     marketPool.push(pm);
     const list = bySector.get(row.sectorGroup) ?? [];
     list.push(pm);
@@ -1170,6 +1910,113 @@ export function scoreQuarterlyReportUniverse(
     const netProfCrFinal = km.netProfitCr ?? toCr(metricVal(latestRec, 'netProfit'));
     const ocfCrFinal = km.ocfCr ?? toCr(metricVal(latestRec, 'operatingCashFlow'));
 
+    const derivedRatios = computeDerivedRatios({
+      sectorGroup: row.sectorGroup,
+      marketCapCr,
+      paidUpCapitalCr,
+      outstandingShares: outstandingSharesRaw !== null ? Math.round(outstandingSharesRaw) : null,
+      operatingProfitCr: opProfCrFinal,
+      ebitCr,
+      depreciationCr,
+      interestExpenseCr,
+      netProfitCr: netProfCrFinal,
+      revenueCr: revCrFinal,
+      netWorthCr,
+      totalAssetsCr,
+      reservesCr,
+      retainedEarningsCr,
+      totalDebtCr,
+      cashCr,
+      fcfCr,
+      ownerEarningsCr,
+    });
+
+    const sectorRoePctile = computePercentileRank(
+      activePool.map((p) => p.roe).filter((v): v is number => v !== null),
+      km.roePct,
+      false
+    );
+    const sectorReservePctile = computePercentileRank(
+      activePool.map((p) => p.reserveToCap).filter((v): v is number => v !== null),
+      derivedRatios.reserveToCapitalRatio,
+      false
+    );
+    const sectorDePctile = computePercentileRank(
+      activePool.map((p) => p.debtToEquity).filter((v): v is number => v !== null),
+      km.debtToEquity,
+      true
+    );
+    const sectorPriceToEbitdaPctile = computePercentileRank(
+      activePool.map((p) => p.priceToEbitda).filter((v): v is number => v !== null),
+      derivedRatios.priceToEbitda,
+      true
+    );
+    const sectorNplPctile = computePercentileRank(
+      activePool.map((p) => p.npl).filter((v): v is number => v !== null),
+      km.nplPct,
+      true
+    );
+    const sectorCarPctile = computePercentileRank(
+      activePool.map((p) => p.car).filter((v): v is number => v !== null),
+      km.carPct,
+      false
+    );
+
+    const earlyResult = computeEarlyArchetypeSignals({
+      sectorGroup: row.sectorGroup,
+      benchmarkFdRatePct,
+      revenueYoyPct: km.revenueYoyPct,
+      operatingProfitYoyPct: km.operatingProfitYoyPct,
+      netProfitYoyPct: km.netProfitYoyPct,
+      operatingMarginPct: km.operatingMarginPct,
+      netProfitCr: netProfCrFinal,
+      depreciationCr,
+      ocfCr: ocfCrFinal,
+      fcfCr,
+      ownerEarningsCr,
+      roePct: km.roePct,
+      roaPct,
+      roicPct,
+      bvpsYoyPct: km.bvpsYoyPct,
+      dividendYieldPct,
+      payoutRatioPct,
+      retainedEarningsCr,
+      totalDebtCr,
+      cashCr,
+      currentRatio,
+      debtToEquity: km.debtToEquity,
+      nplPct: km.nplPct,
+      nplQoqDeltaPct: km.nplQoqDeltaPct,
+      carPct: km.carPct,
+      cdRatioPct,
+      claimRatioPct,
+      solvencyRatio,
+      earningsYieldPct: effectiveEy,
+      marginOfSafetyPct: effectiveMos,
+      pePctile,
+      pbPctile,
+      sectorRoePctile,
+      sectorReservePctile,
+      sectorDePctile,
+      sectorPriceToEbitdaPctile,
+      sectorNplPctile,
+      sectorCarPctile,
+      derived: derivedRatios,
+      coreQuality,
+      dilution,
+      sectorDrivers,
+      reactionBroker,
+      ownValuationBand,
+    });
+
+    if (earlyResult.earlySignalCount > 0 && earlyResult.primaryArchetype !== 'None') {
+      const strongNames = earlyResult.earlySignals
+        .filter((s) => s.status === 'Strong')
+        .map((s) => s.shortLabel)
+        .join(' + ');
+      strengths.unshift(`Early undervalued archetype (${earlyResult.earlySignalScore.toFixed(0)}): ${strongNames}`);
+    }
+
     return {
       symbol: row.symbol,
       companyName: row.companyName,
@@ -1251,6 +2098,13 @@ export function scoreQuarterlyReportUniverse(
       claimRatioPct,
       solvencyRatio,
 
+      derivedRatios,
+      earlySignals: earlyResult.earlySignals,
+      earlySignalScore: earlyResult.earlySignalScore,
+      earlySignalCount: earlyResult.earlySignalCount,
+      primaryArchetype: earlyResult.primaryArchetype,
+      primaryArchetypeId: earlyResult.primaryArchetypeId,
+
       undervaluedScore,
       reportQualityScore: round1(adjustedQuality),
       valuationScore: shrunkValuationScore,
@@ -1310,6 +2164,15 @@ export function scoreQuarterlyReportUniverse(
   let dilutedCount = 0;
   let turnaroundCount = 0;
   let uncrowdedCount = 0;
+  let earlySetupCount = 0;
+  let multiArchetypeCount = 0;
+  const archetypeCounts: Record<EarlyArchetypeId, number> = {
+    operating_leverage: 0,
+    reserve_compounder: 0,
+    quality_low_band: 0,
+    cash_flow_fortress: 0,
+    deep_value_divergence: 0,
+  };
   let lowCapCount = 0;
   let midCapCount = 0;
   let highCapCount = 0;
@@ -1326,6 +2189,11 @@ export function scoreQuarterlyReportUniverse(
     if (r.dilution.status === 'Diluted') dilutedCount += 1;
     if (r.inflection.label === 'Turnaround Accelerating') turnaroundCount += 1;
     if (r.reactionBroker.uncrowdedSetup) uncrowdedCount += 1;
+    if (r.earlySignalCount >= 1) earlySetupCount += 1;
+    if (r.earlySignalCount >= 2) multiArchetypeCount += 1;
+    for (const sig of r.earlySignals) {
+      if (sig.status === 'Strong') archetypeCounts[sig.id] += 1;
+    }
     if (r.capCategory === 'Low Cap') lowCapCount += 1;
     else if (r.capCategory === 'Mid Cap') midCapCount += 1;
     else if (r.capCategory === 'High Cap') highCapCount += 1;
@@ -1352,6 +2220,9 @@ export function scoreQuarterlyReportUniverse(
       dilutedCount,
       turnaroundCount,
       uncrowdedCount,
+      earlySetupCount,
+      multiArchetypeCount,
+      archetypeCounts,
       lowCapCount,
       midCapCount,
       highCapCount,
