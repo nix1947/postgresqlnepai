@@ -1,4 +1,5 @@
 import type { DataQualityFlag, QuarterCode, SectorGroup } from './fundamental.ts';
+import type { BrokerFlowDivergenceLabel, WashRiskLevel } from './smartBrokerGuard.ts';
 
 export type QuarterlyVerdict =
   | 'Undervalued & Improving'
@@ -6,6 +7,102 @@ export type QuarterlyVerdict =
   | 'Fair / Mixed'
   | 'Weak / Overvalued'
   | 'Insufficient Data';
+
+export type CoreEarningsQualityFlag =
+  | 'Core-Driven'
+  | 'Mixed'
+  | 'One-Off Risk'
+  | 'Cash-Flow Alert'
+  | 'Data Anomaly'
+  | 'Unavailable';
+
+export type InflectionLabel =
+  | 'Turnaround Accelerating'
+  | 'Steady Climb'
+  | 'Mixed / Flat'
+  | 'Decelerating'
+  | 'Insufficient History';
+
+export type DilutionStatus = 'Accretive' | 'Neutral' | 'Diluted' | 'Unavailable';
+
+export type MarketCapCategory = 'Low Cap' | 'Mid Cap' | 'High Cap' | 'Unknown';
+
+export type OwnBandStatus =
+  | 'Below Own History'
+  | 'Near Own Median'
+  | 'Above Own History'
+  | 'Insufficient History';
+
+export interface QuarterlyCoreQualitySignal {
+  flag: CoreEarningsQualityFlag;
+  oneOffGapPct: number | null; // netProfitYoY - operatingProfitYoY (large positive => non-core boost risk)
+  ocfToProfitRatio: number | null; // ocfCr / netProfitCr
+  note: string;
+}
+
+export interface QuarterlyInflectionSignal {
+  label: InflectionLabel;
+  periodsAnalyzed: number;
+  revenueStreak: number;
+  epsStreak: number;
+  marginTrendDeltaPct: number | null;
+  turnaroundFromLoss: boolean;
+  note: string;
+}
+
+export interface QuarterlyDilutionSignal {
+  status: DilutionStatus;
+  shareCapitalYoyPct: number | null;
+  profitVsEpsGapPct: number | null; // netProfitYoY - epsYoY
+  note: string;
+}
+
+export interface QuarterlySectorDrivers {
+  // BFIs / Microfinance
+  costOfFundsPct: number | null;
+  costOfFundsDeltaPct: number | null;
+  cdRatioPct: number | null;
+  loanYoyPct: number | null;
+  depositYoyPct: number | null;
+  retainedPerShareRs: number | null; // proxy when explicit distributable profit isn't reported
+  // Hydropower
+  installedCapacityMw: number | null;
+  revenuePerMwCr: number | null;
+  interestToRevenuePct: number | null;
+  interestToRevenueDeltaPct: number | null;
+  // Insurance
+  netPremiumCr: number | null;
+  claimRatioPct: number | null;
+  solvencyRatio: number | null;
+  note: string;
+}
+
+export interface QuarterlyReactionAndBrokerSignal {
+  priceRet30dPct: number | null;
+  priceRet60dPct: number | null;
+  priceRet90dPct: number | null;
+  reactionGapPct: number | null; // earnings YoY - 60d price return (positive => uncrowded underreaction)
+  uncrowdedSetup: boolean;
+  smartBrokerLabel: BrokerFlowDivergenceLabel | null;
+  smartNetValueCr: number | null;
+  supportToLtpSmartAvgCost: number | null;
+  supportToLtpTop5AvgCost: number | null;
+  distanceFromSupCostPct: number | null;
+  washRiskLevel: WashRiskLevel | null;
+  note: string;
+}
+
+export interface OwnHistoricalValuationBand {
+  status: OwnBandStatus;
+  sampleCount: number;
+  ownPeMedian: number | null;
+  ownPeMin: number | null;
+  ownPeMax: number | null;
+  ownPeDiscountPct: number | null; // positive => cheaper than own median
+  ownPbMedian: number | null;
+  ownPbDiscountPct: number | null;
+  note: string;
+}
 
 export interface QuarterlyHistoryPoint {
   periodLabel: string;
@@ -37,6 +134,10 @@ export interface QuarterlyReportRow {
 
   ltp: number | null;
   isLiveLtp: boolean;
+  paidUpCapitalCr: number | null;
+  marketCapCr: number | null;
+  capBasis: 'shares' | 'paid_up_proxy' | 'unavailable';
+  capCategory: MarketCapCategory;
   pe: number | null;
   pb: number | null;
   peg: number | null;
@@ -61,18 +162,47 @@ export interface QuarterlyReportRow {
   netProfitQoqPct: number | null;
   operatingMarginPct: number | null;
   netMarginPct: number | null;
+  ebitCr: number | null;
+  depreciationCr: number | null;
+  interestExpenseCr: number | null;
   eps: number | null;
   epsYoyPct: number | null;
   epsQoqPct: number | null;
   bvps: number | null;
   bvpsYoyPct: number | null;
   roePct: number | null;
+  roaPct: number | null;
+  roicPct: number | null;
   roeQoqDeltaPct: number | null;
   ocfCr: number | null;
+  capexCr: number | null;
+  fcfCr: number | null;
+  ownerEarningsCr: number | null;
+  dividendYieldPct: number | null;
+  payoutRatioPct: number | null;
+
+  // Balance Sheet statement metrics
+  netWorthCr: number | null;
+  totalAssetsCr: number | null;
+  totalLiabilitiesCr: number | null;
+  reservesCr: number | null;
+  retainedEarningsCr: number | null;
+  outstandingShares: number | null;
+  totalDebtCr: number | null;
+  cashCr: number | null;
+  currentAssetsCr: number | null;
+  currentLiabilitiesCr: number | null;
+  currentRatio: number | null;
   debtToEquity: number | null;
+  depositsCr: number | null;
+  loansCr: number | null;
+  cdRatioPct: number | null;
   nplPct: number | null;
   nplQoqDeltaPct: number | null;
   carPct: number | null;
+  netPremiumCr: number | null;
+  claimRatioPct: number | null;
+  solvencyRatio: number | null;
 
   // Transparent scores (0–100)
   undervaluedScore: number;
@@ -81,12 +211,46 @@ export interface QuarterlyReportRow {
   dataCoveragePct: number;
   verdict: QuarterlyVerdict;
 
+  // 6 Expert Signals
+  coreQuality: QuarterlyCoreQualitySignal;
+  inflection: QuarterlyInflectionSignal;
+  dilution: QuarterlyDilutionSignal;
+  sectorDrivers: QuarterlySectorDrivers;
+  reactionBroker: QuarterlyReactionAndBrokerSignal;
+  ownValuationBand: OwnHistoricalValuationBand;
+
   // Plain-language digest
+  missingGateReasons: string[];
   plainSummary: string;
   strengths: string[];
   watchouts: string[];
   dataQualityFlags: DataQualityFlag[];
   quarterlyHistory: QuarterlyHistoryPoint[];
+}
+
+export interface QuarterlyValidationBucket {
+  verdict: string;
+  label: string;
+  count: number;
+  matured3mCount: number;
+  avgRet3mPct: number | null;
+  hitRate3mPct: number | null;
+  matured6mCount: number;
+  avgRet6mPct: number | null;
+  hitRate6mPct: number | null;
+  matured12mCount: number;
+  avgRet12mPct: number | null;
+  hitRate12mPct: number | null;
+}
+
+export interface QuarterlyValidationResponse {
+  status: 'empty' | 'insufficient_history' | 'validated';
+  totalSnapshots: number;
+  distinctDates: number;
+  earliestDate: string | null;
+  latestDate: string | null;
+  buckets: QuarterlyValidationBucket[];
+  note: string;
 }
 
 export interface QuarterlyReportsSummary {
@@ -99,14 +263,29 @@ export interface QuarterlyReportsSummary {
   fairMixedCount: number;
   weakOvervaluedCount: number;
   insufficientDataCount: number;
+  oneOffRiskCount: number;
+  dilutedCount: number;
+  turnaroundCount: number;
+  uncrowdedCount: number;
+  lowCapCount: number;
+  midCapCount: number;
+  highCapCount: number;
+  capThresholds: {
+    lowMaxCr: number;
+    midMaxCr: number;
+    sampleCount: number;
+  } | null;
   medianRevenueYoyPct: number | null;
   medianNetProfitYoyPct: number | null;
   quarterCounts: Record<string, number>;
+  fiscalYears: string[];
+  selectedFiscalYear: string;
   sectors: string[];
 }
 
 export interface QuarterlyReportsResponse {
   summary: QuarterlyReportsSummary;
   rows: QuarterlyReportRow[];
+  validationSummary: QuarterlyValidationResponse;
   caveats: string[];
 }

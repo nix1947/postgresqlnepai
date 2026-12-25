@@ -12,6 +12,7 @@ import { migration009ProPlatformFeatures } from './009_pro_platform_features.ts'
 import { migration010MarginTrades } from './010_margin_trades.ts';
 import { migration011StrategyAutoLab } from './011_strategy_auto_lab.ts';
 import { migration012EarlyCompounderSnapshots } from './012_early_compounder_snapshots.ts';
+import { migration013QuarterlyReportSnapshots } from './013_quarterly_report_snapshots.ts';
 
 export const ALL_MIGRATIONS: MigrationDefinition[] = [
   migration001InitialSchema,
@@ -26,6 +27,7 @@ export const ALL_MIGRATIONS: MigrationDefinition[] = [
   migration010MarginTrades,
   migration011StrategyAutoLab,
   migration012EarlyCompounderSnapshots,
+  migration013QuarterlyReportSnapshots,
 ];
 
 export function runMigrations(db: SqliteDatabase): {

@@ -1001,6 +1001,25 @@ export const SYNC_TABLE_SPECS: SyncTableSpec[] = [
       ['ret_12m_pct', 'float'], ['created_at', 'text'],
     ]),
   },
+  {
+    tableName: 'quarterly_report_snapshots',
+    conflictCols: ['snapshot_date', 'symbol'],
+    incrementalColumn: 'snapshot_date',
+    orderBy: 'snapshot_date ASC, symbol ASC',
+    sampleKeyCol: 'snapshot_date',
+    sampleValueCols: ['undervalued_score', 'entry_ltp', 'pe'],
+    columns: cols([
+      ['snapshot_date', 'text'], ['symbol', 'text'], ['sector', 'text'], ['sector_group', 'text'],
+      ['period_label', 'text'], ['quarter', 'text'], ['verdict', 'text'],
+      ['undervalued_score', 'float'], ['report_quality_score', 'float'], ['valuation_score', 'float'],
+      ['earnings_quality_flag', 'text'], ['dilution_status', 'text'], ['inflection_label', 'text'],
+      ['entry_ltp', 'float'], ['pe', 'float'], ['pb', 'float'], ['margin_of_safety_pct', 'float'],
+      ['price_ret_60d_pct', 'float'], ['reaction_gap_pct', 'float'],
+      ['smart_broker_label', 'text'], ['own_pe_discount_pct', 'float'],
+      ['session_mode', 'text'], ['ret_3m_pct', 'float'], ['ret_6m_pct', 'float'],
+      ['ret_12m_pct', 'float'], ['created_at', 'text'],
+    ]),
+  },
 ];
 
 const SPEC_MAP = new Map<string, SyncTableSpec>(SYNC_TABLE_SPECS.map((s) => [s.tableName, s]));

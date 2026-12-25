@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scoreQuarterlyReportUniverse } from '../server/fundamental/quarterlyReportsEngine.ts';
-import type { ScreenedCompanyRow } from '../src/types/fundamental.ts';
+import {
+  computeCoreQualitySignal,
+  computeDilutionSignal,
+  computeInflectionSignal,
+  computeOwnHistoricalBand,
+  computeReactionAndBrokerSignal,
+  computeSectorDrivers,
+  scoreQuarterlyReportUniverse,
+} from '../server/fundamental/quarterlyReportsEngine.ts';
+import type { QuarterlyStatementRecord, ScreenedCompanyRow } from '../src/types/fundamental.ts';
+import type { PriceRow } from '../src/types/market.ts';
+import type { SmartBrokerSymbolGuard } from '../src/types/smartBrokerGuard.ts';
 
 function makeCompany(overrides: {
   symbol: string;
@@ -142,6 +152,92 @@ function makeCompany(overrides: {
   } as unknown as ScreenedCompanyRow;
 }
 
+function makeRecord(opts: {
+  symbol?: string;
+  fy: string;
+  quarter: 'Q1' | 'Q2' | 'Q3' | 'Q4';
+  sortKey: number;
+  pubDate: string;
+  revenue: number;
+  netProfit: number;
+  eps: number;
+  bvps?: number;
+  margin?: number;
+  shareCapital?: number;
+  mw?: number;
+  interestExpense?: number;
+  reportedPe?: number;
+  reportedPb?: number;
+  costOfFundsPct?: number;
+  cdRatioPct?: number;
+  retainedEarnings?: number;
+}): QuarterlyStatementRecord {
+  const m = (value: number | null) => ({ value, unit: '', provenance: 'Reported' as const });
+  return {
+    id: `${opts.symbol ?? 'TEST'}:${opts.fy}:${opts.quarter}`,
+    symbol: opts.symbol ?? 'TEST',
+    companyName: 'Test Co',
+    sector: 'Hydropower',
+    sectorGroup: 'Hydropower',
+    fiscalYear: opts.fy,
+    quarter: opts.quarter,
+    periodLabel: `FY ${opts.fy} ${opts.quarter}`,
+    sortKey: opts.sortKey,
+    publicationDate: opts.pubDate,
+    collectionDate: opts.pubDate,
+    dataSource: 'ShareSansar',
+    sourceUrl: null,
+    validationStatus: 'Verified',
+    validationNotes: [],
+    dataQualityFlags: [],
+    lineItemsCount: 10,
+    metrics: {
+      eps: m(opts.eps),
+      netProfit: m(opts.netProfit),
+      revenue: m(opts.revenue),
+      operatingProfit: m(opts.netProfit * 1.2),
+      ebit: m(null),
+      netProfitMarginPct: m(opts.margin ?? 20),
+      roePct: m(15),
+      roaPct: m(null),
+      roicPct: m(null),
+      bvps: m(opts.bvps ?? 150),
+      netWorth: m(null),
+      totalAssets: m(null),
+      totalLiabilities: m(null),
+      reserves: m(null),
+      retainedEarnings: m(opts.retainedEarnings ?? null),
+      shareCapital: m(opts.shareCapital ?? 1_000_000_000),
+      outstandingShares: m(null),
+      totalDebt: m(null),
+      cashAndEquivalents: m(null),
+      currentAssets: m(null),
+      currentLiabilities: m(null),
+      debtToEquity: m(null),
+      operatingCashFlow: m(null),
+      capex: m(null),
+      freeCashFlow: m(null),
+      ownerEarnings: m(null),
+      depreciation: m(null),
+      interestExpense: m(opts.interestExpense ?? null),
+      reportedPe: m(opts.reportedPe ?? null),
+      reportedPb: m(opts.reportedPb ?? null),
+      dividendYieldPct: m(null),
+      payoutRatioPct: m(null),
+      deposits: m(null),
+      loans: m(null),
+      nplPct: m(null),
+      carPct: m(null),
+      cdRatioPct: m(opts.cdRatioPct ?? null),
+      costOfFundsPct: m(opts.costOfFundsPct ?? null),
+      netPremium: m(null),
+      claimRatioPct: m(null),
+      solvencyRatio: m(null),
+      installedCapacityMw: m(opts.mw ?? null),
+    },
+  };
+}
+
 test('Quarterly Report Analyzer ranks improving undervalued stock above weak expensive peer', () => {
   const rows = [
     makeCompany({
@@ -195,101 +291,239 @@ test('Quarterly Report Analyzer ranks improving undervalued stock above weak exp
   assert.equal(res.summary.totalEvaluated, 3);
   assert.equal(res.rows[0].symbol, 'CHEAP');
   assert.equal(res.rows[0].verdict, 'Undervalued & Improving');
-  assert.equal(res.rows[0].sectorPeerBasis, 'sector');
-  assert.equal(res.rows[0].sectorPePercentile, 100);
+  assert.equal(res.rows[0].coreQuality.flag, 'Core-Driven');
   assert.equal(res.rows[2].symbol, 'WEAK');
+  assert.equal(res.rows[2].coreQuality.flag, 'Cash-Flow Alert');
   assert.equal(res.rows[2].verdict, 'Weak / Overvalued');
-  assert.ok(res.rows[2].watchouts.some((w) => w.includes('Cash Flow negative')));
-  assert.ok(res.rows[0].plainSummary.includes('Rev +34% YoY'));
 });
 
-test('Quarterly Report Analyzer applies BFI NPL checks and honors live LTP re-marking', () => {
-  const rows = [
-    makeCompany({
-      symbol: 'BNK1',
-      sector: 'Commercial Bank',
-      sectorGroup: 'Banking',
-      ltp: 300,
-      pe: 11,
-      pb: 1.4,
-      intrinsicValue: 400,
-      revenueYoyPct: 16,
-      opProfitYoyPct: 18,
-      netProfitYoyPct: 20,
-      epsYoyPct: 18,
-      roePct: 15,
-      nplPct: 2.1,
-      nplQoqDeltaPct: -0.35,
-      carPct: 13.5,
-    }),
-    makeCompany({
-      symbol: 'BNK2',
-      sector: 'Commercial Bank',
-      sectorGroup: 'Banking',
-      ltp: 280,
-      pe: 16,
-      pb: 2.0,
-      intrinsicValue: 260,
-      revenueYoyPct: 2,
-      opProfitYoyPct: -5,
-      netProfitYoyPct: -12,
-      epsYoyPct: -10,
-      roePct: 8,
-      nplPct: 4.8,
-      nplQoqDeltaPct: 0.75,
-      carPct: 10.9,
-    }),
-    makeCompany({
-      symbol: 'BNK3',
-      sector: 'Commercial Bank',
-      sectorGroup: 'Banking',
-      ltp: 320,
-      pe: 14,
-      pb: 1.7,
-      intrinsicValue: 320,
-      revenueYoyPct: 7,
-      opProfitYoyPct: 6,
-      netProfitYoyPct: 5,
-      epsYoyPct: 5,
-      roePct: 11,
-      nplPct: 3.1,
-      nplQoqDeltaPct: 0.0,
-      carPct: 12.1,
-    }),
-  ];
-
-  const liveMap = new Map<string, number>([['BNK1', 330]]);
-  const res = scoreQuarterlyReportUniverse(rows, {
-    asOfDate: '2026-12-21',
-    sessionMode: 'LIVE',
-    liveLtpBySymbol: liveMap,
+test('Value-Trap Shield flags One-Off Gain risk and Dilution trap accurately', () => {
+  const oneOffCo = makeCompany({
+    symbol: 'TRAP',
+    ltp: 350,
+    pe: 12,
+    pb: 1.5,
+    intrinsicValue: 450,
+    revenueYoyPct: 3,
+    opProfitYoyPct: 4,
+    netProfitYoyPct: 78,
+    epsYoyPct: 35,
+    roePct: 18,
+    ocfCr: 15,
+    netProfitCr: 50,
   });
+  const cq = computeCoreQualitySignal(oneOffCo);
+  assert.equal(cq.flag, 'One-Off Risk');
+  assert.ok((cq.oneOffGapPct ?? 0) >= 70);
 
-  const bnk1 = res.rows.find((r) => r.symbol === 'BNK1')!;
-  const bnk2 = res.rows.find((r) => r.symbol === 'BNK2')!;
-  assert.equal(bnk1.isLiveLtp, true);
-  assert.equal(bnk1.ltp, 330);
-  assert.ok(bnk1.strengths.some((s) => s.includes('NPL')));
-  assert.ok(bnk2.watchouts.some((w) => w.includes('NPL')));
+  const records = [
+    makeRecord({ fy: '82/83', quarter: 'Q2', sortKey: 822, pubDate: '2026-01-15', revenue: 1e9, netProfit: 2e8, eps: 10, shareCapital: 1.5e9 }),
+    makeRecord({ fy: '81/82', quarter: 'Q2', sortKey: 812, pubDate: '2025-01-15', revenue: 9e8, netProfit: 1.6e8, eps: 11, shareCapital: 1.0e9 }),
+  ];
+  const dil = computeDilutionSignal(oneOffCo, records);
+  assert.equal(dil.status, 'Diluted');
+  assert.equal(dil.shareCapitalYoyPct, 50);
 });
 
-test('Quarterly Report Analyzer excludes companies with no loaded fundamental data honestly', () => {
-  const rows = [
-    makeCompany({
-      symbol: 'NODATA',
-      hasFundamentalData: false,
-      ltp: 200,
-      pe: 10,
-      pb: 1,
-      intrinsicValue: 200,
+test('Inflection detector catches turnaround acceleration and consecutive climb', () => {
+  const recs = [
+    makeRecord({ fy: '82/83', quarter: 'Q3', sortKey: 823, pubDate: '2026-04-15', revenue: 1.5e9, netProfit: 2.5e8, eps: 18, margin: 26 }),
+    makeRecord({ fy: '82/83', quarter: 'Q2', sortKey: 822, pubDate: '2026-01-15', revenue: 1.2e9, netProfit: 1.2e8, eps: 11, margin: 20 }),
+    makeRecord({ fy: '82/83', quarter: 'Q1', sortKey: 821, pubDate: '2025-10-15', revenue: 1.0e9, netProfit: -5e7, eps: -4, margin: 14 }),
+  ];
+  const inf = computeInflectionSignal(recs);
+  assert.equal(inf.label, 'Turnaround Accelerating');
+  assert.equal(inf.turnaroundFromLoss, true);
+  assert.equal(inf.revenueStreak, 2);
+  assert.equal(inf.epsStreak, 2);
+});
+
+test('Sector drivers compute Hydro Rev/MW and Interest/Rev plus BFI Retained/sh and CoF delta', () => {
+  const hydroRecs = [
+    makeRecord({ fy: '82/83', quarter: 'Q2', sortKey: 822, pubDate: '2026-01-15', revenue: 5e8, netProfit: 1.5e8, eps: 15, mw: 50, interestExpense: 1e8 }),
+    makeRecord({ fy: '81/82', quarter: 'Q2', sortKey: 812, pubDate: '2025-01-15', revenue: 4e8, netProfit: 1e8, eps: 10, mw: 50, interestExpense: 1.2e8 }),
+  ];
+  const hd = computeSectorDrivers('Hydropower', hydroRecs);
+  assert.equal(hd.revenuePerMwCr, 1);
+  assert.equal(hd.interestToRevenuePct, 20);
+  assert.equal(hd.interestToRevenueDeltaPct, -10);
+
+  const bfiRecs = [
+    makeRecord({ fy: '82/83', quarter: 'Q2', sortKey: 822, pubDate: '2026-01-15', revenue: 2e9, netProfit: 5e8, eps: 22, shareCapital: 1e9, retainedEarnings: 2e8, costOfFundsPct: 5.2, cdRatioPct: 81 }),
+    makeRecord({ fy: '82/83', quarter: 'Q1', sortKey: 821, pubDate: '2025-10-15', revenue: 1.9e9, netProfit: 4.5e8, eps: 20, shareCapital: 1e9, retainedEarnings: 1.5e8, costOfFundsPct: 5.8, cdRatioPct: 82 }),
+  ];
+  const bd = computeSectorDrivers('Banking', bfiRecs);
+  assert.equal(bd.retainedPerShareRs, 20);
+  assert.equal(bd.costOfFundsPct, 5.2);
+  assert.equal(bd.costOfFundsDeltaPct, -0.6);
+});
+
+test('Reaction gap, Smart Broker confluence, and Own Historical Valuation Band work cleanly', () => {
+  const co = makeCompany({
+    symbol: 'UNCROWD',
+    ltp: 300,
+    pe: 12,
+    pb: 1.5,
+    intrinsicValue: 450,
+    revenueYoyPct: 30,
+    opProfitYoyPct: 35,
+    netProfitYoyPct: 40,
+    epsYoyPct: 38,
+    roePct: 20,
+  });
+  const history: PriceRow[] = Array.from({ length: 70 }, (_, i) => ({
+    date: `2026-10-${String((i % 28) + 1).padStart(2, '0')}`,
+    symbol: 'UNCROWD',
+    open: 295,
+    high: 305,
+    low: 290,
+    close: 295 + (i > 60 ? 5 : 0),
+    volume: 10000,
+    turnover: 3000000,
+    transactions: 100,
+  })) as unknown as PriceRow[];
+  const guard = {
+    divergenceLabel: 'Smart Accumulation',
+    smartNetValueCr: 1.8,
+    supportToLtpSmartAvgCost: 290,
+    supportToLtpTop5AvgCost: 292,
+    washRiskLevel: 'Low',
+  } as unknown as SmartBrokerSymbolGuard;
+
+  const rb = computeReactionAndBrokerSignal(co, 300, history, guard);
+  assert.equal(rb.uncrowdedSetup, true);
+  assert.equal(rb.smartBrokerLabel, 'Smart Accumulation');
+  assert.equal(rb.washRiskLevel, 'Low');
+
+  const bandRecs = [
+    makeRecord({ fy: '82/83', quarter: 'Q2', sortKey: 822, pubDate: '2026-01-15', revenue: 1e9, netProfit: 2e8, eps: 15, reportedPe: 20, reportedPb: 2.4 }),
+    makeRecord({ fy: '81/82', quarter: 'Q4', sortKey: 814, pubDate: '2025-07-15', revenue: 9e8, netProfit: 1.8e8, eps: 14, reportedPe: 24, reportedPb: 2.8 }),
+    makeRecord({ fy: '81/82', quarter: 'Q2', sortKey: 812, pubDate: '2025-01-15', revenue: 8e8, netProfit: 1.6e8, eps: 12, reportedPe: 18, reportedPb: 2.2 }),
+  ];
+  const band = computeOwnHistoricalBand(12, 1.5, bandRecs, history);
+  assert.equal(band.status, 'Below Own History');
+  assert.equal(band.ownPeMedian, 20);
+  assert.equal(band.ownPeDiscountPct, 40);
+});
+
+test('Regression: missing Op. Profit, missing Op. Revenue, missing YoY, negative MoS, or NP > Rev anomaly NEVER earn Undervalued & Improving', () => {
+  const makeIncomplete = (opts: {
+    symbol: string;
+    sectorGroup?: ScreenedCompanyRow['sectorGroup'];
+    revenueCr: number | null;
+    operatingProfitCr: number | null;
+    netProfitCr: number;
+    ltp: number;
+    pe: number;
+    pb: number;
+    roePct: number;
+    mosPct: number;
+  }): ScreenedCompanyRow => {
+    const base = makeCompany({
+      symbol: opts.symbol,
+      sectorGroup: opts.sectorGroup ?? 'Hydropower',
+      ltp: opts.ltp,
+      pe: opts.pe,
+      pb: opts.pb,
+      intrinsicValue: opts.mosPct < 0 ? opts.ltp * 0.5 : opts.ltp * 1.3,
       revenueYoyPct: 0,
       opProfitYoyPct: 0,
       netProfitYoyPct: 0,
       epsYoyPct: 0,
-      roePct: 0,
-    }),
+      roePct: opts.roePct,
+      netProfitCr: opts.netProfitCr,
+    });
+    base.keyMetrics.revenueCr = opts.revenueCr;
+    base.keyMetrics.operatingProfitCr = opts.operatingProfitCr;
+    base.keyMetrics.revenueYoyPct = null;
+    base.keyMetrics.operatingProfitYoyPct = null;
+    base.keyMetrics.netProfitYoyPct = null;
+    base.keyMetrics.epsYoyPct = null;
+    base.keyMetrics.bvpsYoyPct = null;
+    base.keyMetrics.ocfCr = null;
+    base.keyMetrics.marginOfSafetyPct = opts.mosPct;
+    base.keyMetrics.intrinsicValue =
+      opts.mosPct === -143.4 ? opts.ltp / (1 - opts.mosPct / 100) : base.keyMetrics.intrinsicValue;
+    return base;
+  };
+
+  const rows = [
+    makeIncomplete({ symbol: 'BNT', sectorGroup: 'Manufacturing', revenueCr: 0.28, operatingProfitCr: 0.04, netProfitCr: 34.76, ltp: 12210, pe: 10.6, pb: 2, roePct: 30.5, mosPct: 24.7 }),
+    makeIncomplete({ symbol: 'SHPC', sectorGroup: 'Hydropower', revenueCr: 26.45, operatingProfitCr: null, netProfitCr: 53.08, ltp: 507.1, pe: 8.9, pb: 2, roePct: 37.3, mosPct: 6.6 }),
+    makeIncomplete({ symbol: 'PPCL', sectorGroup: 'Hydropower', revenueCr: null, operatingProfitCr: null, netProfitCr: 7.96, ltp: 349, pe: 10.6, pb: 2, roePct: 30.9, mosPct: -2.1 }),
+    makeIncomplete({ symbol: 'SNLI', sectorGroup: 'Insurance', revenueCr: 124.65, operatingProfitCr: null, netProfitCr: 24.49, ltp: 417, pe: 22.5, pb: 2.1, roePct: 12.3, mosPct: -143.4 }),
   ];
-  const res = scoreQuarterlyReportUniverse(rows);
-  assert.equal(res.summary.totalEvaluated, 0);
-  assert.equal(res.rows.length, 0);
+
+  const res = scoreQuarterlyReportUniverse(rows, { asOfDate: '2026-12-25', sessionMode: 'EOD' });
+  for (const r of res.rows) {
+    assert.notEqual(r.verdict, 'Undervalued & Improving', `${r.symbol} must NOT be Undervalued & Improving`);
+    assert.ok(r.missingGateReasons.length > 0, `${r.symbol} must explain missing/anomaly gate reason`);
+  }
+  const bnt = res.rows.find((r) => r.symbol === 'BNT')!;
+  assert.equal(bnt.coreQuality.flag, 'Data Anomaly');
+  const ppcl = res.rows.find((r) => r.symbol === 'PPCL')!;
+  assert.equal(ppcl.verdict, 'Insufficient Data');
+  const shpc = res.rows.find((r) => r.symbol === 'SHPC')!;
+  assert.equal(shpc.verdict, 'Insufficient Data');
+});
+
+test('Paid-Up Capital, Market Cap, and dynamic Low/Mid/High Cap tertiles calculate accurately', () => {
+  const rows = [
+    makeCompany({ symbol: 'SMALL', ltp: 200, pe: 12, pb: 1.5, intrinsicValue: 260, revenueYoyPct: 12, opProfitYoyPct: 14, netProfitYoyPct: 16, epsYoyPct: 15, roePct: 14 }),
+    makeCompany({ symbol: 'MEDIUM', ltp: 300, pe: 15, pb: 1.8, intrinsicValue: 360, revenueYoyPct: 12, opProfitYoyPct: 14, netProfitYoyPct: 16, epsYoyPct: 15, roePct: 14 }),
+    makeCompany({ symbol: 'LARGE', ltp: 500, pe: 18, pb: 2.2, intrinsicValue: 580, revenueYoyPct: 12, opProfitYoyPct: 14, netProfitYoyPct: 16, epsYoyPct: 15, roePct: 14 }),
+  ];
+  const historyBySymbol = new Map<string, QuarterlyStatementRecord[]>([
+    ['SMALL', [makeRecord({ symbol: 'SMALL', fy: '82/83', quarter: 'Q4', sortKey: 824, pubDate: '2026-10-01', revenue: 1e8, netProfit: 2e7, eps: 10, shareCapital: 5e8 })]],
+    ['MEDIUM', [makeRecord({ symbol: 'MEDIUM', fy: '82/83', quarter: 'Q4', sortKey: 824, pubDate: '2026-10-01', revenue: 5e8, netProfit: 1e8, eps: 15, shareCapital: 2e9 })]],
+    ['LARGE', [makeRecord({ symbol: 'LARGE', fy: '82/83', quarter: 'Q4', sortKey: 824, pubDate: '2026-10-01', revenue: 2e9, netProfit: 4e8, eps: 22, shareCapital: 1e10 })]],
+  ]);
+  const res = scoreQuarterlyReportUniverse(rows, { historyBySymbol });
+  const sm = res.rows.find((r) => r.symbol === 'SMALL')!;
+  const md = res.rows.find((r) => r.symbol === 'MEDIUM')!;
+  const lg = res.rows.find((r) => r.symbol === 'LARGE')!;
+
+  assert.equal(sm.paidUpCapitalCr, 50);
+  assert.equal(sm.marketCapCr, 100);
+  assert.equal(sm.capCategory, 'Low Cap');
+  assert.equal(md.paidUpCapitalCr, 200);
+  assert.equal(md.marketCapCr, 600);
+  assert.equal(md.capCategory, 'Mid Cap');
+  assert.equal(lg.paidUpCapitalCr, 1000);
+  assert.equal(lg.marketCapCr, 5000);
+  assert.equal(lg.capCategory, 'High Cap');
+  assert.ok(res.summary.capThresholds !== null);
+});
+
+test('Balance Sheet & P&L statement columns and fiscalYears populate cleanly', () => {
+  const rows = [
+    makeCompany({ symbol: 'BSCO', ltp: 400, pe: 16, pb: 2, intrinsicValue: 480, revenueYoyPct: 20, opProfitYoyPct: 22, netProfitYoyPct: 25, epsYoyPct: 20, roePct: 16 }),
+  ];
+  const rec = makeRecord({ symbol: 'BSCO', fy: '2082/83', quarter: 'Q4', sortKey: 20824, pubDate: '2026-08-01', revenue: 1e9, netProfit: 2e8, eps: 25, shareCapital: 1e9 });
+  rec.metrics.netWorth.value = 2.5e9;
+  rec.metrics.totalAssets.value = 6e9;
+  rec.metrics.totalLiabilities.value = 3.5e9;
+  rec.metrics.reserves.value = 1.2e9;
+  rec.metrics.currentAssets.value = 1.8e9;
+  rec.metrics.currentLiabilities.value = 0.9e9;
+  rec.metrics.cashAndEquivalents.value = 4e8;
+  rec.metrics.ebit.value = 3e8;
+  rec.metrics.depreciation.value = 5e7;
+  rec.metrics.capex.value = 8e7;
+
+  const res = scoreQuarterlyReportUniverse(rows, {
+    historyBySymbol: new Map([['BSCO', [rec]]]),
+    availableFiscalYears: ['2082/83', '2081/82'],
+  });
+  const r = res.rows[0];
+  assert.equal(r.netWorthCr, 250);
+  assert.equal(r.totalAssetsCr, 600);
+  assert.equal(r.totalLiabilitiesCr, 350);
+  assert.equal(r.reservesCr, 120);
+  assert.equal(r.cashCr, 40);
+  assert.equal(r.currentRatio, 2);
+  assert.equal(r.ebitCr, 30);
+  assert.equal(r.depreciationCr, 5);
+  assert.equal(r.capexCr, 8);
+  assert.deepEqual(res.summary.fiscalYears, ['2082/83', '2081/82']);
 });

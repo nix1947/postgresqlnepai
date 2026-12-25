@@ -101,7 +101,11 @@ import {
   evaluateEarlyCompounders,
   saveEarlyCompounderSnapshots,
 } from './server/fundamental/earlyCompounderEngine.ts';
-import { buildQuarterlyReportsDigest } from './server/fundamental/quarterlyReportsEngine.ts';
+import {
+  buildQuarterlyReportsDigest,
+  computeQuarterlyReportValidation,
+  saveQuarterlyReportSnapshots,
+} from './server/fundamental/quarterlyReportsEngine.ts';
 import { buildExplorerOverview } from './server/fundamental/explorerEngine.ts';
 import { evaluateScreenerUniverse } from './server/fundamental/investorScoringEngine.ts';
 import { computeMasterScreener } from './server/fundamental/masterScreenerEngine.ts';
@@ -7134,6 +7138,7 @@ async function startServer() {
       const benchmarkFdRatePct = Number.isFinite(fdRaw) && fdRaw >= 0 && fdRaw <= 25 ? fdRaw : 6.5;
       const awRaw = Number(req.query.annualWeightPct ?? 70);
       const annualWeightPct = Number.isFinite(awRaw) ? Math.max(0, Math.min(100, awRaw)) : 70;
+      const fiscalYear = typeof req.query.fiscalYear === 'string' ? req.query.fiscalYear.trim() : 'ALL';
       const quarter = typeof req.query.quarter === 'string' ? req.query.quarter.trim() : 'ALL';
       const sector = typeof req.query.sector === 'string' ? req.query.sector.trim() : 'ALL';
       const verdict = typeof req.query.verdict === 'string' ? req.query.verdict.trim() : 'ALL';
@@ -7141,12 +7146,14 @@ async function startServer() {
       const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
 
       const payload = buildQuarterlyReportsDigest(store, fundamentalVault, {
+        dataDir: DATA_DIR,
         equityOnly,
         sessionMode: modeRes.activeSessionMode,
         liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
         liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
         benchmarkFdRatePct,
         annualWeightPct,
+        fiscalYear,
         quarter,
         sector,
         verdict,
@@ -7156,6 +7163,37 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to analyze quarterly reports',
+      });
+    }
+  });
+
+  app.post('/api/fundamental/quarterly-reports/snapshot', async (req, res) => {
+    try {
+      const equityOnly = req.body?.equityOnly !== false;
+      const modeRes = await resolveNepseSessionMode(req, req.body?.sessionMode ?? req.query.sessionMode, false);
+      const payload = buildQuarterlyReportsDigest(store, fundamentalVault, {
+        dataDir: DATA_DIR,
+        equityOnly,
+        sessionMode: modeRes.activeSessionMode,
+        liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
+        liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
+      });
+      const saved = saveQuarterlyReportSnapshots(DATA_DIR, payload);
+      const validation = computeQuarterlyReportValidation(DATA_DIR);
+      res.json({ ...saved, validation });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to save quarterly report snapshot',
+      });
+    }
+  });
+
+  app.get('/api/fundamental/quarterly-reports/validation', (_req, res) => {
+    try {
+      res.json(computeQuarterlyReportValidation(DATA_DIR));
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load quarterly report validation',
       });
     }
   });

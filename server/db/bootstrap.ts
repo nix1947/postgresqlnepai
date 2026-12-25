@@ -85,6 +85,7 @@ const ALLOWED_COUNT_TABLES = new Set([
   'job_leases',
   'scrape_retry_queue',
   'early_compounder_snapshots',
+  'quarterly_report_snapshots',
 ]);
 
 export function getAppDb(dataDir: string): SqliteDatabase {
