@@ -96,6 +96,12 @@ import {
 } from './server/fundamental/annualReportIntelEngine.ts';
 import { FundamentalMonitorService } from './server/fundamental/fundamentalCollector.ts';
 import { evaluateHiddenGems } from './server/fundamental/hiddenGemsEngine.ts';
+import {
+  computeEarlyCompounderValidation,
+  evaluateEarlyCompounders,
+  saveEarlyCompounderSnapshots,
+} from './server/fundamental/earlyCompounderEngine.ts';
+import { buildQuarterlyReportsDigest } from './server/fundamental/quarterlyReportsEngine.ts';
 import { buildExplorerOverview } from './server/fundamental/explorerEngine.ts';
 import { evaluateScreenerUniverse } from './server/fundamental/investorScoringEngine.ts';
 import { computeMasterScreener } from './server/fundamental/masterScreenerEngine.ts';
@@ -1650,8 +1656,54 @@ async function startServer() {
     }
   });
 
+  // ---------------------------------------------------------------- Shared Session Mode Helper (LIVE / EOD)
+  const resolveNepseSessionMode = async (
+    req: express.Request | null,
+    explicitMode?: unknown,
+    refreshLive = false
+  ) => {
+    const rawCandidate = String(
+      explicitMode ?? req?.get?.('x-nepse-session-mode') ?? req?.query?.sessionMode ?? 'AUTO'
+    )
+      .trim()
+      .toUpperCase();
+    const wantsLiveFetch = rawCandidate !== 'EOD';
+
+    const cachedSnap = !wantsLiveFetch
+      ? liveEngine.getCachedSnapshot()
+      : (refreshLive ? await liveEngine.getSnapshot(true).catch(() => null) : null) ??
+        liveEngine.getCachedSnapshot() ??
+        (await liveEngine.getSnapshot(false).catch(() => null));
+
+    const computed = computeNepseSessionMode({
+      rawMode: explicitMode,
+      headerMode: req?.get?.('x-nepse-session-mode') ?? null,
+      queryMode: req?.query?.sessionMode,
+      now: new Date(),
+      dbDates: store.getDates(),
+      snapMarketStatus: cachedSnap?.summary.marketStatus ?? null,
+      snapTradingDate: cachedSnap?.summary.tradingDate ?? null,
+      hasLiveSnapshot: Boolean(cachedSnap),
+    });
+
+    return {
+      ...computed,
+      liveSnapshot: computed.activeSessionMode === 'LIVE' ? cachedSnap : null,
+      latestEodDate: computed.latestClosedEodDate,
+    };
+  };
+
+  const buildLiveLtpMap = (snap: Awaited<ReturnType<typeof resolveNepseSessionMode>>['liveSnapshot']) => {
+    const map = new Map<string, number>();
+    if (!snap) return map;
+    for (const s of snap.stocks) {
+      if (s.ltp > 0) map.set(s.symbol.toUpperCase(), s.ltp);
+    }
+    return map;
+  };
+
   // ---------------------------------------------------------------- Auto Analyzer Routes
-  app.get('/api/analyzer/scan', (req, res) => {
+  app.get('/api/analyzer/scan', async (req, res) => {
     try {
       const tfRaw = typeof req.query.tf === 'string' && req.query.tf ? req.query.tf : '1D';
       if (!VALID_ANALYZER_TF.has(tfRaw as AnalyzerTimeframe)) {
@@ -1676,13 +1728,46 @@ async function startServer() {
       }
       const equityOnly = req.query.equityOnly !== 'false';
       const config = parseAnalyzerConfigQuery(req.query);
+      const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+      const effectiveAsOf = asOfRaw ?? (modeRes.activeSessionMode === 'EOD' ? modeRes.latestEodDate ?? undefined : undefined);
+
+      let liveBarsBySymbol: Map<string, {
+        date: string; symbol: string; name?: string; open: number; high: number; low: number;
+        ltp: number; prevClose?: number; volume: number; turnover: number; transactions?: number; vwap?: number | null;
+      }> | null = null;
+      if (!asOfRaw && modeRes.activeSessionMode === 'LIVE' && modeRes.liveSnapshot) {
+        liveBarsBySymbol = new Map();
+        const tDate = modeRes.liveSnapshot.summary.tradingDate;
+        for (const s of modeRes.liveSnapshot.stocks) {
+          if (s.ltp > 0) {
+            liveBarsBySymbol.set(s.symbol.toUpperCase(), {
+              date: tDate,
+              symbol: s.symbol,
+              name: s.companyName,
+              open: s.open,
+              high: s.high,
+              low: s.low,
+              ltp: s.ltp,
+              prevClose: s.prevClose,
+              volume: s.volume,
+              turnover: s.turnover,
+              transactions: s.transactions,
+              vwap: s.vwap,
+            });
+          }
+        }
+      }
+
       const payload = scanAnalyzerMarket(store, {
         tf: tfRaw as AnalyzerTimeframe,
         strategy: stratRaw as AnalyzerStrategyFilter,
-        asOf: asOfRaw,
+        asOf: effectiveAsOf,
         minGrade: gradeRaw as 'A' | 'B' | 'C',
         equityOnly,
         config,
+        sessionMode: asOfRaw ? 'EOD' : modeRes.activeSessionMode,
+        liveBarsBySymbol,
+        liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
       });
       res.json(payload);
     } catch (err) {
@@ -1737,7 +1822,7 @@ async function startServer() {
     }
   });
 
-  app.get('/api/analyzer/:symbol', (req, res) => {
+  app.get('/api/analyzer/:symbol', async (req, res) => {
     try {
       const symbol = String(req.params.symbol || '').trim().toUpperCase();
       if (!/^[A-Z0-9._-]{1,20}$/.test(symbol)) {
@@ -1761,12 +1846,36 @@ async function startServer() {
         return;
       }
       const config = parseAnalyzerConfigQuery(req.query);
+      const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+      const liveQuote =
+        !asOfRaw && modeRes.activeSessionMode === 'LIVE' && modeRes.liveSnapshot
+          ? modeRes.liveSnapshot.stocks.find((s) => s.symbol.toUpperCase() === symbol) ?? null
+          : null;
+      const effectiveAsOf = asOfRaw ?? (modeRes.activeSessionMode === 'EOD' ? modeRes.latestEodDate ?? undefined : undefined);
+
       const analysis = analyzeSymbolFromStore(store, {
         symbol,
         tf: tfRaw as AnalyzerTimeframe,
         strategy: stratRaw as AnalyzerStrategyFilter,
-        asOf: asOfRaw,
+        asOf: effectiveAsOf,
         config,
+        sessionMode: asOfRaw ? 'EOD' : modeRes.activeSessionMode,
+        liveBar: liveQuote && modeRes.liveSnapshot
+          ? {
+              date: modeRes.liveSnapshot.summary.tradingDate,
+              symbol: liveQuote.symbol,
+              name: liveQuote.companyName,
+              open: liveQuote.open,
+              high: liveQuote.high,
+              low: liveQuote.low,
+              ltp: liveQuote.ltp,
+              prevClose: liveQuote.prevClose,
+              volume: liveQuote.volume,
+              turnover: liveQuote.turnover,
+              transactions: liveQuote.transactions,
+              vwap: liveQuote.vwap,
+            }
+          : null,
       });
       if (!analysis) {
         res.status(404).json({ error: `No historical sessions found for ${symbol}` });
@@ -1779,42 +1888,6 @@ async function startServer() {
       });
     }
   });
-
-  const resolveNepseSessionMode = async (
-    req: express.Request | null,
-    explicitMode?: unknown,
-    refreshLive = false
-  ) => {
-    const rawCandidate = String(
-      explicitMode ?? req?.get?.('x-nepse-session-mode') ?? req?.query?.sessionMode ?? 'AUTO'
-    )
-      .trim()
-      .toUpperCase();
-    const wantsLiveFetch = rawCandidate !== 'EOD';
-
-    const cachedSnap = !wantsLiveFetch
-      ? liveEngine.getCachedSnapshot()
-      : (refreshLive ? await liveEngine.getSnapshot(true).catch(() => null) : null) ??
-        liveEngine.getCachedSnapshot() ??
-        (await liveEngine.getSnapshot(false).catch(() => null));
-
-    const computed = computeNepseSessionMode({
-      rawMode: explicitMode,
-      headerMode: req?.get?.('x-nepse-session-mode') ?? null,
-      queryMode: req?.query?.sessionMode,
-      now: new Date(),
-      dbDates: store.getDates(),
-      snapMarketStatus: cachedSnap?.summary.marketStatus ?? null,
-      snapTradingDate: cachedSnap?.summary.tradingDate ?? null,
-      hasLiveSnapshot: Boolean(cachedSnap),
-    });
-
-    return {
-      ...computed,
-      liveSnapshot: computed.activeSessionMode === 'LIVE' ? cachedSnap : null,
-      latestEodDate: computed.latestClosedEodDate,
-    };
-  };
 
   app.get('/api/session-mode', async (req, res) => {
     try {
@@ -6950,9 +7023,16 @@ async function startServer() {
     }
   });
 
-  app.get('/api/floorsheet/smart-broker-leaderboard', (_req, res) => {
+  app.get('/api/floorsheet/smart-broker-leaderboard', async (req, res) => {
     try {
-      res.json(getSmartBrokerLeaderboard(DATA_DIR));
+      const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+      res.json(
+        getSmartBrokerLeaderboard(DATA_DIR, {
+          sessionMode: modeRes.activeSessionMode,
+          liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
+          liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
+        })
+      );
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to build Smart Broker leaderboard',
@@ -6960,17 +7040,122 @@ async function startServer() {
     }
   });
 
-  app.get('/api/floorsheet/smart-broker-guard/:symbol', (req, res) => {
+  app.get('/api/floorsheet/smart-broker-guard/:symbol', async (req, res) => {
     try {
       const symbol = String(req.params.symbol || '').trim().toUpperCase();
       if (!isValidSymbol(symbol)) {
         res.status(400).json({ error: 'Invalid symbol parameter' });
         return;
       }
-      res.json(getSmartBrokerSymbolGuard(DATA_DIR, symbol));
+      const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+      res.json(
+        getSmartBrokerSymbolGuard(DATA_DIR, symbol, {
+          sessionMode: modeRes.activeSessionMode,
+          liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
+          liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
+        })
+      );
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to build Smart Broker guard',
+      });
+    }
+  });
+
+  // ---------------------------------------------------------------- Early Compounder / Pre-Rerating Radar Routes
+  app.get('/api/fundamental/early-compounders', async (req, res) => {
+    try {
+      const equityOnly = req.query.equityOnly !== 'false';
+      const fdRaw = Number(req.query.benchmarkFdRatePct ?? 6.5);
+      const benchmarkFdRatePct = Number.isFinite(fdRaw) && fdRaw >= 0 && fdRaw <= 25 ? fdRaw : 6.5;
+      const awRaw = Number(req.query.annualWeightPct ?? 70);
+      const annualWeightPct = Number.isFinite(awRaw) ? Math.max(0, Math.min(100, awRaw)) : 70;
+      const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+
+      const payload = evaluateEarlyCompounders({
+        dataDir: DATA_DIR,
+        store,
+        vault: fundamentalVault,
+        kb: regulatoryKb,
+        equityOnly,
+        benchmarkFdRatePct,
+        annualWeightPct,
+        sessionMode: modeRes.activeSessionMode,
+        liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
+        liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
+      });
+      res.json(payload);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to compute Early Compounder radar',
+      });
+    }
+  });
+
+  app.post('/api/fundamental/early-compounders/snapshot', async (req, res) => {
+    try {
+      const equityOnly = req.body?.equityOnly !== false;
+      const modeRes = await resolveNepseSessionMode(req, req.body?.sessionMode ?? req.query.sessionMode, false);
+      const payload = evaluateEarlyCompounders({
+        dataDir: DATA_DIR,
+        store,
+        vault: fundamentalVault,
+        kb: regulatoryKb,
+        equityOnly,
+        sessionMode: modeRes.activeSessionMode,
+        liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
+        liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
+      });
+      const saved = saveEarlyCompounderSnapshots(DATA_DIR, payload);
+      const validation = computeEarlyCompounderValidation(DATA_DIR);
+      res.json({ ...saved, validation });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to save Early Compounder snapshot',
+      });
+    }
+  });
+
+  app.get('/api/fundamental/early-compounders/validation', (_req, res) => {
+    try {
+      res.json(computeEarlyCompounderValidation(DATA_DIR));
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load Early Compounder validation',
+      });
+    }
+  });
+
+  // ---------------------------------------------------------------- Quarterly Reports Digest & Undervalued Finder
+  app.get('/api/fundamental/quarterly-reports', async (req, res) => {
+    try {
+      const equityOnly = req.query.equityOnly !== 'false';
+      const fdRaw = Number(req.query.benchmarkFdRatePct ?? 6.5);
+      const benchmarkFdRatePct = Number.isFinite(fdRaw) && fdRaw >= 0 && fdRaw <= 25 ? fdRaw : 6.5;
+      const awRaw = Number(req.query.annualWeightPct ?? 70);
+      const annualWeightPct = Number.isFinite(awRaw) ? Math.max(0, Math.min(100, awRaw)) : 70;
+      const quarter = typeof req.query.quarter === 'string' ? req.query.quarter.trim() : 'ALL';
+      const sector = typeof req.query.sector === 'string' ? req.query.sector.trim() : 'ALL';
+      const verdict = typeof req.query.verdict === 'string' ? req.query.verdict.trim() : 'ALL';
+      const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+      const modeRes = await resolveNepseSessionMode(req, req.query.sessionMode, false);
+
+      const payload = buildQuarterlyReportsDigest(store, fundamentalVault, {
+        equityOnly,
+        sessionMode: modeRes.activeSessionMode,
+        liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
+        liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
+        benchmarkFdRatePct,
+        annualWeightPct,
+        quarter,
+        sector,
+        verdict,
+        search,
+      });
+      res.json(payload);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to analyze quarterly reports',
       });
     }
   });

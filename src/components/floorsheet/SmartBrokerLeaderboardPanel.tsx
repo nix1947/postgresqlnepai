@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import type { SmartBrokerLeaderboardResponse } from '../../types/smartBrokerGuard';
 import { WatchlistStarButton } from '../common/WatchlistStarButton';
+import { useSessionMode } from '../../context/SessionModeContext';
 
 interface SmartBrokerLeaderboardPanelProps {
   onSelectSymbol: (symbol: string, date?: string) => void;
@@ -16,13 +17,14 @@ interface SmartBrokerLeaderboardPanelProps {
 export const SmartBrokerLeaderboardPanel: React.FC<SmartBrokerLeaderboardPanelProps> = ({
   onSelectSymbol,
 }) => {
+  const { sessionMode } = useSessionMode();
   const [data, setData] = useState<SmartBrokerLeaderboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetch('/api/floorsheet/smart-broker-leaderboard')
+    fetch(`/api/floorsheet/smart-broker-leaderboard?sessionMode=${encodeURIComponent(sessionMode)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((json: SmartBrokerLeaderboardResponse | null) => {
         if (active && json) setData(json);
@@ -36,7 +38,7 @@ export const SmartBrokerLeaderboardPanel: React.FC<SmartBrokerLeaderboardPanelPr
     return () => {
       active = false;
     };
-  }, []);
+  }, [sessionMode]);
 
   if (loading && !data) {
     return (

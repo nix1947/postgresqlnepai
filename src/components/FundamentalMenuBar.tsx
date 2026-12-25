@@ -3,6 +3,7 @@ import {
   Award,
   CalendarClock,
   Database,
+  FileBarChart2,
   FileText,
   Gem,
   LayoutGrid,
@@ -14,6 +15,7 @@ export type FundamentalMenuId =
   | 'screener'
   | 'gems'
   | 'monitor'
+  | 'quarterly-reports'
   | 'annual-reports'
   | 'strategic-outlook'
   | 'financials-vault';
@@ -47,9 +49,10 @@ export const FundamentalMenuBar: React.FC<FundamentalMenuBarProps> = ({
           : 'Quarterly Monitor',
       icon: CalendarClock,
     },
+    { id: 'quarterly-reports', label: 'Quarterly Reports', icon: FileBarChart2 },
     { id: 'annual-reports', label: 'Annual Reports', icon: FileText },
     { id: 'strategic-outlook', label: 'Strategic Heat Map', icon: LayoutGrid },
-    { id: 'financials-vault', label: 'Quarterly Financials Vault', icon: Database },
+    { id: 'financials-vault', label: 'Quarterly Vault', icon: Database },
   ];
 
   return (

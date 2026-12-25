@@ -58,6 +58,8 @@ export interface SmartBrokerSymbolGuard {
   asOfDate: string | null;
   latestPriceDate: string | null;
   ltp: number | null;
+  sessionMode?: 'LIVE' | 'EOD';
+  isLiveLtp?: boolean;
   sessionsAnalyzed: number;
   scoringMode: SmartBrokerScoringMode;
   totalTurnoverCr: number;
@@ -109,6 +111,8 @@ export interface SmartBrokerSymbolGuard {
 
 export interface SmartBrokerLeaderboardResponse {
   asOfDate: string | null;
+  sessionMode?: 'LIVE' | 'EOD';
+  isLiveLtp?: boolean;
   sessionsAnalyzed: number;
   scoringMode: SmartBrokerScoringMode;
   totalSymbolsAnalyzed: number;

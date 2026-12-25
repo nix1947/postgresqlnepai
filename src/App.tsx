@@ -17,6 +17,7 @@ import {
   Compass,
   Crosshair,
   Database,
+  FileBarChart2,
   FileText,
   FileWarning,
   Gauge,
@@ -199,6 +200,7 @@ type NavTab =
   | 'risk-hub'
   | 'master-screener'
   | 'screener'
+  | 'quarterly-reports'
   | 'annual-reports'
   | 'strategic-outlook'
   | 'financials-vault'
@@ -286,6 +288,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
     id: 'research',
     label: 'Fundamentals & Risk',
     items: [
+      { id: 'quarterly-reports', label: 'Quarterly Reports', icon: FileBarChart2 },
       { id: 'fundamentals-hub', label: 'Fundamentals & Filings', icon: Scale },
       { id: 'risk-hub', label: 'Risk & Macro Shield', icon: ShieldAlert },
     ],
@@ -644,6 +647,7 @@ export default function App() {
       }
       if (
         requestedTab === 'valuation' ||
+        requestedTab === 'quarterly-reports' ||
         requestedTab === 'financials-vault' ||
         requestedTab === 'annual-reports' ||
         requestedTab === 'strategic-outlook' ||
@@ -829,6 +833,9 @@ export default function App() {
       const clean = symbol ? symbol.toUpperCase() : undefined;
       if (target === 'valuation') {
         inspectInValuation(clean);
+      } else if (target === 'quarterly-reports') {
+        if (clean) setActiveTicker(clean);
+        navigateTo('quarterly-reports');
       } else if (target === 'annual-reports') {
         inspectInAnnualReports(clean);
       } else if (target === 'strategic-outlook') {
@@ -1076,7 +1083,12 @@ export default function App() {
                   <div className="space-y-0.5 pl-1">
                     {group.items.map((item) => {
                       const Icon = item.icon;
-                      const active = activeTab === item.id;
+                      const active =
+                        item.id === 'quarterly-reports'
+                          ? activeTab === 'fundamentals-hub' && fundamentalsSubTab === 'quarterly-reports'
+                          : item.id === 'fundamentals-hub'
+                            ? activeTab === 'fundamentals-hub' && fundamentalsSubTab !== 'quarterly-reports'
+                            : activeTab === item.id;
                       return (
                         <button
                           key={item.id}
@@ -1364,7 +1376,12 @@ export default function App() {
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
-              const active = activeTab === item.id;
+              const active =
+                item.id === 'quarterly-reports'
+                  ? activeTab === 'fundamentals-hub' && fundamentalsSubTab === 'quarterly-reports'
+                  : item.id === 'fundamentals-hub'
+                    ? activeTab === 'fundamentals-hub' && fundamentalsSubTab !== 'quarterly-reports'
+                    : activeTab === item.id;
               return (
                 <button
                   key={item.id}

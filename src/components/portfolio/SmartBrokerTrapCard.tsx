@@ -11,6 +11,7 @@ import type {
   BrokerAlphaTier,
   SmartBrokerSymbolGuard,
 } from '../../types/smartBrokerGuard';
+import { useSessionMode } from '../../context/SessionModeContext';
 
 interface SmartBrokerTrapCardProps {
   symbol: string;
@@ -75,9 +76,11 @@ export const SmartBrokerTrapCard: React.FC<SmartBrokerTrapCardProps> = ({
   compact = false,
   defaultExpanded = false,
 }) => {
+  const { sessionMode } = useSessionMode();
   const sym = symbol.toUpperCase().trim();
+  const cacheKey = `${sym}|${sessionMode}`;
   const [data, setData] = useState<SmartBrokerSymbolGuard | null>(() => {
-    const hit = guardClientCache.get(sym);
+    const hit = guardClientCache.get(cacheKey);
     return hit && Date.now() - hit.fetchedAt < CLIENT_CACHE_TTL_MS ? hit.data : null;
   });
   const [loading, setLoading] = useState(false);
@@ -85,17 +88,19 @@ export const SmartBrokerTrapCard: React.FC<SmartBrokerTrapCardProps> = ({
 
   useEffect(() => {
     let active = true;
-    const hit = guardClientCache.get(sym);
+    const hit = guardClientCache.get(cacheKey);
     if (hit && Date.now() - hit.fetchedAt < CLIENT_CACHE_TTL_MS) {
       setData(hit.data);
       return;
     }
     setLoading(true);
-    fetch(`/api/floorsheet/smart-broker-guard/${encodeURIComponent(sym)}`)
+    fetch(
+      `/api/floorsheet/smart-broker-guard/${encodeURIComponent(sym)}?sessionMode=${encodeURIComponent(sessionMode)}`
+    )
       .then((r) => (r.ok ? r.json() : null))
       .then((json: SmartBrokerSymbolGuard | null) => {
         if (!active || !json) return;
-        guardClientCache.set(sym, { data: json, fetchedAt: Date.now() });
+        guardClientCache.set(cacheKey, { data: json, fetchedAt: Date.now() });
         setData(json);
       })
       .catch(() => {
@@ -107,7 +112,7 @@ export const SmartBrokerTrapCard: React.FC<SmartBrokerTrapCardProps> = ({
     return () => {
       active = false;
     };
-  }, [sym]);
+  }, [sym, sessionMode, cacheKey]);
 
   if (loading && !data) {
     return (
@@ -158,6 +163,11 @@ export const SmartBrokerTrapCard: React.FC<SmartBrokerTrapCardProps> = ({
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
           )}
           <span className="font-semibold text-slate-900 dark:text-slate-100">Broker Guard:</span>
+          {data.isLiveLtp && (
+            <span className="font-mono text-[9px] font-bold text-emerald-700 dark:text-emerald-400">
+              LIVE
+            </span>
+          )}
           <span className={`font-semibold ${statusTextClass}`}>
             {isHighWash ? 'High Wash Risk' : isElevatedWash ? 'Wash Caution' : 'Clean Flow'} ({data.totalCircularPct.toFixed(1)}%)
           </span>

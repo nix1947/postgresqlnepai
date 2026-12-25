@@ -30,6 +30,7 @@ import { SmartBrokerTrapCard } from '../components/portfolio/SmartBrokerTrapCard
 import { WatchlistAlertPopover } from '../components/watchlist/WatchlistAlertPopover';
 import { WatchlistFundamentalsBar } from '../components/watchlist/WatchlistFundamentalsBar';
 import { WatchlistNoteAndSizerBar } from '../components/watchlist/WatchlistNoteAndSizerBar';
+import { useSessionMode } from '../context/SessionModeContext';
 import {
   WATCHLIST_TAG_META,
   useWatchlist,
@@ -218,6 +219,7 @@ export const WatchlistChartView: React.FC<WatchlistChartViewProps> = ({
   const [tagFilter, setTagFilter] = useState<TagFilter>('all');
   const [sortKey, setSortKey] = useState<SortKey>('alpha');
 
+  const { sessionMode } = useSessionMode();
   const [tf, setTf] = useState<AnalyzerTimeframe>('1D');
   const [strategy, setStrategy] = useState<AnalyzerStrategyFilter>('All');
   const [preset, setPreset] = useState<OverlayPreset>('smc');
@@ -447,10 +449,10 @@ export const WatchlistChartView: React.FC<WatchlistChartViewProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [filteredWatchlist, selectedSymbol]);
 
-  // Auto-load chart data
+  // Auto-load chart data (honoring global AUTO / LIVE / EOD mode)
   useEffect(() => {
     if (!selectedSymbol) return;
-    const cacheKey = `${selectedSymbol}|${tf}|${strategy}`;
+    const cacheKey = `${selectedSymbol}|${tf}|${strategy}|${sessionMode}`;
     const cached = analysisCacheRef.current.get(cacheKey);
     if (cached) {
       setAnalysis(cached);
@@ -462,7 +464,7 @@ export const WatchlistChartView: React.FC<WatchlistChartViewProps> = ({
     let cancelled = false;
     setChartLoading(true);
     setChartError(null);
-    const params = new URLSearchParams({ tf, strategy });
+    const params = new URLSearchParams({ tf, strategy, sessionMode });
     fetch(`/api/analyzer/${encodeURIComponent(selectedSymbol)}?${params.toString()}`)
       .then(async (res) => {
         const json = await res.json();
@@ -484,7 +486,7 @@ export const WatchlistChartView: React.FC<WatchlistChartViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [selectedSymbol, tf, strategy]);
+  }, [selectedSymbol, tf, strategy, sessionMode]);
 
   // Auto-load broker cost basis for chart horizontal lines & position sizer prefill
   useEffect(() => {
@@ -492,17 +494,20 @@ export const WatchlistChartView: React.FC<WatchlistChartViewProps> = ({
       setActiveGuard(null);
       return;
     }
-    if (guardCacheRef.current.has(selectedSymbol)) {
-      setActiveGuard(guardCacheRef.current.get(selectedSymbol) ?? null);
+    const guardKey = `${selectedSymbol}|${sessionMode}`;
+    if (guardCacheRef.current.has(guardKey)) {
+      setActiveGuard(guardCacheRef.current.get(guardKey) ?? null);
       return;
     }
 
     let cancelled = false;
-    fetch(`/api/floorsheet/smart-broker-guard/${encodeURIComponent(selectedSymbol)}`)
+    fetch(
+      `/api/floorsheet/smart-broker-guard/${encodeURIComponent(selectedSymbol)}?sessionMode=${encodeURIComponent(sessionMode)}`
+    )
       .then((r) => (r.ok ? (r.json() as Promise<SmartBrokerSymbolGuard>) : null))
       .then((g) => {
         if (cancelled) return;
-        guardCacheRef.current.set(selectedSymbol, g);
+        guardCacheRef.current.set(guardKey, g);
         setActiveGuard(g);
       })
       .catch(() => {
@@ -511,7 +516,7 @@ export const WatchlistChartView: React.FC<WatchlistChartViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [selectedSymbol]);
+  }, [selectedSymbol, sessionMode]);
 
   // Client-computed real technical indicators from analysis.bars (instant on 1D & 1W)
   const indicatorData = useMemo(() => {

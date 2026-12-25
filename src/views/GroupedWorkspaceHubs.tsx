@@ -12,6 +12,7 @@ import {
   Compass,
   Crosshair,
   Database,
+  FileBarChart2,
   FileText,
   FileWarning,
   Gauge,
@@ -97,6 +98,9 @@ const ValuationView = lazy(() =>
 );
 const FinancialsVaultView = lazy(() =>
   import('./FinancialsVaultView').then((m) => ({ default: m.FinancialsVaultView }))
+);
+const QuarterlyReportsView = lazy(() =>
+  import('./QuarterlyReportsView').then((m) => ({ default: m.QuarterlyReportsView }))
 );
 const AnnualReportView = lazy(() =>
   import('./AnnualReportView').then((m) => ({ default: m.AnnualReportView }))
@@ -533,6 +537,7 @@ export const FloorSheetHub: React.FC<FloorSheetHubProps> = ({
 
 export type FundamentalsHubSubTab =
   | 'valuation'
+  | 'quarterly-reports'
   | 'financials-vault'
   | 'annual-reports'
   | 'strategic-outlook'
@@ -585,6 +590,7 @@ export const FundamentalsHub: React.FC<FundamentalsHubProps> = ({
 }) => {
   const tabs: HubTabItem<FundamentalsHubSubTab>[] = [
     { id: 'valuation', label: 'Pricing & Valuation', icon: Scale },
+    { id: 'quarterly-reports', label: 'Quarterly Reports', icon: FileBarChart2 },
     { id: 'financials-vault', label: 'Quarterly Vault', icon: Database },
     { id: 'annual-reports', label: 'Annual Reports', icon: FileText },
     { id: 'strategic-outlook', label: 'Strategic Heat Map', icon: LayoutGrid },
@@ -611,6 +617,16 @@ export const FundamentalsHub: React.FC<FundamentalsHubProps> = ({
             onInspectInAnalyzer={onInspectInAnalyzer}
             onInspectInScreener={onInspectInScreener}
             onSymbolChange={onValuationSymbolChange}
+            onSelectFundamentalMenu={onSelectFundamentalMenu}
+          />
+        )}
+        {activeSubTab === 'quarterly-reports' && (
+          <QuarterlyReportsView
+            equityOnly={equityOnly}
+            onInspectSymbol={onInspectSymbol}
+            onInspectInAnalyzer={onInspectInAnalyzer}
+            onOpenValuation={onOpenValuation}
+            onOpenAnnualReports={onOpenAnnualReports}
             onSelectFundamentalMenu={onSelectFundamentalMenu}
           />
         )}

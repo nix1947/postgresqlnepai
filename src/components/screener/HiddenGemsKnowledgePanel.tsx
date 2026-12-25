@@ -20,6 +20,7 @@ import type {
   RegulatoryAgency,
 } from '../../types/fundamental';
 import { ColumnDef, createWatchlistColumn, DataTable } from '../DataTable';
+import { EarlyCompounderPanel } from './EarlyCompounderPanel';
 
 interface HiddenGemsKnowledgePanelProps {
   equityOnly: boolean;
@@ -113,6 +114,7 @@ export const HiddenGemsKnowledgePanel: React.FC<HiddenGemsKnowledgePanelProps> =
   onInspectSymbol,
   onInspectInAnalyzer,
 }) => {
+  const [radarTab, setRadarTab] = useState<'gems' | 'early_compounder'>('gems');
   const [data, setData] = useState<HiddenGemsResponse | null>(null);
   const [kbFeed, setKbFeed] = useState<KnowledgeBaseResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -674,6 +676,41 @@ export const HiddenGemsKnowledgePanel: React.FC<HiddenGemsKnowledgePanelProps> =
 
   return (
     <div className="space-y-4">
+      {/* Sub-mode Toggle: Hidden Gems & KB vs Early Compounder / Pre-Rerating Radar */}
+      <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-0.5 text-xs">
+        <button
+          type="button"
+          onClick={() => setRadarTab('gems')}
+          className={`px-3 py-1 rounded font-semibold transition-colors ${
+            radarTab === 'gems'
+              ? 'bg-white dark:bg-slate-800 text-blue-700 dark:text-blue-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          Hidden Gems &amp; KB
+        </button>
+        <button
+          type="button"
+          onClick={() => setRadarTab('early_compounder')}
+          className={`px-3 py-1 rounded font-semibold transition-colors ${
+            radarTab === 'early_compounder'
+              ? 'bg-white dark:bg-slate-800 text-emerald-700 dark:text-emerald-400 shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          Early Compounder Radar
+        </button>
+      </div>
+
+      {radarTab === 'early_compounder' ? (
+        <EarlyCompounderPanel
+          equityOnly={equityOnly}
+          annualWeightPct={annualWeightPct}
+          onSelectCompanyDossier={onSelectCompanyDossier}
+          onInspectInAnalyzer={onInspectInAnalyzer}
+        />
+      ) : (
+      <>
       {/* Top KPI Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-3.5 py-2.5">
@@ -1561,6 +1598,8 @@ export const HiddenGemsKnowledgePanel: React.FC<HiddenGemsKnowledgePanelProps> =
           </div>
         </>
       ) : null}
+        </>
+      )}
     </div>
   );
 };

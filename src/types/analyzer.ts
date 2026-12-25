@@ -473,6 +473,9 @@ export interface AnalyzerResponse {
   strategy: AnalyzerStrategyFilter;
   asOfDate: string;
   availableDates: string[];
+  sessionMode?: 'LIVE' | 'EOD';
+  isLiveBarForming?: boolean;
+  liveTradingDate?: string | null;
   configUsed: AnalyzerConfig;
   bars: AnalyzerBar[];
   htfBias: HtfBiasSummary;
@@ -534,6 +537,8 @@ export interface AnalyzerScanRow {
 
 export interface AnalyzerScanResponse {
   asOfDate: string;
+  sessionMode?: 'LIVE' | 'EOD';
+  isLiveBarForming?: boolean;
   tf: AnalyzerTimeframe;
   strategy: AnalyzerStrategyFilter;
   minGrade: 'A' | 'B' | 'C';

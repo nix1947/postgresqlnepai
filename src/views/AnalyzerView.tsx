@@ -22,6 +22,7 @@ import {
 import { AnalyzerChart, type AnalyzerChartHandle } from '../components/analyzer/AnalyzerChart';
 import { NepseTradePlanner } from '../components/NepseTradePlanner';
 import { WatchlistStarButton } from '../components/common/WatchlistStarButton';
+import { useSessionMode } from '../context/SessionModeContext';
 import type {
   AnalyzerBacktestSummary,
   AnalyzerGrade,
@@ -172,6 +173,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [tickerQuery, setTickerQuery] = useState<string>('');
   const [tickerMenuOpen, setTickerMenuOpen] = useState<boolean>(false);
 
+  const { sessionMode } = useSessionMode();
   const [tf, setTf] = useState<AnalyzerTimeframe>('1D');
   const [strategy, setStrategy] = useState<AnalyzerStrategyFilter>('All');
   const [mode, setMode] = useState<'single' | 'scan'>('single');
@@ -253,8 +255,9 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
     p.set('eqTolerancePct', String(configForm.eqTolerancePct));
     p.set('minRR', String(configForm.minRR));
     if (effectiveAsOf) p.set('asOf', effectiveAsOf);
+    else p.set('sessionMode', sessionMode);
     return p;
-  }, [tf, strategy, configForm, effectiveAsOf]);
+  }, [tf, strategy, configForm, effectiveAsOf, sessionMode]);
 
   // Fetch Single Stock Analysis
   useEffect(() => {

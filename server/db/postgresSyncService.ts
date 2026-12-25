@@ -982,6 +982,25 @@ export const SYNC_TABLE_SPECS: SyncTableSpec[] = [
       ['duration_ms', 'int'], ['collected_at', 'text'],
     ]),
   },
+  {
+    tableName: 'early_compounder_snapshots',
+    conflictCols: ['snapshot_date', 'symbol'],
+    incrementalColumn: 'snapshot_date',
+    orderBy: 'snapshot_date ASC, symbol ASC',
+    sampleKeyCol: 'snapshot_date',
+    sampleValueCols: ['score', 'ltp', 'pe'],
+    columns: cols([
+      ['snapshot_date', 'text'], ['symbol', 'text'], ['sector', 'text'], ['sector_group', 'text'],
+      ['score', 'float'], ['stage', 'text'], ['ltp', 'float'], ['pe', 'float'], ['pb', 'float'],
+      ['roe_pct', 'float'], ['eps_yoy_pct', 'float'], ['ret_60d_pct', 'float'],
+      ['divergence_score', 'float'], ['sector_pct_score', 'float'],
+      ['leverage_score', 'float'], ['broker_confluence_score', 'float'], ['kb_score', 'float'],
+      ['pe_sector_pct', 'float'], ['pb_sector_pct', 'float'], ['peg_sector_pct', 'float'],
+      ['sup_to_ltp_cost', 'float'], ['wash_risk_level', 'text'], ['peer_basis', 'text'],
+      ['pillars_json', 'text'], ['ret_3m_pct', 'float'], ['ret_6m_pct', 'float'],
+      ['ret_12m_pct', 'float'], ['created_at', 'text'],
+    ]),
+  },
 ];
 
 const SPEC_MAP = new Map<string, SyncTableSpec>(SYNC_TABLE_SPECS.map((s) => [s.tableName, s]));

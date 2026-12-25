@@ -1151,11 +1151,106 @@ function getOrBuildBundle(dataDir: string): CachedGuardBundle {
   return bundle;
 }
 
-export function getSmartBrokerLeaderboard(dataDir: string): SmartBrokerLeaderboardResponse {
-  return getOrBuildBundle(dataDir).leaderboard;
+export interface SmartBrokerLiveOptions {
+  sessionMode?: 'LIVE' | 'EOD';
+  liveTradingDate?: string | null;
+  liveLtpBySymbol?: Map<string, number> | null;
 }
 
-export function getSmartBrokerSymbolGuard(dataDir: string, symbol: string): SmartBrokerSymbolGuard {
+function pctVsCost(ltp: number | null, cost: number | null): number | null {
+  if (!ltp || !(ltp > 0) || !cost || !(cost > 0)) return null;
+  return round2(((ltp - cost) / cost) * 100);
+}
+
+function deriveCostZone(pnlPct: number | null): SmartBrokerSymbolGuard['costZoneLabel'] {
+  if (pnlPct === null) return 'No Data';
+  if (pnlPct >= 2.0) return 'Profit Cushion';
+  if (pnlPct <= -2.0) return 'Trapped Underwater';
+  return 'Near Cost Basis';
+}
+
+export function applyLiveLtpToGuard(
+  base: SmartBrokerSymbolGuard,
+  liveLtp: number | null,
+  opts?: { sessionMode?: 'LIVE' | 'EOD'; liveTradingDate?: string | null }
+): SmartBrokerSymbolGuard {
+  const mode: 'LIVE' | 'EOD' = opts?.sessionMode === 'LIVE' ? 'LIVE' : 'EOD';
+  if (mode !== 'LIVE' || !liveLtp || !(liveLtp > 0)) {
+    return { ...base, sessionMode: mode, isLiveLtp: false };
+  }
+
+  const top5UnrealizedPnlPct = pctVsCost(liveLtp, base.top5BuyerAvgCost);
+  const smartAlphaUnrealizedPnlPct = pctVsCost(liveLtp, base.smartAlphaAvgCost);
+  const supportToLtpTop5PnlPct = pctVsCost(liveLtp, base.supportToLtpTop5AvgCost);
+  const supportToLtpSmartPnlPct = pctVsCost(liveLtp, base.supportToLtpSmartAvgCost);
+  const supportToLtpAllPnlPct = pctVsCost(liveLtp, base.supportToLtpAllAvgCost);
+
+  const remapRow = (r: SymbolBrokerGuardRow): SymbolBrokerGuardRow => ({
+    ...r,
+    unrealizedPnlPct: pctVsCost(liveLtp, r.avgBuyRate),
+  });
+
+  return {
+    ...base,
+    ltp: round2(liveLtp),
+    latestPriceDate: opts?.liveTradingDate ?? base.latestPriceDate,
+    sessionMode: 'LIVE',
+    isLiveLtp: true,
+    top5UnrealizedPnlPct,
+    smartAlphaUnrealizedPnlPct,
+    costZoneLabel: deriveCostZone(top5UnrealizedPnlPct),
+    supportToLtpTop5PnlPct,
+    supportToLtpSmartPnlPct,
+    supportToLtpAllPnlPct,
+    topAccumulators: base.topAccumulators.map(remapRow),
+    topDistributors: base.topDistributors.map(remapRow),
+    notes: [
+      `LIVE mode: unrealized PnL% marked to live LTP Rs ${liveLtp.toFixed(1)} (${opts?.liveTradingDate ?? 'today'}).`,
+      ...base.notes,
+    ],
+  };
+}
+
+export function getSmartBrokerLeaderboard(
+  dataDir: string,
+  opts?: SmartBrokerLiveOptions
+): SmartBrokerLeaderboardResponse {
+  const base = getOrBuildBundle(dataDir).leaderboard;
+  const mode: 'LIVE' | 'EOD' = opts?.sessionMode === 'LIVE' ? 'LIVE' : 'EOD';
+  const liveMap = mode === 'LIVE' ? opts?.liveLtpBySymbol : null;
+  if (!liveMap || liveMap.size === 0) {
+    return { ...base, sessionMode: mode, isLiveLtp: false };
+  }
+
+  let anyLive = false;
+  const topSmartAccumSymbols = base.topSmartAccumSymbols.map((row) => {
+    const liveLtp = liveMap.get(row.symbol.toUpperCase());
+    if (!liveLtp || !(liveLtp > 0)) return row;
+    anyLive = true;
+    return {
+      ...row,
+      ltp: round2(liveLtp),
+      top5UnrealizedPnlPct: pctVsCost(liveLtp, row.top5BuyerAvgCost),
+      supportToLtpTop5PnlPct: pctVsCost(liveLtp, row.supportToLtpTop5AvgCost),
+    };
+  });
+
+  return {
+    ...base,
+    sessionMode: mode,
+    isLiveLtp: anyLive,
+    topSmartAccumSymbols,
+  };
+}
+
+export function getSmartBrokerSymbolGuard(
+  dataDir: string,
+  symbol: string,
+  opts?: SmartBrokerLiveOptions
+): SmartBrokerSymbolGuard {
   const sym = symbol.toUpperCase().trim();
-  return getOrBuildBundle(dataDir).bySymbol.get(sym) ?? buildEmptyGuard(sym);
+  const base = getOrBuildBundle(dataDir).bySymbol.get(sym) ?? buildEmptyGuard(sym);
+  const liveLtp =
+    opts?.sessionMode === 'LIVE' ? (opts.liveLtpBySymbol?.get(sym) ?? null) : null;
+  return applyLiveLtpToGuard(base, liveLtp, opts);
 }

@@ -322,6 +322,78 @@ export function analyzeBars(params: {
   };
 }
 
+export interface AnalyzerLiveOverlayBar {
+  date: string;
+  symbol: string;
+  name?: string;
+  open: number;
+  high: number;
+  low: number;
+  ltp: number;
+  prevClose?: number;
+  volume: number;
+  turnover: number;
+  transactions?: number;
+  vwap?: number | null;
+}
+
+export function mergeLivePriceRow(history: PriceRow[], liveBar: AnalyzerLiveOverlayBar | null | undefined): {
+  rows: PriceRow[];
+  applied: boolean;
+} {
+  if (!liveBar || !(liveBar.ltp > 0) || !liveBar.date) {
+    return { rows: history, applied: false };
+  }
+  const last = history[history.length - 1];
+  const prevClose =
+    liveBar.prevClose && liveBar.prevClose > 0
+      ? liveBar.prevClose
+      : last && last.date < liveBar.date
+        ? last.close
+        : liveBar.ltp;
+  const open = liveBar.open > 0 ? liveBar.open : prevClose;
+  const high = Math.max(liveBar.high > 0 ? liveBar.high : liveBar.ltp, open, liveBar.ltp);
+  const low = Math.min(liveBar.low > 0 ? liveBar.low : liveBar.ltp, open, liveBar.ltp);
+  const diff = liveBar.ltp - prevClose;
+  const diffPct = prevClose > 0 ? (diff / prevClose) * 100 : 0;
+
+  const synthetic: PriceRow = {
+    date: liveBar.date,
+    symbol: liveBar.symbol.toUpperCase(),
+    name: liveBar.name || last?.name || liveBar.symbol.toUpperCase(),
+    conf: last?.conf ?? null,
+    open,
+    high,
+    low,
+    close: liveBar.ltp,
+    ltp: liveBar.ltp,
+    close_ltp: 0,
+    close_ltp_pct: 0,
+    vwap: liveBar.vwap ?? last?.vwap ?? null,
+    volume: Math.max(0, liveBar.volume || 0),
+    prev_close: prevClose,
+    turnover: Math.max(0, liveBar.turnover || 0),
+    trans: Math.max(0, liveBar.transactions ?? 0),
+    diff,
+    price_range: high - low,
+    diff_pct: diffPct,
+    range_pct: low > 0 ? ((high - low) / low) * 100 : null,
+    vwap_pct: liveBar.vwap && liveBar.vwap > 0 ? ((liveBar.ltp - liveBar.vwap) / liveBar.vwap) * 100 : null,
+    d120: last?.d120 ?? null,
+    d180: last?.d180 ?? null,
+    w52_high: last?.w52_high ? Math.max(last.w52_high, high) : high,
+    w52_low: last?.w52_low && last.w52_low > 0 ? Math.min(last.w52_low, low) : low,
+  };
+
+  if (last && last.date === liveBar.date) {
+    return { rows: [...history.slice(0, -1), synthetic], applied: true };
+  }
+  if (!last || liveBar.date > last.date) {
+    return { rows: [...history, synthetic], applied: true };
+  }
+  return { rows: history, applied: false };
+}
+
 export function analyzeSymbolFromStore(
   store: MarketStore,
   params: {
@@ -330,21 +402,42 @@ export function analyzeSymbolFromStore(
     strategy?: AnalyzerStrategyFilter;
     asOf?: string;
     config?: Partial<AnalyzerConfig>;
+    sessionMode?: 'LIVE' | 'EOD';
+    liveBar?: AnalyzerLiveOverlayBar | null;
   }
 ): AnalyzerResponse | null {
   const sym = params.symbol.trim().toUpperCase();
-  const history = store.getSymbolHistory(sym, params.asOf);
+  const mode: 'LIVE' | 'EOD' = params.sessionMode === 'LIVE' ? 'LIVE' : 'EOD';
+  const baseHistory = store.getSymbolHistory(sym, params.asOf);
+  const { rows: history, applied } =
+    mode === 'LIVE' && !params.asOf
+      ? mergeLivePriceRow(baseHistory, params.liveBar)
+      : { rows: baseHistory, applied: false };
+
   if (history.length === 0) return null;
   const last = history[history.length - 1];
-  return analyzeBars({
+  const resp = analyzeBars({
     symbol: sym,
     name: last.name,
     dailyRows: history,
     tf: params.tf ?? '1D',
     strategy: params.strategy ?? 'All',
-    asOfDate: params.asOf,
+    asOfDate: applied ? last.date : params.asOf,
     config: params.config,
   });
+
+  if (applied) {
+    resp.warnings.unshift(
+      `LIVE forming bar (${last.date} · LTP Rs ${last.close.toFixed(1)}): indicators & patterns may repaint until market close. Switch to EOD for confirmed closes.`
+    );
+  }
+
+  return {
+    ...resp,
+    sessionMode: mode,
+    isLiveBarForming: applied,
+    liveTradingDate: applied ? last.date : null,
+  };
 }
 
 export function scanAnalyzerMarket(
@@ -356,19 +449,30 @@ export function scanAnalyzerMarket(
     minGrade?: 'A' | 'B' | 'C';
     equityOnly?: boolean;
     config?: Partial<AnalyzerConfig>;
+    sessionMode?: 'LIVE' | 'EOD';
+    liveBarsBySymbol?: Map<string, AnalyzerLiveOverlayBar> | null;
+    liveTradingDate?: string | null;
   }
 ): AnalyzerScanResponse {
+  const mode: 'LIVE' | 'EOD' = params.sessionMode === 'LIVE' ? 'LIVE' : 'EOD';
+  const liveMap = mode === 'LIVE' && !params.asOf ? params.liveBarsBySymbol ?? null : null;
   const dates = store.getDates();
-  const asOfDate =
+  const baseAsOfDate =
     params.asOf && dates.includes(params.asOf) ? params.asOf : dates[dates.length - 1] ?? '';
+  const asOfDate =
+    liveMap && liveMap.size > 0 && params.liveTradingDate
+      ? params.liveTradingDate
+      : baseAsOfDate;
   const tf: AnalyzerTimeframe = params.tf ?? '1D';
   const strategy: AnalyzerStrategyFilter = params.strategy ?? 'All';
   const minGrade = params.minGrade ?? 'B';
   const minScore = minGrade === 'A' ? 75 : minGrade === 'B' ? 60 : 45;
 
-  if (!asOfDate) {
+  if (!baseAsOfDate && !(liveMap && liveMap.size > 0)) {
     return {
       asOfDate: '',
+      sessionMode: mode,
+      isLiveBarForming: false,
       tf,
       strategy,
       minGrade,
@@ -379,24 +483,34 @@ export function scanAnalyzerMarket(
     };
   }
 
-  const dayRows = store.getDayPrices(asOfDate, params.equityOnly !== false);
+  const dayRows = baseAsOfDate ? store.getDayPrices(baseAsOfDate, params.equityOnly !== false) : [];
   const liquidCandidates = [...dayRows]
     .filter((r) => r.close > 0 && r.turnover >= 500_000)
-    .sort((a, b) => b.turnover - a.turnover)
+    .sort((a, b) => {
+      const aLive = liveMap?.get(a.symbol.toUpperCase())?.turnover ?? a.turnover;
+      const bLive = liveMap?.get(b.symbol.toUpperCase())?.turnover ?? b.turnover;
+      return bLive - aLive;
+    })
     .slice(0, 95);
 
   const outRows: AnalyzerScanRow[] = [];
+  let appliedLiveCount = 0;
   for (const r of liquidCandidates) {
-    const history = store.getSymbolHistory(r.symbol, asOfDate);
+    const baseHist = store.getSymbolHistory(r.symbol, baseAsOfDate);
+    const liveBar = liveMap?.get(r.symbol.toUpperCase()) ?? null;
+    const { rows: history, applied } =
+      liveBar ? mergeLivePriceRow(baseHist, liveBar) : { rows: baseHist, applied: false };
+    if (applied) appliedLiveCount += 1;
     if (history.length < 25) continue;
 
+    const effectiveLast = history[history.length - 1];
     const analysis = analyzeBars({
       symbol: r.symbol,
-      name: r.name,
+      name: effectiveLast.name,
       dailyRows: history,
       tf,
       strategy,
-      asOfDate,
+      asOfDate: effectiveLast.date,
       config: params.config,
     });
 
@@ -409,7 +523,7 @@ export function scanAnalyzerMarket(
       sector: analysis.sector,
       asOfDate: analysis.asOfDate,
       tf,
-      close: r.close,
+      close: effectiveLast.close,
       avgTurnover20Npr: analysis.liquidityStats.avgTurnover20Npr,
       setupName: top.name,
       strategy: top.strategy,
@@ -430,6 +544,8 @@ export function scanAnalyzerMarket(
 
   return {
     asOfDate,
+    sessionMode: mode,
+    isLiveBarForming: appliedLiveCount > 0,
     tf,
     strategy,
     minGrade,
@@ -437,7 +553,9 @@ export function scanAnalyzerMarket(
     qualifyingCount: outRows.length,
     rows: outRows,
     warnings: [
-      `Scanned top ${liquidCandidates.length} active NEPSE symbols by turnover on ${asOfDate} (${tf} · ${strategy}) for Grade >= ${minGrade} long setups.`,
+      appliedLiveCount > 0
+        ? `LIVE scan (${asOfDate}): ${appliedLiveCount}/${liquidCandidates.length} symbols include today's forming bar — signals may shift until close.`
+        : `Scanned top ${liquidCandidates.length} active NEPSE symbols by turnover on ${asOfDate} (${tf} · ${strategy}) for Grade >= ${minGrade} long setups.`,
     ],
   };
 }
