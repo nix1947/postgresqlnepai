@@ -816,7 +816,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       'EBIT (Cr)', 'Depreciation (Cr)', 'Interest Expense (Cr)',
       'Net Profit (Cr)', 'Net Profit YoY %', 'Net Profit QoQ %', 'Net Profit Raw QoQ %',
       'Operating Margin %', 'Net Margin %',
-      'EPS', 'EPS YoY %', 'EPS QoQ %',
+      'EPS (Active)', 'EPS TTM', 'EPS Annualized', 'EPS Basis', 'EPS TTM Period', 'EPS YoY %', 'EPS QoQ %',
       'ROE %', 'ROE QoQ Δ (pp)', 'ROE YoY Δ (pp)', 'ROA %', 'ROIC %',
       'Reserves QoQ %', 'Reserves YoY %', 'Retained QoQ %', 'Retained YoY %', 'BVPS QoQ %',
       'NPL QoQ Δ (pp)', 'NPL YoY Δ (pp)',
@@ -837,7 +837,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       'Action Tag', 'Buy Zone Status', 'Buy Zone Low', 'Buy Zone High', 'Distance to Zone %',
       '52W High', '52W Low', '52W Drawdown %', '120d Support', 'SMA20', 'SMA50', 'RSI14', 'Trend Guard',
       // Valuation & 6 Signals
-      'P/E', 'Sector P/E %ile', 'P/B', 'Sector P/B %ile', 'PEG', 'Fair Value', 'Margin of Safety %',
+      'P/E', 'P/E TTM', 'Sector P/E %ile', 'P/B', 'Sector P/B %ile', 'PEG', 'Fair Value', 'Margin of Safety %',
       'Core Quality Flag', 'OCF / NP Ratio', 'Dilution Status', 'Share Capital YoY %',
       'Inflection', '60d Price Return %', 'Reaction Gap %', 'Smart Broker Signal', 'Sup->LTP Cost',
       'Own Band Status', 'Own Median P/E',
@@ -861,7 +861,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           r.ebitCr ?? '', r.depreciationCr ?? '', r.interestExpenseCr ?? '',
           r.netProfitCr ?? '', r.netProfitYoyPct ?? '', r.netProfitQoqPct ?? '', r.periodGrowth.netProfit.rawFilingQoqPct ?? '',
           r.operatingMarginPct ?? '', r.netMarginPct ?? '',
-          r.eps ?? '', r.epsYoyPct ?? '', r.epsQoqPct ?? '',
+          r.eps ?? '', r.epsTtm ?? '', r.epsAnnualized ?? '', r.epsSourceLabel, r.epsTtmPeriod ?? '', r.epsYoyPct ?? '', r.epsQoqPct ?? '',
           r.roePct ?? '', r.periodGrowth.roePct.qoqDelta ?? '', r.periodGrowth.roePct.yoyDelta ?? '', r.roaPct ?? '', r.roicPct ?? '',
           r.periodGrowth.reserves.qoqPct ?? '', r.periodGrowth.reserves.yoyPct ?? '', r.periodGrowth.retainedEarnings.qoqPct ?? '', r.periodGrowth.retainedEarnings.yoyPct ?? '', r.periodGrowth.bvps.qoqPct ?? '',
           r.periodGrowth.nplPct.qoqDelta ?? '', r.periodGrowth.nplPct.yoyDelta ?? '',
@@ -879,7 +879,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           r.buyZone.actionTag, r.buyZone.status, r.buyZone.buyZoneLow ?? '', r.buyZone.buyZoneHigh ?? '', r.buyZone.distanceToZonePct ?? '',
           r.buyZone.high52w ?? '', r.buyZone.low52w ?? '', r.buyZone.drawdown52wPct ?? '', r.buyZone.support120d ?? '',
           r.buyZone.sma20 ?? '', r.buyZone.sma50 ?? '', r.buyZone.rsi14 ?? '', r.buyZone.trendState,
-          r.pe ?? '', r.sectorPePercentile ?? '', r.pb ?? '', r.sectorPbPercentile ?? '', r.peg ?? '', r.intrinsicValue ?? '', r.marginOfSafetyPct ?? '',
+          r.pe ?? '', r.peTtm ?? '', r.sectorPePercentile ?? '', r.pb ?? '', r.sectorPbPercentile ?? '', r.peg ?? '', r.intrinsicValue ?? '', r.marginOfSafetyPct ?? '',
           r.coreQuality.flag, r.coreQuality.ocfToProfitRatio ?? '', r.dilution.status, r.dilution.shareCapitalYoyPct ?? '',
           r.inflection.label, r.reactionBroker.priceRet60dPct ?? '', r.reactionBroker.reactionGapPct ?? '', r.reactionBroker.smartBrokerLabel ?? '',
           r.reactionBroker.supportToLtpSmartAvgCost ?? r.reactionBroker.supportToLtpTop5AvgCost ?? '',
@@ -1025,7 +1025,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
             { label: 'Neg. Reserve', val: String(summary?.negReserveCount ?? 0), sub: 'div blocked', cls: (summary?.negReserveCount ?? 0) > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-400', box: (summary?.negReserveCount ?? 0) > 0 ? 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
             { label: 'Debt Stress', val: String(summary?.debtStressCount ?? 0), sub: 'D/E >2.5x / IntCov', cls: (summary?.debtStressCount ?? 0) > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-400', box: (summary?.debtStressCount ?? 0) > 0 ? 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
             { label: 'Falling Knives', val: String(summary?.fallingKnifeCount ?? 0), sub: 'wait for base', cls: (summary?.fallingKnifeCount ?? 0) > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-400', box: (summary?.fallingKnifeCount ?? 0) > 0 ? 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
-            { label: 'Analyzed / FY', val: `${summary?.totalEvaluated ?? 0}`, sub: `${fyFilter === 'ALL' ? 'Latest' : fyFilter} · ${summary?.sessionMode ?? sessionMode}`, cls: 'text-slate-900 dark:text-slate-100', box: 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
+            { label: 'Analyzed / EPS', val: `${summary?.totalEvaluated ?? 0}`, sub: `${summary?.epsTtmCoverageCount ?? 0} Q4 TTM · ${summary?.epsRawQuarterCount ?? 0} Q1-3 Raw`, cls: 'text-slate-900 dark:text-slate-100', box: 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
           ].map((k) => (
             <div
               key={k.label}
@@ -1504,7 +1504,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                         {renderSortHeader('drawdown52wPct', '52W DD / Trend', 'right')}
                         {renderSortHeader('verdict', 'Verdict', 'left')}
                         {renderSortHeader('undervaluedScore', 'Score', 'right')}
-                        {renderSortHeader('pe', 'P/E (%ile)', 'right')}
+                        {renderSortHeader('pe', 'P/E (Basis/%ile)', 'right')}
                         {!showBalance && renderSortHeader('bvps', 'BVPS (YoY)', 'right')}
                         {renderSortHeader('pb', 'P/B', 'right')}
                         {renderSortHeader('marginOfSafetyPct', 'MoS', 'right')}
@@ -1554,7 +1554,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                         {renderSortHeader('netProfitCr', 'Net Prof (YoY/QoQ)', 'right')}
                         {renderSortHeader('operatingMarginPct', 'Op. Margin', 'right')}
                         {renderSortHeader('netMarginPct', 'Net Margin', 'right')}
-                        {renderSortHeader('eps', 'EPS (YoY/QoQ)', 'right')}
+                        {renderSortHeader('eps', 'EPS (Raw / Q4 TTM)', 'right')}
                         {renderSortHeader('roePct', 'ROE', 'right')}
                         {renderSortHeader('roaPct', 'ROA', 'right')}
                         {renderSortHeader('roicPct', 'ROIC', 'right')}
@@ -1720,9 +1720,12 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums">
                             <div className="text-slate-900 dark:text-slate-100">{fmtOpt(row.pe, 'x', 1)}</div>
                             <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              <span className={row.peTtm !== null ? 'text-emerald-700 dark:text-emerald-400' : row.epsSource === 'raw_quarter' ? 'text-blue-700 dark:text-blue-400' : 'text-amber-700 dark:text-amber-400'}>
+                                {row.peTtm !== null ? 'Q4 TTM' : row.epsSource === 'raw_quarter' ? `${row.quarter} Raw` : 'Ann.'}
+                              </span>
                               {row.sectorPePercentile !== null
-                                ? `${row.sectorPePercentile.toFixed(0)}%${row.sectorPeerCount < 3 ? ' (thin)' : ''}`
-                                : '—'}
+                                ? ` · ${row.sectorPePercentile.toFixed(0)}%${row.sectorPeerCount < 3 ? ' (thin)' : ''}`
+                                : ''}
                             </div>
                           </td>
                           {!showBalance && (
@@ -1873,9 +1876,8 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtOpt(row.netMarginPct, '%', 1)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums">
                             <div className="text-slate-900 dark:text-slate-100">{fmtOpt(row.eps, '', 2)}</div>
-                            <div className="text-[10px] space-x-1">
-                              <span className={pctTone(row.epsYoyPct)}>Y:{fmtSignedPct(row.epsYoyPct)}</span>
-                              <span className={pctTone(row.epsQoqPct)}>Q:{fmtSignedPct(row.epsQoqPct)}</span>
+                            <div className={`text-[10px] font-sans ${row.epsTtm !== null ? 'text-emerald-700 dark:text-emerald-400' : row.epsSource === 'raw_quarter' ? 'text-blue-700 dark:text-blue-400' : 'text-amber-700 dark:text-amber-400'}`} title={row.epsAnnualized !== null ? `Annualized Ref EPS: ${row.epsAnnualized.toFixed(2)}` : undefined}>
+                              {row.epsSourceLabel}
                             </div>
                           </td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">{fmtOpt(row.roePct, '%', 1)}</td>
@@ -2262,7 +2264,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                     { label: 'Op. Revenue', m: selected.periodGrowth.revenue, fmt: (v: number | null) => fmtCr(v), isPp: false, lowerGood: false },
                     { label: 'Op. Profit', m: selected.periodGrowth.operatingProfit, fmt: (v: number | null) => fmtCr(v), isPp: false, lowerGood: false },
                     { label: 'Net Profit', m: selected.periodGrowth.netProfit, fmt: (v: number | null) => fmtCr(v), isPp: false, lowerGood: false },
-                    { label: 'EPS (Annualized)', m: selected.periodGrowth.eps, fmt: (v: number | null) => fmtOpt(v, '', 2), isPp: false, lowerGood: false },
+                    { label: `EPS (${selected.epsSourceLabel})`, m: selected.periodGrowth.eps, fmt: (v: number | null) => fmtOpt(v, '', 2), isPp: false, lowerGood: false },
                     { label: 'Reserves', m: selected.periodGrowth.reserves, fmt: (v: number | null) => fmtCr(v), isPp: false, lowerGood: false },
                     { label: 'Retained Earnings', m: selected.periodGrowth.retainedEarnings, fmt: (v: number | null) => fmtCr(v), isPp: false, lowerGood: false },
                     { label: 'BVPS', m: selected.periodGrowth.bvps, fmt: (v: number | null) => fmtOpt(v, '', 1), isPp: false, lowerGood: false },

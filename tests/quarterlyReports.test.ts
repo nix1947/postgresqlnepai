@@ -14,6 +14,7 @@ import {
   computePeriodGrowthSignal,
   computeReactionAndBrokerSignal,
   computeSectorDrivers,
+  computeTtmEpsSignal,
   deleteSniperWatchItem,
   listSniperWatchlist,
   saveQuarterlyReportSnapshots,
@@ -1102,6 +1103,152 @@ test('computePeriodGrowthSignal computes standalone-quarter YTD-adjusted QoQ, Yo
   // Missing same-FY Q1 falls back honestly to raw_filing
   const fallbackPg = computePeriodGrowthSignal([q2Cur, q2PrevYr]);
   assert.equal(fallbackPg.qoqBasis, 'raw_filing');
+});
+
+test('computeTtmEpsSignal returns non-annualized EPS & P/E for Q1/Q2/Q3 and TTM for Q4', () => {
+  const q1Ann = makeRecord({
+    symbol: 'Q1ANN',
+    fy: '2083/84',
+    quarter: 'Q1',
+    sortKey: 20831,
+    pubDate: '2026-11-01',
+    revenue: 1e8,
+    netProfit: 3e7, // 3 Cr Q1 YTD -> 3/0.4 = 7.50 raw
+    eps: 30, // reported annualized (7.50 * 4)
+    shareCapital: 4e8,
+  });
+  q1Ann.metrics.outstandingShares.value = 4_000_000;
+
+  const q1AlreadyRaw = makeRecord({
+    symbol: 'Q1RAW',
+    fy: '2083/84',
+    quarter: 'Q1',
+    sortKey: 20831,
+    pubDate: '2026-11-01',
+    revenue: 1e8,
+    netProfit: 8.55e7, // 8.55 Cr
+    eps: 8.55, // already raw (NOT annualized!)
+    shareCapital: 1e9,
+  });
+  q1AlreadyRaw.metrics.outstandingShares.value = 10_000_000;
+
+  const q2Ann = makeRecord({
+    symbol: 'Q2ANN',
+    fy: '2083/84',
+    quarter: 'Q2',
+    sortKey: 20832,
+    pubDate: '2027-02-01',
+    revenue: 2e8,
+    netProfit: 1e8, // 10 Cr YTD -> 10/1 = 10 raw
+    eps: 20, // annualized (10 * 2)
+    shareCapital: 1e9,
+  });
+  q2Ann.metrics.outstandingShares.value = 10_000_000;
+
+  const q3Ann = makeRecord({
+    symbol: 'Q3ANN',
+    fy: '2083/84',
+    quarter: 'Q3',
+    sortKey: 20833,
+    pubDate: '2027-05-01',
+    revenue: 3e8,
+    netProfit: 1.5e8, // 15 Cr YTD -> 15/1 = 15 raw
+    eps: 20, // annualized (15 * 4/3)
+    shareCapital: 1e9,
+  });
+  q3Ann.metrics.outstandingShares.value = 10_000_000;
+
+  const q4 = makeRecord({
+    symbol: 'Q4CO',
+    fy: '2082/83',
+    quarter: 'Q4',
+    sortKey: 20824,
+    pubDate: '2026-08-01',
+    revenue: 4e8,
+    netProfit: 1e8,
+    eps: 25,
+    shareCapital: 4e8,
+  });
+
+  // 1) Q1 annualized -> de-annualized to 7.50 (NOT 30)
+  const r1 = computeTtmEpsSignal([q1Ann], q1Ann, 30, { epsTtm: 99, period: 'Q1 FY 2083/84' });
+  assert.equal(r1.epsSource, 'raw_quarter');
+  assert.equal(r1.epsEffective, 7.5);
+  assert.equal(r1.epsTtm, null);
+  assert.equal(r1.epsAnnualized, 30);
+  assert.equal(r1.epsSourceLabel, 'Q1 Raw');
+
+  // 2) Q1 already-raw -> stays 8.55 (NOT divided by 4!)
+  const r1Raw = computeTtmEpsSignal([q1AlreadyRaw], q1AlreadyRaw, 8.55, null);
+  assert.equal(r1Raw.epsSource, 'raw_quarter');
+  assert.equal(r1Raw.epsEffective, 8.55);
+  assert.equal(r1Raw.epsTtm, null);
+
+  // 3) Q2 & Q3 annualized -> de-annualized to YTD actual
+  assert.equal(computeTtmEpsSignal([q2Ann], q2Ann, 20, null).epsEffective, 10);
+  assert.equal(computeTtmEpsSignal([q3Ann], q3Ann, 20, null).epsEffective, 15);
+
+  // 4) Q4 uses TTM (reported TTM preferred, else Q4 12M filing)
+  const r4Rep = computeTtmEpsSignal([q4], q4, 25, { epsTtm: 28.5, period: 'Q4 FY 2082/83' });
+  assert.equal(r4Rep.epsSource, 'reported_ttm');
+  assert.equal(r4Rep.epsTtm, 28.5);
+  assert.equal(r4Rep.epsEffective, 28.5);
+  const r4Fy = computeTtmEpsSignal([q4], q4, 25, null);
+  assert.equal(r4Fy.epsSource, 'annual_filing');
+  assert.equal(r4Fy.epsTtm, 25);
+  assert.equal(r4Fy.epsSourceLabel, 'Q4 TTM (12M)');
+
+  // 5) Scoring computes P/E from non-annualized EPS on Q1 and from TTM EPS on Q4
+  const c1 = makeCompany({
+    symbol: 'Q1ANN',
+    sectorGroup: 'Hydropower',
+    quarter: 'Q1',
+    ltp: 150,
+    pe: 5, // old annualized 150/30
+    pb: 1.5,
+    intrinsicValue: 200,
+    revenueYoyPct: 10,
+    opProfitYoyPct: 10,
+    netProfitYoyPct: 10,
+    epsYoyPct: 10,
+    roePct: 12,
+  });
+  c1.keyMetrics.eps = 30;
+  const c4 = makeCompany({
+    symbol: 'Q4CO',
+    sectorGroup: 'Hydropower',
+    quarter: 'Q4',
+    ltp: 250,
+    pe: 10,
+    pb: 1.5,
+    intrinsicValue: 300,
+    revenueYoyPct: 10,
+    opProfitYoyPct: 10,
+    netProfitYoyPct: 10,
+    epsYoyPct: 10,
+    roePct: 14,
+  });
+  c4.keyMetrics.eps = 25;
+
+  const digest = scoreQuarterlyReportUniverse([c1, c4], {
+    asOfDate: '2026-12-25',
+    sessionMode: 'EOD',
+    historyBySymbol: new Map([
+      ['Q1ANN', [q1Ann]],
+      ['Q4CO', [q4]],
+    ]),
+  });
+  const rowQ1 = digest.rows.find((r) => r.symbol === 'Q1ANN')!;
+  const rowQ4 = digest.rows.find((r) => r.symbol === 'Q4CO')!;
+  assert.equal(rowQ1.eps, 7.5);
+  assert.equal(rowQ1.pe, 20); // 150 / 7.5 (non-annualized!)
+  assert.equal(rowQ1.peTtm, null);
+  assert.equal(rowQ4.eps, 25);
+  assert.equal(rowQ4.epsTtm, 25);
+  assert.equal(rowQ4.pe, 10);
+  assert.equal(rowQ4.peTtm, 10);
+  assert.equal(digest.summary.epsTtmCoverageCount, 1);
+  assert.equal(digest.summary.epsRawQuarterCount, 1);
 });
 
 

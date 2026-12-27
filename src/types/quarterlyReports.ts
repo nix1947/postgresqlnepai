@@ -230,6 +230,14 @@ export type GrowthMomentumLabel =
   | 'Mixed'
   | 'Unavailable';
 
+export type EpsSourceKind =
+  | 'reported_ttm'
+  | 'computed_ttm'
+  | 'annual_filing'
+  | 'raw_quarter'
+  | 'annualized_fallback'
+  | 'unavailable';
+
 export type QoqCalculationBasis = 'standalone' | 'raw_filing' | 'unavailable';
 
 export interface GrowthMetricComparison {
@@ -322,6 +330,7 @@ export interface QuarterlyReportRow {
   capBasis: 'shares' | 'paid_up_proxy' | 'unavailable';
   capCategory: MarketCapCategory;
   pe: number | null;
+  peTtm: number | null;
   pb: number | null;
   peg: number | null;
   earningsYieldPct: number | null;
@@ -349,6 +358,11 @@ export interface QuarterlyReportRow {
   depreciationCr: number | null;
   interestExpenseCr: number | null;
   eps: number | null;
+  epsTtm: number | null;
+  epsAnnualized: number | null;
+  epsSource: EpsSourceKind;
+  epsSourceLabel: string;
+  epsTtmPeriod: string | null;
   epsYoyPct: number | null;
   epsQoqPct: number | null;
   bvps: number | null;
@@ -481,6 +495,9 @@ export interface QuarterlyReportsSummary {
   debtStressCount: number;
   highDivCapacityCount: number;
   avgEstDividendPct: number | null;
+  epsTtmCoverageCount: number;
+  epsRawQuarterCount: number;
+  epsAnnualizedFallbackCount: number;
   lowCapCount: number;
   midCapCount: number;
   highCapCount: number;
