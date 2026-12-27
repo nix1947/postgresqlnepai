@@ -4,11 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  computeBalanceSheetRiskSignal,
   computeBuyZoneAndRiskSignal,
   computeCoreQualitySignal,
   computeDilutionSignal,
+  computeDividendCapacitySignal,
   computeInflectionSignal,
   computeOwnHistoricalBand,
+  computePeriodGrowthSignal,
   computeReactionAndBrokerSignal,
   computeSectorDrivers,
   deleteSniperWatchItem,
@@ -866,3 +869,239 @@ test('Migration 014 persists extended snapshot columns and Sniper Watchlist CRUD
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Negative reserve + high debt (UPPER-like) is blocked from strong verdict, early setups, buy zone, and dividend', () => {
+  const upperLike = makeCompany({
+    symbol: 'UPPER_TEST',
+    sectorGroup: 'Hydropower',
+    quarter: 'Q1',
+    ltp: 186.8,
+    pe: 6.0,
+    pb: 1.8,
+    intrinsicValue: 267,
+    revenueYoyPct: 35,
+    opProfitYoyPct: 40,
+    netProfitYoyPct: 50,
+    epsYoyPct: 45,
+    roePct: 59.8,
+    netMarginPct: 42,
+    ocfCr: 180,
+    netProfitCr: 165,
+  });
+  upperLike.keyMetrics.debtToEquity = 3.2;
+
+  const rec = makeRecord({
+    symbol: 'UPPER_TEST',
+    fy: '2083/84',
+    quarter: 'Q1',
+    sortKey: 20831,
+    pubDate: '2026-11-10',
+    revenue: 3.94e9,
+    netProfit: 1.65e9,
+    eps: 31.27,
+    shareCapital: 5.29e9,
+  });
+  rec.metrics.reserves.value = -5e8; // -50 Cr negative reserve
+  rec.metrics.retainedEarnings.value = -3e8; // -30 Cr negative retained
+  rec.metrics.debtToEquity.value = 3.2;
+  rec.metrics.ebit.value = 1.8e8;
+  rec.metrics.interestExpense.value = 2.0e8; // Int. coverage = 0.9x < 1.2x
+
+  const res = scoreQuarterlyReportUniverse([upperLike], {
+    asOfDate: '2026-12-25',
+    sessionMode: 'EOD',
+    historyBySymbol: new Map([['UPPER_TEST', [rec]]]),
+  });
+
+  const row = res.rows[0];
+  assert.equal(row.balanceSheetRisk.flag, 'Severe Risk');
+  assert.equal(row.balanceSheetRisk.isHardRisk, true);
+  assert.equal(row.balanceSheetRisk.hasNegativeReserve, true);
+  assert.equal(row.balanceSheetRisk.hasHighDebt, true);
+  assert.equal(row.balanceSheetRisk.hasWeakCoverage, true);
+  assert.notEqual(row.verdict, 'Undervalued & Improving');
+  assert.equal(row.earlySignalCount, 0);
+  assert.equal(row.buyZone.status, 'Blocked (Trap)');
+  assert.equal(row.buyZone.actionTag, 'WAIT');
+  assert.equal(row.dividendCapacity.status, 'Blocked');
+  assert.equal(row.dividendCapacity.estDividendPct, 0);
+  assert.equal(row.decision, 'AVOID');
+
+  assert.equal(res.summary.avoidRiskCount, 1);
+  assert.equal(res.summary.negReserveCount, 1);
+  assert.equal(res.summary.debtStressCount, 1);
+  assert.equal(res.summary.highDivCapacityCount, 0);
+});
+
+test('Dividend capacity computes RE + remaining FY NP without double-counting and blocks on negative reserve', () => {
+  const healthyRisk = computeBalanceSheetRiskSignal({
+    sectorGroup: 'Hydropower',
+    paidUpCapitalCr: 100,
+    reservesCr: 30,
+    retainedEarningsCr: 20,
+    netWorthCr: 150,
+    debtToEquity: 0.6,
+    interestCoverage: 4.5,
+    netDebtToEquity: 0.4,
+    currentRatio: 1.8,
+    nplPct: null,
+    carPct: null,
+    cdRatioPct: null,
+    solvencyRatio: null,
+  });
+  assert.equal(healthyRisk.flag, 'Healthy');
+  assert.equal(healthyRisk.isHardRisk, false);
+
+  // Q2: paidUp=100 Cr, RE=20 Cr, YTD NP=10 Cr -> annNp=20 Cr, remNp=20*0.5=10 Cr -> pool=30 Cr (30%), non-BFI 0.6 => 18%
+  const q2Div = computeDividendCapacitySignal({
+    sectorGroup: 'Hydropower',
+    quarter: 'Q2',
+    paidUpCapitalCr: 100,
+    retainedEarningsCr: 20,
+    reservesCr: 30,
+    netWorthCr: 150,
+    netProfitCr: 10,
+    payoutRatioPct: null,
+    debtToEquity: 0.6,
+    ltp: 300,
+    balanceSheetRisk: healthyRisk,
+  });
+  assert.equal(q2Div.basis, 're_plus_rem_np');
+  assert.equal(q2Div.distributablePoolPct, 30);
+  assert.equal(q2Div.estDividendPct, 18);
+  assert.equal(q2Div.impliedYieldPct, 6);
+  assert.equal(q2Div.status, 'Strong (≥15%)');
+
+  // Negative reserve hard-blocks dividend estimate to 0%
+  const blockedDiv = computeDividendCapacitySignal({
+    sectorGroup: 'Hydropower',
+    quarter: 'Q2',
+    paidUpCapitalCr: 100,
+    retainedEarningsCr: 10,
+    reservesCr: -15,
+    netWorthCr: 95,
+    netProfitCr: 12,
+    payoutRatioPct: null,
+    debtToEquity: 0.8,
+    ltp: 200,
+    balanceSheetRisk: healthyRisk,
+  });
+  assert.equal(blockedDiv.status, 'Blocked');
+  assert.equal(blockedDiv.estDividendPct, 0);
+
+  // Summary counts aggregate highDivCapacityCount and avgEstDividendPct
+  const divCo = makeCompany({
+    symbol: 'DIVCO',
+    sectorGroup: 'Hydropower',
+    quarter: 'Q2',
+    ltp: 300,
+    pe: 15,
+    pb: 1.5,
+    intrinsicValue: 400,
+    revenueYoyPct: 18,
+    opProfitYoyPct: 20,
+    netProfitYoyPct: 22,
+    epsYoyPct: 20,
+    roePct: 18,
+    netProfitCr: 10,
+    ocfCr: 14,
+  });
+  const divRec = makeRecord({
+    symbol: 'DIVCO',
+    fy: '2082/83',
+    quarter: 'Q2',
+    sortKey: 20822,
+    pubDate: '2026-02-01',
+    revenue: 5e8,
+    netProfit: 1e8,
+    eps: 20,
+    shareCapital: 1e9,
+    retainedEarnings: 2e8,
+  });
+  divRec.metrics.reserves.value = 3e8;
+  divRec.metrics.netWorth.value = 1.5e9;
+  const digest = scoreQuarterlyReportUniverse([divCo], {
+    asOfDate: '2026-12-25',
+    sessionMode: 'EOD',
+    historyBySymbol: new Map([['DIVCO', [divRec]]]),
+  });
+  assert.equal(digest.summary.highDivCapacityCount, 1);
+  assert.equal(digest.summary.avgEstDividendPct, 18);
+});
+
+test('computePeriodGrowthSignal computes standalone-quarter YTD-adjusted QoQ, YoY, BS QoQ/YoY, and Turnaround honestly', () => {
+  // Q1 82/83 YTD = 10 Cr rev, 2 Cr NP
+  // Q2 82/83 YTD = 22 Cr rev (standalone Q2 = 12 Cr -> +20% QoQ, NOT raw +120%), 5 Cr NP (standalone Q2 = 3 Cr -> +50% QoQ)
+  // Q2 81/82 YTD = 18 Cr rev -> YoY = +22.2%, -1 Cr NP -> Turnaround YoY
+  const q2Cur = makeRecord({
+    symbol: 'GRCO',
+    fy: '2082/83',
+    quarter: 'Q2',
+    sortKey: 20822,
+    pubDate: '2026-02-01',
+    revenue: 2.2e8,
+    netProfit: 5e7,
+    eps: 20,
+    bvps: 180,
+    retainedEarnings: 3e8,
+  });
+  q2Cur.metrics.reserves.value = 5e8;
+  q2Cur.metrics.roePct.value = 16;
+
+  const q1Cur = makeRecord({
+    symbol: 'GRCO',
+    fy: '2082/83',
+    quarter: 'Q1',
+    sortKey: 20821,
+    pubDate: '2025-11-01',
+    revenue: 1.0e8,
+    netProfit: 2e7,
+    eps: 16,
+    bvps: 165,
+    retainedEarnings: 2.5e8,
+  });
+  q1Cur.metrics.reserves.value = 4.5e8;
+  q1Cur.metrics.roePct.value = 14;
+
+  const q2PrevYr = makeRecord({
+    symbol: 'GRCO',
+    fy: '2081/82',
+    quarter: 'Q2',
+    sortKey: 20812,
+    pubDate: '2025-02-01',
+    revenue: 1.8e8,
+    netProfit: -1e7,
+    eps: -4,
+    bvps: 150,
+    retainedEarnings: 1.5e8,
+  });
+  q2PrevYr.metrics.reserves.value = 4.0e8;
+  q2PrevYr.metrics.roePct.value = -2;
+
+  const pg = computePeriodGrowthSignal([q2Cur, q1Cur, q2PrevYr]);
+  assert.equal(pg.qoqBasis, 'standalone');
+  assert.equal(pg.prevPeriodLabel, 'FY 2082/83 Q1');
+  assert.equal(pg.yoyPeriodLabel, 'FY 2081/82 Q2');
+  // Standalone revenue Q2 = 22 - 10 = 12 Cr vs Q1 = 10 Cr => +20% (raw filing would falsely be +120%)
+  assert.equal(pg.revenue.qoqPct, 20);
+  assert.equal(pg.revenue.rawFilingQoqPct, 120);
+  assert.equal(pg.revenue.yoyPct, 22.2);
+  // Standalone NP Q2 = 5 - 2 = 3 Cr vs Q1 = 2 Cr => +50%
+  assert.equal(pg.netProfit.qoqPct, 50);
+  assert.equal(pg.netProfit.turnaroundYoy, true);
+  assert.equal(pg.momentum, 'Turnaround');
+  // EPS compared directly (annualized-to-annualized in NEPSE)
+  assert.equal(pg.eps.qoqPct, 25);
+  // Balance sheet stocks compared filing-to-filing
+  assert.equal(pg.reserves.qoqPct, 11.1);
+  assert.equal(pg.reserves.yoyPct, 25);
+  assert.equal(pg.retainedEarnings.qoqPct, 20);
+  assert.equal(pg.bvps.yoyPct, 20);
+  assert.equal(pg.roePct.qoqDelta, 2);
+
+  // Missing same-FY Q1 falls back honestly to raw_filing
+  const fallbackPg = computePeriodGrowthSignal([q2Cur, q2PrevYr]);
+  assert.equal(fallbackPg.qoqBasis, 'raw_filing');
+});
+
+

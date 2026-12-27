@@ -175,6 +175,98 @@ export type TrendGuardState =
 
 export type SniperActionTag = 'SNIPER BUY ZONE' | 'DIP WATCH' | 'WAIT';
 
+export type DecisionTag = 'BUY' | 'WATCH' | 'WAIT' | 'AVOID';
+
+export type BalanceSheetRiskFlag =
+  | 'Healthy'
+  | 'Watch'
+  | 'Negative Reserve'
+  | 'Debt Stress'
+  | 'Severe Risk'
+  | 'Unavailable';
+
+export interface QuarterlyBalanceSheetRisk {
+  flag: BalanceSheetRiskFlag;
+  isHardRisk: boolean; // Blocks Undervalued & Improving, Strong archetypes, and Buy Zone
+  hasNegativeReserve: boolean;
+  hasNegativeRetained: boolean;
+  hasHighDebt: boolean;
+  hasWeakCoverage: boolean;
+  riskReasons: string[];
+  note: string;
+}
+
+export type DividendCapacityStatus =
+  | 'Strong (≥15%)'
+  | 'Moderate (5–15%)'
+  | 'Low (<5%)'
+  | 'Blocked'
+  | 'Unavailable';
+
+export type DividendCapacityBasis =
+  | 're_plus_rem_np'
+  | 'retained_only'
+  | 'np_proxy'
+  | 'blocked'
+  | 'unavailable';
+
+export interface QuarterlyDividendCapacity {
+  status: DividendCapacityStatus;
+  basis: DividendCapacityBasis;
+  estDividendPct: number | null; // Conservative estimate % on Paid-Up Capital (face value Rs 100)
+  distributablePoolPct: number | null; // (RE + Remaining FY NP) / Paid-Up % (no double-count)
+  retainedToCapPct: number | null; // Retained Earnings / Paid-Up %
+  annualizedNpToCapPct: number | null; // Annualized Net Profit / Paid-Up %
+  impliedYieldPct: number | null; // estDividendPct * (100 / LTP) if LTP known (cash-equivalent face yield)
+  note: string;
+}
+
+export type GrowthMomentumLabel =
+  | 'Accelerating'
+  | 'Recovering'
+  | 'Slowing'
+  | 'Contracting'
+  | 'Turnaround'
+  | 'Mixed'
+  | 'Unavailable';
+
+export type QoqCalculationBasis = 'standalone' | 'raw_filing' | 'unavailable';
+
+export interface GrowthMetricComparison {
+  current: number | null;
+  prevQuarter: number | null;
+  prevYearSameQ: number | null;
+  qoqPct: number | null;
+  qoqDelta: number | null; // for pp/ratio metrics (ROE, NPL)
+  yoyPct: number | null;
+  yoyDelta: number | null;
+  rawFilingQoqPct?: number | null; // raw cumulative filing diff for transparency
+  turnaroundQoq?: boolean;
+  turnaroundYoy?: boolean;
+}
+
+export interface QuarterlyPeriodGrowth {
+  currentPeriodLabel: string;
+  prevPeriodLabel: string | null;
+  yoyPeriodLabel: string | null;
+  qoqBasis: QoqCalculationBasis;
+  momentum: GrowthMomentumLabel;
+  note: string;
+  // Flow metrics (standalone quarter subtracted when same-FY prior YTD exists)
+  revenue: GrowthMetricComparison;
+  operatingProfit: GrowthMetricComparison;
+  netProfit: GrowthMetricComparison;
+  eps: GrowthMetricComparison;
+  // Balance-sheet & ratio metrics (stock items compared filing-to-filing)
+  reserves: GrowthMetricComparison;
+  retainedEarnings: GrowthMetricComparison;
+  bvps: GrowthMetricComparison;
+  netWorth: GrowthMetricComparison;
+  debt: GrowthMetricComparison;
+  roePct: GrowthMetricComparison;
+  nplPct: GrowthMetricComparison;
+}
+
 export interface QuarterlyBuyZoneSignal {
   status: BuyZoneStatus;
   actionTag: SniperActionTag;
@@ -306,6 +398,14 @@ export interface QuarterlyReportRow {
   // Buy-Zone & 52W Falling-Knife Guard
   buyZone: QuarterlyBuyZoneSignal;
 
+  // Balance-Sheet Reserve/Debt Risk Guard & Dividend Capacity (on Paid-Up Capital)
+  balanceSheetRisk: QuarterlyBalanceSheetRisk;
+  dividendCapacity: QuarterlyDividendCapacity;
+  decision: DecisionTag;
+
+  // True Quarter-to-Quarter (standalone YTD-adjusted) & Year-over-Year Growth
+  periodGrowth: QuarterlyPeriodGrowth;
+
   // Transparent scores (0–100)
   undervaluedScore: number;
   reportQualityScore: number;
@@ -376,6 +476,11 @@ export interface QuarterlyReportsSummary {
   inBuyZoneCount: number;
   nearBuyZoneCount: number;
   fallingKnifeCount: number;
+  avoidRiskCount: number;
+  negReserveCount: number;
+  debtStressCount: number;
+  highDivCapacityCount: number;
+  avgEstDividendPct: number | null;
   lowCapCount: number;
   midCapCount: number;
   highCapCount: number;

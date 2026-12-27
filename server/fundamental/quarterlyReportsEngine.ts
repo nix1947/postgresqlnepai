@@ -5,17 +5,27 @@ import type {
 } from '../../src/types/fundamental.ts';
 import type { PriceRow } from '../../src/types/market.ts';
 import type {
+  BalanceSheetRiskFlag,
   BuyZoneStatus,
+  DecisionTag,
+  DividendCapacityBasis,
+  DividendCapacityStatus,
   EarlyArchetypeId,
+  GrowthMetricComparison,
+  GrowthMomentumLabel,
   MarketCapCategory,
   OwnHistoricalValuationBand,
+  QoqCalculationBasis,
+  QuarterlyBalanceSheetRisk,
   QuarterlyBuyZoneSignal,
   QuarterlyCoreQualitySignal,
   QuarterlyDerivedRatios,
   QuarterlyDilutionSignal,
+  QuarterlyDividendCapacity,
   QuarterlyEarlySignal,
   QuarterlyHistoryPoint,
   QuarterlyInflectionSignal,
+  QuarterlyPeriodGrowth,
   QuarterlyReactionAndBrokerSignal,
   QuarterlyReportRow,
   QuarterlyReportsResponse,
@@ -819,6 +829,578 @@ export function computeDerivedRatios(inp: DerivedRatioInputs): QuarterlyDerivedR
   };
 }
 
+export interface BalanceSheetRiskInputs {
+  sectorGroup: SectorGroup;
+  paidUpCapitalCr: number | null;
+  reservesCr: number | null;
+  retainedEarningsCr: number | null;
+  netWorthCr: number | null;
+  debtToEquity: number | null;
+  interestCoverage: number | null;
+  netDebtToEquity: number | null;
+  currentRatio: number | null;
+  nplPct: number | null;
+  carPct: number | null;
+  cdRatioPct: number | null;
+  solvencyRatio: number | null;
+}
+
+/**
+ * Balance-Sheet Solvency, Negative Reserve & Debt Risk Guard.
+ * Catches companies like negative-reserve / heavy-debt hydro/industrial names
+ * before they can ever appear as "Undervalued & Improving" or "SNIPER BUY ZONE".
+ */
+export function computeBalanceSheetRiskSignal(inp: BalanceSheetRiskInputs): QuarterlyBalanceSheetRisk {
+  const bfi = isBfiOrMicro(inp.sectorGroup);
+  const isIns = inp.sectorGroup === 'Insurance';
+  const riskReasons: string[] = [];
+  const watchReasons: string[] = [];
+
+  const hasAnyMetric =
+    inp.reservesCr !== null ||
+    inp.retainedEarningsCr !== null ||
+    inp.netWorthCr !== null ||
+    inp.debtToEquity !== null ||
+    inp.interestCoverage !== null ||
+    inp.netDebtToEquity !== null ||
+    inp.currentRatio !== null ||
+    (bfi && (inp.nplPct !== null || inp.carPct !== null || inp.cdRatioPct !== null)) ||
+    (isIns && inp.solvencyRatio !== null);
+
+  if (!hasAnyMetric) {
+    return {
+      flag: 'Unavailable',
+      isHardRisk: false,
+      hasNegativeReserve: false,
+      hasNegativeRetained: false,
+      hasHighDebt: false,
+      hasWeakCoverage: false,
+      riskReasons: [],
+      note: 'Reserves, debt, and solvency metrics missing — balance-sheet risk unverified.',
+    };
+  }
+
+  let hasNegativeReserve = false;
+  let hasNegativeRetained = false;
+  let hasHighDebt = false;
+  let hasWeakCoverage = false;
+  let severe = false;
+
+  if (inp.netWorthCr !== null && inp.netWorthCr <= 0) {
+    severe = true;
+    hasNegativeReserve = true;
+    riskReasons.push(`Negative Net Worth (${inp.netWorthCr.toFixed(1)} Cr)`);
+  }
+  if (inp.reservesCr !== null && inp.reservesCr < 0) {
+    hasNegativeReserve = true;
+    riskReasons.push(`Neg. Reserves (${inp.reservesCr.toFixed(1)} Cr)`);
+  }
+  if (inp.retainedEarningsCr !== null && inp.retainedEarningsCr < 0) {
+    hasNegativeRetained = true;
+    const capRef = inp.paidUpCapitalCr;
+    if (capRef === null || capRef <= 0 || Math.abs(inp.retainedEarningsCr) >= capRef * 0.1) {
+      riskReasons.push(`Neg. Retained (${inp.retainedEarningsCr.toFixed(1)} Cr)`);
+    } else {
+      watchReasons.push(`Small Neg. Retained (${inp.retainedEarningsCr.toFixed(1)} Cr)`);
+    }
+  }
+
+  if (bfi) {
+    if (inp.carPct !== null && inp.carPct < 11.0) {
+      severe = true;
+      riskReasons.push(`Low CAR ${inp.carPct.toFixed(1)}% (<11%)`);
+    }
+    if (inp.nplPct !== null && inp.nplPct >= 5.0) {
+      hasHighDebt = true;
+      riskReasons.push(`High NPL ${inp.nplPct.toFixed(2)}% (≥5%)`);
+    } else if (inp.nplPct !== null && inp.nplPct >= 3.5) {
+      watchReasons.push(`Elevated NPL ${inp.nplPct.toFixed(2)}%`);
+    }
+    if (inp.cdRatioPct !== null && inp.cdRatioPct > 90) {
+      watchReasons.push(`High CD Ratio ${inp.cdRatioPct.toFixed(1)}%`);
+    }
+  } else if (isIns) {
+    if (inp.solvencyRatio !== null && inp.solvencyRatio < 1.3) {
+      hasHighDebt = true;
+      riskReasons.push(`Low Solvency ${inp.solvencyRatio.toFixed(2)}x (<1.3x)`);
+    }
+  } else {
+    if (inp.debtToEquity !== null && inp.debtToEquity > 2.5) {
+      hasHighDebt = true;
+      riskReasons.push(`High D/E ${inp.debtToEquity.toFixed(2)}x (>2.5x)`);
+    } else if (inp.debtToEquity !== null && inp.debtToEquity > 1.5) {
+      watchReasons.push(`Elevated D/E ${inp.debtToEquity.toFixed(2)}x`);
+    }
+
+    if (inp.netDebtToEquity !== null && inp.netDebtToEquity > 2.0) {
+      hasHighDebt = true;
+      riskReasons.push(`Heavy Net Debt/Eq ${inp.netDebtToEquity.toFixed(2)}x`);
+    }
+
+    if (inp.interestCoverage !== null && inp.interestCoverage < 1.2) {
+      hasWeakCoverage = true;
+      riskReasons.push(`Weak Int. Cov ${inp.interestCoverage.toFixed(2)}x (<1.2x)`);
+    } else if (inp.interestCoverage !== null && inp.interestCoverage < 2.0) {
+      watchReasons.push(`Tight Int. Cov ${inp.interestCoverage.toFixed(2)}x`);
+    }
+
+    if (inp.currentRatio !== null && inp.currentRatio < 0.8) {
+      watchReasons.push(`Low Liquidity ${inp.currentRatio.toFixed(2)}x`);
+    }
+  }
+
+  const allReasons = [...riskReasons, ...watchReasons];
+  const isHardRisk = severe || hasNegativeReserve || hasHighDebt || hasWeakCoverage || riskReasons.length > 0;
+
+  let flag: BalanceSheetRiskFlag = 'Healthy';
+  if (severe || ((hasNegativeReserve || riskReasons.some((r) => r.startsWith('Neg. Retained'))) && (hasHighDebt || hasWeakCoverage))) {
+    flag = 'Severe Risk';
+  } else if (hasNegativeReserve || riskReasons.some((r) => r.startsWith('Neg. Retained'))) {
+    flag = 'Negative Reserve';
+  } else if (hasHighDebt || hasWeakCoverage) {
+    flag = 'Debt Stress';
+  } else if (watchReasons.length > 0) {
+    flag = 'Watch';
+  }
+
+  const note =
+    allReasons.length > 0
+      ? allReasons.join(' · ')
+      : bfi
+        ? 'Healthy reserves, NPL & capital buffer.'
+        : 'Positive reserves with manageable debt & coverage.';
+
+  return {
+    flag,
+    isHardRisk,
+    hasNegativeReserve,
+    hasNegativeRetained,
+    hasHighDebt,
+    hasWeakCoverage,
+    riskReasons: allReasons,
+    note,
+  };
+}
+
+export interface DividendCapacityInputs {
+  sectorGroup: SectorGroup;
+  quarter: string;
+  paidUpCapitalCr: number | null;
+  retainedEarningsCr: number | null;
+  reservesCr: number | null;
+  netWorthCr: number | null;
+  netProfitCr: number | null;
+  payoutRatioPct: number | null;
+  debtToEquity: number | null;
+  ltp: number | null;
+  balanceSheetRisk: QuarterlyBalanceSheetRisk;
+}
+
+/**
+ * Estimates distributable dividend % on Paid-Up Capital (face value Rs 100)
+ * using Retained Earnings + remaining FY annualized Net Profit (no double-counting YTD profit).
+ * Blocked to 0% when reserves/equity are negative or severe risk flags fire.
+ */
+export function computeDividendCapacitySignal(inp: DividendCapacityInputs): QuarterlyDividendCapacity {
+  const cap = inp.paidUpCapitalCr;
+  if (cap === null || cap <= 0) {
+    return {
+      status: 'Unavailable',
+      basis: 'unavailable',
+      estDividendPct: null,
+      distributablePoolPct: null,
+      retainedToCapPct: null,
+      annualizedNpToCapPct: null,
+      impliedYieldPct: null,
+      note: 'Paid-Up Capital missing — cannot estimate dividend %.',
+    };
+  }
+
+  const q = inp.quarter.toUpperCase();
+  const annualizeFactor = q === 'Q1' ? 4 : q === 'Q2' ? 2 : q === 'Q3' ? 4 / 3 : 1;
+  // Remaining fraction of FY not yet inside period-end Balance Sheet Retained Earnings
+  const remainingFactor = q === 'Q1' ? 0.75 : q === 'Q2' ? 0.5 : q === 'Q3' ? 0.25 : 0;
+
+  const retained = inp.retainedEarningsCr;
+  const annNp = inp.netProfitCr !== null ? round2(inp.netProfitCr * annualizeFactor) : null;
+  const remNp = annNp !== null && annNp > 0 ? annNp * remainingFactor : 0;
+
+  const retainedToCapPct = retained !== null ? round1((retained / cap) * 100) : null;
+  const annualizedNpToCapPct = annNp !== null ? round1((annNp / cap) * 100) : null;
+
+  // Hard block when company has negative reserves / equity / accumulated loss exceeding profit
+  const negativeResOrEquity =
+    (inp.reservesCr !== null && inp.reservesCr < 0) ||
+    (inp.netWorthCr !== null && inp.netWorthCr <= 0) ||
+    inp.balanceSheetRisk.flag === 'Severe Risk';
+  const unrecoverableLoss =
+    retained !== null && retained < 0 && retained + remNp <= 0;
+
+  if (negativeResOrEquity || unrecoverableLoss) {
+    return {
+      status: 'Blocked',
+      basis: 'blocked',
+      estDividendPct: 0,
+      distributablePoolPct: round1(Math.min(0, ((retained ?? 0) + remNp) / cap * 100)),
+      retainedToCapPct,
+      annualizedNpToCapPct,
+      impliedYieldPct: 0,
+      note: negativeResOrEquity
+        ? 'Dividend blocked: Negative reserves / equity or severe solvency risk.'
+        : 'Dividend blocked: Accumulated loss exceeds remaining FY profit.',
+    };
+  }
+
+  if (retained === null && annNp === null) {
+    return {
+      status: 'Unavailable',
+      basis: 'unavailable',
+      estDividendPct: null,
+      distributablePoolPct: null,
+      retainedToCapPct: null,
+      annualizedNpToCapPct: null,
+      impliedYieldPct: null,
+      note: 'Retained Earnings and Net Profit both missing.',
+    };
+  }
+
+  const bfi = isBfiOrMicro(inp.sectorGroup);
+  let basis: DividendCapacityBasis;
+  let poolCr: number;
+
+  if (retained !== null && annNp !== null) {
+    basis = 're_plus_rem_np';
+    poolCr = Math.max(0, retained + remNp);
+  } else if (retained !== null) {
+    basis = 'retained_only';
+    poolCr = Math.max(0, retained);
+  } else {
+    basis = 'np_proxy';
+    poolCr = Math.max(0, annNp ?? 0);
+  }
+
+  const distributablePoolPct = round1((poolCr / cap) * 100);
+
+  let conservativeFactor = bfi ? 0.65 : 0.6;
+  if (!bfi && inp.balanceSheetRisk.hasWeakCoverage) {
+    conservativeFactor = 0;
+  } else if (!bfi && (inp.balanceSheetRisk.hasHighDebt || (inp.debtToEquity !== null && inp.debtToEquity > 1.5))) {
+    conservativeFactor = 0.3;
+  }
+
+  let estPct: number;
+  if (
+    conservativeFactor > 0 &&
+    inp.payoutRatioPct !== null &&
+    inp.payoutRatioPct > 0 &&
+    inp.payoutRatioPct <= 100 &&
+    annualizedNpToCapPct !== null &&
+    annualizedNpToCapPct > 0
+  ) {
+    estPct = Math.min(distributablePoolPct, annualizedNpToCapPct * (inp.payoutRatioPct / 100));
+  } else {
+    estPct = distributablePoolPct * conservativeFactor;
+  }
+
+  estPct = round1(clamp(estPct, 0, 150));
+  const impliedYieldPct =
+    inp.ltp !== null && inp.ltp > 0 ? round2((estPct * 100) / inp.ltp) : null;
+
+  let status: DividendCapacityStatus;
+  if (estPct >= 15) status = 'Strong (≥15%)';
+  else if (estPct >= 5) status = 'Moderate (5–15%)';
+  else status = 'Low (<5%)';
+
+  const basisLabel =
+    basis === 're_plus_rem_np'
+      ? `RE + Rem. FY NP`
+      : basis === 'retained_only'
+        ? 'Retained only'
+        : 'Ann. NP proxy (RE missing)';
+
+  const debtNote =
+    inp.balanceSheetRisk.hasHighDebt || inp.balanceSheetRisk.hasWeakCoverage
+      ? ' · Capped for debt stress'
+      : '';
+
+  return {
+    status,
+    basis,
+    estDividendPct: estPct,
+    distributablePoolPct,
+    retainedToCapPct,
+    annualizedNpToCapPct,
+    impliedYieldPct,
+    note: `Est. ~${estPct.toFixed(1)}% on Paid-Up (Pool ${distributablePoolPct.toFixed(1)}% · ${basisLabel})${debtNote} — projection only, not declared.`,
+  };
+}
+
+function parseBsStartYear(fy: string | null | undefined): number | null {
+  if (!fy) return null;
+  const m = String(fy).match(/(\d{2,4})/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  if (!Number.isFinite(y)) return null;
+  return y < 100 ? 2000 + y : y;
+}
+
+function normQuarter(q: string | null | undefined): 'Q1' | 'Q2' | 'Q3' | 'Q4' {
+  const s = String(q ?? '').toUpperCase();
+  if (s === 'Q1') return 'Q1';
+  if (s === 'Q2') return 'Q2';
+  if (s === 'Q3') return 'Q3';
+  return 'Q4';
+}
+
+function safeGrowthCalc(cur: number | null, prev: number | null): {
+  pct: number | null;
+  delta: number | null;
+  turnaround: boolean;
+} {
+  if (cur === null || prev === null || !Number.isFinite(cur) || !Number.isFinite(prev)) {
+    return { pct: null, delta: null, turnaround: false };
+  }
+  const delta = round2(cur - prev);
+  if (prev === 0) return { pct: null, delta, turnaround: false };
+  const pct = round1(((cur - prev) / Math.abs(prev)) * 100);
+  return { pct, delta, turnaround: prev < 0 && cur > 0 };
+}
+
+function emptyGrowthMetric(current: number | null = null): GrowthMetricComparison {
+  return {
+    current,
+    prevQuarter: null,
+    prevYearSameQ: null,
+    qoqPct: null,
+    qoqDelta: null,
+    yoyPct: null,
+    yoyDelta: null,
+  };
+}
+
+/**
+ * Computes true Previous-Quarter (QoQ) and Same-Quarter-Last-Year (YoY) comparisons.
+ * For NEPSE cumulative YTD flow items (Revenue, Op. Profit, Net Profit), subtracts the
+ * prior same-FY cumulative filing to derive standalone-quarter QoQ whenever available
+ * (so Q2 isn't falsely +100% vs Q1 and Q1 isn't falsely -75% vs Q4).
+ * EPS is compared directly (NEPSE filings typically report annualized EPS).
+ * Balance-sheet stock items (Reserves, Retained Earnings, BVPS, Net Worth, Debt) are compared filing-to-filing.
+ */
+export function computePeriodGrowthSignal(
+  recordsInput: QuarterlyStatementRecord[] | undefined,
+  fallbackPeriodLabel = '—'
+): QuarterlyPeriodGrowth {
+  const sorted = [...(recordsInput ?? [])].sort((a, b) => b.sortKey - a.sortKey);
+  const cur = sorted[0];
+  if (!cur) {
+    return {
+      currentPeriodLabel: fallbackPeriodLabel,
+      prevPeriodLabel: null,
+      yoyPeriodLabel: null,
+      qoqBasis: 'unavailable',
+      momentum: 'Unavailable',
+      note: 'No multi-quarter filing history available for QoQ / YoY comparison.',
+      revenue: emptyGrowthMetric(),
+      operatingProfit: emptyGrowthMetric(),
+      netProfit: emptyGrowthMetric(),
+      eps: emptyGrowthMetric(),
+      reserves: emptyGrowthMetric(),
+      retainedEarnings: emptyGrowthMetric(),
+      bvps: emptyGrowthMetric(),
+      netWorth: emptyGrowthMetric(),
+      debt: emptyGrowthMetric(),
+      roePct: emptyGrowthMetric(),
+      nplPct: emptyGrowthMetric(),
+    };
+  }
+
+  const findRec = (yr: number | null, q: 'Q1' | 'Q2' | 'Q3' | 'Q4'): QuarterlyStatementRecord | null => {
+    if (yr === null) return null;
+    const exact = sorted.find((r) => parseBsStartYear(r.fiscalYear) === yr && r.quarter === q);
+    if (exact) return exact;
+    if (q === 'Q4') {
+      return sorted.find((r) => parseBsStartYear(r.fiscalYear) === yr && r.quarter === 'Annual') ?? null;
+    }
+    return null;
+  };
+
+  const curYr = parseBsStartYear(cur.fiscalYear);
+  const curQ = normQuarter(cur.quarter);
+  const prevChronRec =
+    curQ === 'Q2'
+      ? findRec(curYr, 'Q1')
+      : curQ === 'Q3'
+        ? findRec(curYr, 'Q2')
+        : curQ === 'Q4'
+          ? findRec(curYr, 'Q3')
+          : findRec(curYr !== null ? curYr - 1 : null, 'Q4');
+  // Fallback strictly to earlier period if exact adjacent quarter is missing (for balance-sheet stocks & raw display)
+  const prevRec = prevChronRec ?? sorted.find((r) => r !== cur && r.sortKey < cur.sortKey) ?? null;
+  const yoyRec = findRec(curYr !== null ? curYr - 1 : null, curQ);
+
+  // Extract standalone single-quarter flow value (in Cr) ONLY if cumulative subtraction is valid
+  const getStandaloneFlowCr = (
+    rec: QuarterlyStatementRecord | null,
+    key: 'revenue' | 'operatingProfit' | 'netProfit'
+  ): { val: number | null; standalone: boolean } => {
+    if (!rec) return { val: null, standalone: false };
+    const rawCr = toCr(metricVal(rec, key));
+    if (rawCr === null) return { val: null, standalone: false };
+    const rq = normQuarter(rec.quarter);
+    if (rq === 'Q1') return { val: rawCr, standalone: true };
+    const ry = parseBsStartYear(rec.fiscalYear);
+    const sameFyPrevQ: 'Q1' | 'Q2' | 'Q3' = rq === 'Q2' ? 'Q1' : rq === 'Q3' ? 'Q2' : 'Q3';
+    const sameFyPrev = findRec(ry, sameFyPrevQ);
+    if (!sameFyPrev) return { val: null, standalone: false };
+    const prevRawCr = toCr(metricVal(sameFyPrev, key));
+    if (prevRawCr === null) return { val: null, standalone: false };
+    // Guard: if a portal already stored standalone quarter (< 85% of prior cumulative on positive prior), don't subtract
+    if (prevRawCr > 0 && rawCr < prevRawCr * 0.85 && key === 'revenue') {
+      return { val: null, standalone: false };
+    }
+    return { val: round2(rawCr - prevRawCr), standalone: true };
+  };
+
+  let usedStandaloneFlow = false;
+
+  const buildFlowMetric = (key: 'revenue' | 'operatingProfit' | 'netProfit'): GrowthMetricComparison => {
+    const curRawCr = toCr(metricVal(cur, key));
+    const prevRawCr = prevRec ? toCr(metricVal(prevRec, key)) : null;
+    const yoyRawCr = yoyRec ? toCr(metricVal(yoyRec, key)) : null;
+
+    const rawQoq = safeGrowthCalc(curRawCr, prevRawCr);
+    const yoy = safeGrowthCalc(curRawCr, yoyRawCr);
+
+    const curSA = prevChronRec ? getStandaloneFlowCr(cur, key) : { val: null, standalone: false };
+    const prevSA = prevChronRec ? getStandaloneFlowCr(prevChronRec, key) : { val: null, standalone: false };
+
+    if (curSA.standalone && prevSA.standalone && curSA.val !== null && prevSA.val !== null) {
+      usedStandaloneFlow = true;
+      const saQoq = safeGrowthCalc(curSA.val, prevSA.val);
+      return {
+        current: curRawCr,
+        prevQuarter: prevRawCr,
+        prevYearSameQ: yoyRawCr,
+        qoqPct: saQoq.pct,
+        qoqDelta: saQoq.delta,
+        yoyPct: yoy.pct,
+        yoyDelta: yoy.delta,
+        rawFilingQoqPct: rawQoq.pct,
+        turnaroundQoq: saQoq.turnaround,
+        turnaroundYoy: yoy.turnaround,
+      };
+    }
+
+    return {
+      current: curRawCr,
+      prevQuarter: prevRawCr,
+      prevYearSameQ: yoyRawCr,
+      qoqPct: rawQoq.pct,
+      qoqDelta: rawQoq.delta,
+      yoyPct: yoy.pct,
+      yoyDelta: yoy.delta,
+      rawFilingQoqPct: rawQoq.pct,
+      turnaroundQoq: rawQoq.turnaround,
+      turnaroundYoy: yoy.turnaround,
+    };
+  };
+
+  const buildDirectMetric = (
+    key: 'eps' | 'bvps' | 'reserves' | 'retainedEarnings' | 'netWorth' | 'totalDebt' | 'roePct' | 'nplPct',
+    asCrore: boolean
+  ): GrowthMetricComparison => {
+    const conv = (r: QuarterlyStatementRecord | null): number | null => {
+      if (!r) return null;
+      const v = metricVal(r, key);
+      if (v === null) return null;
+      return asCrore ? toCr(v) : round2(v);
+    };
+    const c = conv(cur);
+    const p = conv(prevRec);
+    const y = conv(yoyRec);
+    const qoq = safeGrowthCalc(c, p);
+    const yoy = safeGrowthCalc(c, y);
+    return {
+      current: c,
+      prevQuarter: p,
+      prevYearSameQ: y,
+      qoqPct: qoq.pct,
+      qoqDelta: qoq.delta,
+      yoyPct: yoy.pct,
+      yoyDelta: yoy.delta,
+      turnaroundQoq: qoq.turnaround,
+      turnaroundYoy: yoy.turnaround,
+    };
+  };
+
+  const revenue = buildFlowMetric('revenue');
+  const operatingProfit = buildFlowMetric('operatingProfit');
+  const netProfit = buildFlowMetric('netProfit');
+  const eps = buildDirectMetric('eps', false);
+  const reserves = buildDirectMetric('reserves', true);
+  const retainedEarnings = buildDirectMetric('retainedEarnings', true);
+  const bvps = buildDirectMetric('bvps', false);
+  const netWorth = buildDirectMetric('netWorth', true);
+  const debt = buildDirectMetric('totalDebt', true);
+  const roePct = buildDirectMetric('roePct', false);
+  const nplPct = buildDirectMetric('nplPct', false);
+
+  const qoqBasis: QoqCalculationBasis = !prevRec
+    ? 'unavailable'
+    : usedStandaloneFlow
+      ? 'standalone'
+      : 'raw_filing';
+
+  const primary = netProfit.qoqPct !== null || netProfit.yoyPct !== null
+    ? netProfit
+    : eps.qoqPct !== null || eps.yoyPct !== null
+      ? eps
+      : revenue;
+
+  let momentum: GrowthMomentumLabel = 'Unavailable';
+  if (primary.turnaroundQoq || primary.turnaroundYoy) {
+    momentum = 'Turnaround';
+  } else if (primary.qoqPct !== null && primary.yoyPct !== null) {
+    if (primary.qoqPct > 0 && primary.yoyPct > 0) momentum = 'Accelerating';
+    else if (primary.qoqPct > 0 && primary.yoyPct <= 0) momentum = 'Recovering';
+    else if (primary.qoqPct <= 0 && primary.yoyPct > 0) momentum = 'Slowing';
+    else momentum = 'Contracting';
+  } else if (primary.qoqPct !== null || primary.yoyPct !== null) {
+    momentum = 'Mixed';
+  }
+
+  const basisText =
+    qoqBasis === 'standalone'
+      ? 'Standalone Qtr QoQ (YTD-adjusted)'
+      : qoqBasis === 'raw_filing'
+        ? 'Raw filing QoQ (check YTD seasonality)'
+        : 'No prior quarter available';
+
+  const noteParts = [basisText];
+  if (prevRec) noteParts.push(`Prev: ${prevRec.periodLabel}`);
+  if (yoyRec) noteParts.push(`YoY: ${yoyRec.periodLabel}`);
+
+  return {
+    currentPeriodLabel: cur.periodLabel,
+    prevPeriodLabel: prevRec?.periodLabel ?? null,
+    yoyPeriodLabel: yoyRec?.periodLabel ?? null,
+    qoqBasis,
+    momentum,
+    note: noteParts.join(' · '),
+    revenue,
+    operatingProfit,
+    netProfit,
+    eps,
+    reserves,
+    retainedEarnings,
+    bvps,
+    netWorth,
+    debt,
+    roePct,
+    nplPct,
+  };
+}
+
 interface EarlyCheck {
   label: string;
   available: boolean;
@@ -924,6 +1506,7 @@ export interface EarlyArchetypeContext {
   sectorCarPctile: number | null;
   derived: QuarterlyDerivedRatios;
   coreQuality: QuarterlyCoreQualitySignal;
+  balanceSheetRisk?: QuarterlyBalanceSheetRisk;
   dilution: QuarterlyDilutionSignal;
   sectorDrivers: QuarterlySectorDrivers;
   reactionBroker: QuarterlyReactionAndBrokerSignal;
@@ -945,7 +1528,9 @@ export function computeEarlyArchetypeSignals(ctx: EarlyArchetypeContext): {
   const bfi = isBfiOrMicro(ctx.sectorGroup);
   const isIns = ctx.sectorGroup === 'Insurance';
   const d = ctx.derived;
-  const blocked = ctx.coreQuality.flag === 'Data Anomaly';
+  const blockedByAnomaly = ctx.coreQuality.flag === 'Data Anomaly';
+  const bsHardRisk = Boolean(ctx.balanceSheetRisk?.isHardRisk);
+  const blocked = blockedByAnomaly || bsHardRisk;
 
   // 1) Operating Leverage / Ramp-Up (Hydro, Manufacturing, Infra — EBITDA & interest coverage unmask forward EPS)
   const opLevChecks: EarlyCheck[] = !bfi && !isIns
@@ -1447,6 +2032,7 @@ export interface BuyZoneContext {
   ownValuationBand: OwnHistoricalValuationBand;
   reactionBroker: QuarterlyReactionAndBrokerSignal;
   coreQuality: QuarterlyCoreQualitySignal;
+  balanceSheetRisk?: QuarterlyBalanceSheetRisk;
   verdict: QuarterlyVerdict;
   earlySignalCount: number;
   priceHistory: PriceRow[] | undefined;
@@ -1556,7 +2142,8 @@ export function computeBuyZoneAndRiskSignal(ctx: BuyZoneContext): QuarterlyBuyZo
   const isTrap =
     ctx.coreQuality.flag === 'Data Anomaly' ||
     ctx.coreQuality.flag === 'One-Off Risk' ||
-    ctx.coreQuality.flag === 'Cash-Flow Alert';
+    ctx.coreQuality.flag === 'Cash-Flow Alert' ||
+    Boolean(ctx.balanceSheetRisk?.isHardRisk);
 
   let status: BuyZoneStatus = 'Unavailable';
   if (isTrap) {
@@ -1942,132 +2529,7 @@ export function scoreQuarterlyReportUniverse(
     const totalUsed = valuationResult.usedWeight + qualityResult.usedWeight;
     const dataCoveragePct = totalPossible > 0 ? round1((totalUsed / totalPossible) * 100) : 0;
 
-    // Hard data-integrity gate reasons — transparent so user sees WHY a row cannot be called "Undervalued & Improving"
-    const missingGateReasons: string[] = [];
-    const requiresOpProfit = !isBfiOrMicro(row.sectorGroup) && row.sectorGroup !== 'Insurance';
-    if (km.revenueCr === null || km.revenueCr <= 0) missingGateReasons.push('Missing Op. Revenue');
-    if (requiresOpProfit && km.operatingProfitCr === null) missingGateReasons.push('Missing Op. Profit');
-    const hasAnyYoy =
-      km.revenueYoyPct !== null ||
-      km.operatingProfitYoyPct !== null ||
-      km.netProfitYoyPct !== null ||
-      km.epsYoyPct !== null;
-    if (!hasAnyYoy) missingGateReasons.push('No YoY growth data');
-    if (coreQuality.flag === 'Data Anomaly') missingGateReasons.push('NP > Rev anomaly');
-
-    const hasPositiveGrowth =
-      (km.operatingProfitYoyPct !== null && km.operatingProfitYoyPct > 0) ||
-      (km.netProfitYoyPct !== null && km.netProfitYoyPct > 0) ||
-      (km.epsYoyPct !== null && km.epsYoyPct > 0);
-
-    const undervaluedScore =
-      valuationResult.usedWeight > 0 && qualityResult.usedWeight > 0
-        ? round1(adjustedQuality * 0.55 + shrunkValuationScore * 0.45)
-        : qualityResult.usedWeight > 0
-          ? round1(adjustedQuality)
-          : shrunkValuationScore;
-
-    const mosBlocksUndervalued = effectiveMos !== null && effectiveMos < 0;
-
-    let verdict: QuarterlyVerdict;
-    if (
-      dataCoveragePct < 30 ||
-      (qualityResult.usedWeight === 0 && valuationResult.usedWeight === 0) ||
-      ((km.revenueCr === null || km.revenueCr <= 0) && (km.operatingProfitCr === null || !hasAnyYoy)) ||
-      (requiresOpProfit && km.operatingProfitCr === null && !hasAnyYoy)
-    ) {
-      verdict = 'Insufficient Data';
-    } else if (
-      missingGateReasons.length === 0 &&
-      hasPositiveGrowth &&
-      !mosBlocksUndervalued &&
-      undervaluedScore >= 68 &&
-      adjustedQuality >= 58 &&
-      shrunkValuationScore >= 55 &&
-      coreQuality.flag !== 'One-Off Risk' &&
-      coreQuality.flag !== 'Cash-Flow Alert' &&
-      coreQuality.flag !== 'Data Anomaly'
-    ) {
-      verdict = 'Undervalued & Improving';
-    } else if (
-      missingGateReasons.length === 0 &&
-      (adjustedQuality >= 60 || undervaluedScore >= 58)
-    ) {
-      verdict = 'Improving Watch';
-    } else if (
-      coreQuality.flag === 'Data Anomaly' ||
-      (undervaluedScore >= 42 && !mosBlocksUndervalued) ||
-      (missingGateReasons.length > 0 && undervaluedScore >= 35)
-    ) {
-      verdict = 'Fair / Mixed';
-    } else {
-      verdict = 'Weak / Overvalued';
-    }
-
-    // Strengths & Watchouts
-    const strengths: string[] = [];
-    const watchouts: string[] = [];
-
-    if (coreQuality.flag === 'Data Anomaly') watchouts.unshift(coreQuality.note);
-    if (missingGateReasons.length > 0) {
-      watchouts.unshift(`Blocked from Undervalued verdict: ${missingGateReasons.join(', ')}`);
-    }
-    if (mosBlocksUndervalued && effectiveMos !== null) {
-      watchouts.push(`Negative Margin of Safety (${effectiveMos.toFixed(1)}%) — trading above intrinsic fair value`);
-    }
-    if (coreQuality.flag === 'Cash-Flow Alert') watchouts.unshift(coreQuality.note);
-    if (coreQuality.flag === 'One-Off Risk') watchouts.unshift(coreQuality.note);
-    if (coreQuality.flag === 'Core-Driven') strengths.push(`Core-driven earnings (${coreQuality.note})`);
-    if (dilution.status === 'Diluted') watchouts.push(dilution.note);
-    if (dilution.status === 'Accretive') strengths.push(dilution.note);
-    if (inflection.label === 'Turnaround Accelerating') strengths.unshift(inflection.note);
-    if (ownValuationBand.status === 'Below Own History') strengths.push(ownValuationBand.note);
-    if (ownValuationBand.status === 'Above Own History') watchouts.push(ownValuationBand.note);
-    if (reactionBroker.uncrowdedSetup) {
-      strengths.push(`Uncrowded reaction gap (${fmtSignedPct(reactionBroker.reactionGapPct!)}) — price le report pachhi jump gareko chhaina`);
-    }
-    if (reactionBroker.smartBrokerLabel === 'Smart Accumulation') {
-      strengths.push(`Smart Alpha brokers accumulating (wash risk: ${reactionBroker.washRiskLevel ?? '—'})`);
-    }
-    if (reactionBroker.washRiskLevel === 'High') {
-      watchouts.push('High wash-trade / circular ring risk detected in floorsheet');
-    }
-
-    if (km.netProfitCr !== null && km.netProfitCr < 0) {
-      watchouts.unshift(`Loss-making quarter (Net Profit Rs ${km.netProfitCr.toFixed(2)} Cr)`);
-    }
-    if (isBfiOrMicro(row.sectorGroup) && km.nplPct !== null) {
-      if (km.nplQoqDeltaPct !== null && km.nplQoqDeltaPct > 0.4) {
-        watchouts.unshift(`NPL ${km.nplPct.toFixed(2)}% (QoQ +${km.nplQoqDeltaPct.toFixed(2)}% badhyo)`);
-      } else if (km.nplQoqDeltaPct !== null && km.nplQoqDeltaPct < -0.2) {
-        strengths.unshift(`NPL ${km.nplPct.toFixed(2)}% (QoQ ${km.nplQoqDeltaPct.toFixed(2)}% sudhriyo)`);
-      }
-    }
-    if (km.revenueYoyPct !== null && km.revenueYoyPct > 10) {
-      strengths.push(`Operating Revenue ${fmtSignedPct(km.revenueYoyPct)} YoY`);
-    } else if (km.revenueYoyPct !== null && km.revenueYoyPct < -5) {
-      watchouts.push(`Operating Revenue ${fmtSignedPct(km.revenueYoyPct)} YoY ghatyo`);
-    }
-    if (pePctile !== null && pePctile >= 70 && effectivePe !== null) {
-      strengths.push(`P/E ${effectivePe.toFixed(1)}x (${peerBasis === 'sector' ? 'sector' : 'market'} ma ${pePctile.toFixed(0)}th %ile sasto)`);
-    } else if (pePctile !== null && pePctile <= 25 && effectivePe !== null) {
-      watchouts.push(`P/E ${effectivePe.toFixed(1)}x peer group bhanda mahango (${pePctile.toFixed(0)}th %ile)`);
-    }
-    if (effectiveMos !== null && effectiveMos >= 15) {
-      strengths.push(`Fair value bhanda ${effectiveMos.toFixed(1)}% MoS discount`);
-    }
-
-    const summaryParts: string[] = [];
-    if (km.revenueYoyPct !== null) summaryParts.push(`Rev ${fmtSignedPct(km.revenueYoyPct)} YoY`);
-    if (km.operatingProfitYoyPct !== null) summaryParts.push(`Op Profit ${fmtSignedPct(km.operatingProfitYoyPct)} YoY`);
-    if (km.netProfitYoyPct !== null) summaryParts.push(`Net Profit ${fmtSignedPct(km.netProfitYoyPct)} YoY`);
-    if (pePctile !== null && effectivePe !== null) summaryParts.push(`P/E ${effectivePe.toFixed(1)}x (${pePctile.toFixed(0)}th %ile)`);
-    if (effectiveMos !== null) summaryParts.push(`MoS ${fmtSignedPct(effectiveMos)}`);
-    const plainSummary =
-      summaryParts.length > 0
-        ? summaryParts.join(' · ')
-        : 'Quarterly report data incomplete — full ratio comparison unavailable.';
-
+    // Extract filing statement items BEFORE scoring BS risk & verdict gates (fixes UPPER negative-reserve/debt blind spot)
     const latestRec = records?.[0];
     const shareCapitalRaw = metricVal(latestRec, 'shareCapital');
     const outstandingSharesRaw = metricVal(latestRec, 'outstandingShares');
@@ -2090,7 +2552,6 @@ export function scoreQuarterlyReportUniverse(
       }
     }
 
-    // Balance Sheet & P&L statement extracts (direct from active filing record, zero fabrication)
     const ebitCr = toCr(metricVal(latestRec, 'ebit'));
     const depreciationCr = toCr(metricVal(latestRec, 'depreciation'));
     const interestExpenseCr = toCr(metricVal(latestRec, 'interestExpense'));
@@ -2152,6 +2613,189 @@ export function scoreQuarterlyReportUniverse(
       ownerEarningsCr,
     });
 
+    const effectiveDe = km.debtToEquity ?? metricVal(latestRec, 'debtToEquity');
+    const balanceSheetRisk = computeBalanceSheetRiskSignal({
+      sectorGroup: row.sectorGroup,
+      paidUpCapitalCr,
+      reservesCr,
+      retainedEarningsCr,
+      netWorthCr,
+      debtToEquity: effectiveDe,
+      interestCoverage: derivedRatios.interestCoverage,
+      netDebtToEquity: derivedRatios.netDebtToEquity,
+      currentRatio,
+      nplPct: km.nplPct,
+      carPct: km.carPct,
+      cdRatioPct,
+      solvencyRatio,
+    });
+
+    const dividendCapacity = computeDividendCapacitySignal({
+      sectorGroup: row.sectorGroup,
+      quarter: latestRec?.quarter ?? row.latestPeriod.quarter!,
+      paidUpCapitalCr,
+      retainedEarningsCr,
+      reservesCr,
+      netWorthCr,
+      netProfitCr: netProfCrFinal,
+      payoutRatioPct,
+      debtToEquity: effectiveDe,
+      ltp,
+      balanceSheetRisk,
+    });
+
+    const periodGrowth = computePeriodGrowthSignal(records, latestRec?.periodLabel ?? row.latestPeriod.periodLabel);
+
+    // Apply Balance-Sheet reserve & debt risk penalty to quality score
+    if (balanceSheetRisk.flag === 'Severe Risk') adjustedQuality = Math.max(0, adjustedQuality - 20);
+    else if (balanceSheetRisk.flag === 'Negative Reserve' || balanceSheetRisk.flag === 'Debt Stress') {
+      adjustedQuality = Math.max(0, adjustedQuality - 14);
+    } else if (balanceSheetRisk.flag === 'Watch') {
+      adjustedQuality = Math.max(0, adjustedQuality - 5);
+    }
+
+    // Hard data-integrity & balance-sheet risk gate reasons
+    const missingGateReasons: string[] = [];
+    const requiresOpProfit = !isBfiOrMicro(row.sectorGroup) && row.sectorGroup !== 'Insurance';
+    if (km.revenueCr === null || km.revenueCr <= 0) missingGateReasons.push('Missing Op. Revenue');
+    if (requiresOpProfit && km.operatingProfitCr === null) missingGateReasons.push('Missing Op. Profit');
+    const hasAnyYoy =
+      km.revenueYoyPct !== null ||
+      km.operatingProfitYoyPct !== null ||
+      km.netProfitYoyPct !== null ||
+      km.epsYoyPct !== null;
+    if (!hasAnyYoy) missingGateReasons.push('No YoY growth data');
+    if (coreQuality.flag === 'Data Anomaly') missingGateReasons.push('NP > Rev anomaly');
+    if (balanceSheetRisk.isHardRisk) {
+      missingGateReasons.push(balanceSheetRisk.flag);
+    }
+
+    const hasPositiveGrowth =
+      (km.operatingProfitYoyPct !== null && km.operatingProfitYoyPct > 0) ||
+      (km.netProfitYoyPct !== null && km.netProfitYoyPct > 0) ||
+      (km.epsYoyPct !== null && km.epsYoyPct > 0);
+
+    const undervaluedScore =
+      valuationResult.usedWeight > 0 && qualityResult.usedWeight > 0
+        ? round1(adjustedQuality * 0.55 + shrunkValuationScore * 0.45)
+        : qualityResult.usedWeight > 0
+          ? round1(adjustedQuality)
+          : shrunkValuationScore;
+
+    const mosBlocksUndervalued = effectiveMos !== null && effectiveMos < 0;
+
+    let verdict: QuarterlyVerdict;
+    if (
+      dataCoveragePct < 30 ||
+      (qualityResult.usedWeight === 0 && valuationResult.usedWeight === 0) ||
+      ((km.revenueCr === null || km.revenueCr <= 0) && (km.operatingProfitCr === null || !hasAnyYoy)) ||
+      (requiresOpProfit && km.operatingProfitCr === null && !hasAnyYoy)
+    ) {
+      verdict = 'Insufficient Data';
+    } else if (balanceSheetRisk.flag === 'Severe Risk') {
+      verdict = 'Weak / Overvalued';
+    } else if (
+      missingGateReasons.length === 0 &&
+      hasPositiveGrowth &&
+      !mosBlocksUndervalued &&
+      !balanceSheetRisk.isHardRisk &&
+      undervaluedScore >= 68 &&
+      adjustedQuality >= 58 &&
+      shrunkValuationScore >= 55 &&
+      coreQuality.flag !== 'One-Off Risk' &&
+      coreQuality.flag !== 'Cash-Flow Alert' &&
+      coreQuality.flag !== 'Data Anomaly'
+    ) {
+      verdict = 'Undervalued & Improving';
+    } else if (
+      missingGateReasons.length === 0 &&
+      !balanceSheetRisk.isHardRisk &&
+      (adjustedQuality >= 60 || undervaluedScore >= 58)
+    ) {
+      verdict = 'Improving Watch';
+    } else if (
+      coreQuality.flag === 'Data Anomaly' ||
+      (undervaluedScore >= 42 && !mosBlocksUndervalued) ||
+      (missingGateReasons.length > 0 && undervaluedScore >= 35)
+    ) {
+      verdict = 'Fair / Mixed';
+    } else {
+      verdict = 'Weak / Overvalued';
+    }
+
+    // Strengths & Watchouts
+    const strengths: string[] = [];
+    const watchouts: string[] = [];
+
+    if (balanceSheetRisk.isHardRisk) {
+      watchouts.unshift(`${balanceSheetRisk.flag.toUpperCase()}: ${balanceSheetRisk.note}`);
+    } else if (balanceSheetRisk.flag === 'Watch') {
+      watchouts.push(`BS Watch: ${balanceSheetRisk.note}`);
+    }
+    if (coreQuality.flag === 'Data Anomaly') watchouts.unshift(coreQuality.note);
+    if (missingGateReasons.length > 0) {
+      watchouts.unshift(`Blocked from Undervalued verdict: ${missingGateReasons.join(', ')}`);
+    }
+    if (mosBlocksUndervalued && effectiveMos !== null) {
+      watchouts.push(`Negative Margin of Safety (${effectiveMos.toFixed(1)}%) — trading above intrinsic fair value`);
+    }
+    if (coreQuality.flag === 'Cash-Flow Alert') watchouts.unshift(coreQuality.note);
+    if (coreQuality.flag === 'One-Off Risk') watchouts.unshift(coreQuality.note);
+    if (coreQuality.flag === 'Core-Driven') strengths.push(`Core-driven earnings (${coreQuality.note})`);
+    if (dilution.status === 'Diluted') watchouts.push(dilution.note);
+    if (dilution.status === 'Accretive') strengths.push(dilution.note);
+    if (inflection.label === 'Turnaround Accelerating') strengths.unshift(inflection.note);
+    if (ownValuationBand.status === 'Below Own History') strengths.push(ownValuationBand.note);
+    if (ownValuationBand.status === 'Above Own History') watchouts.push(ownValuationBand.note);
+    if (dividendCapacity.estDividendPct !== null && dividendCapacity.estDividendPct >= 15) {
+      strengths.push(`Strong dividend capacity ~${dividendCapacity.estDividendPct.toFixed(1)}% on Paid-Up`);
+    }
+    if (reactionBroker.uncrowdedSetup) {
+      strengths.push(`Uncrowded reaction gap (${fmtSignedPct(reactionBroker.reactionGapPct!)}) — price le report pachhi jump gareko chhaina`);
+    }
+    if (reactionBroker.smartBrokerLabel === 'Smart Accumulation') {
+      strengths.push(`Smart Alpha brokers accumulating (wash risk: ${reactionBroker.washRiskLevel ?? '—'})`);
+    }
+    if (reactionBroker.washRiskLevel === 'High') {
+      watchouts.push('High wash-trade / circular ring risk detected in floorsheet');
+    }
+
+    if (km.netProfitCr !== null && km.netProfitCr < 0) {
+      watchouts.unshift(`Loss-making quarter (Net Profit Rs ${km.netProfitCr.toFixed(2)} Cr)`);
+    }
+    if (isBfiOrMicro(row.sectorGroup) && km.nplPct !== null) {
+      if (km.nplQoqDeltaPct !== null && km.nplQoqDeltaPct > 0.4) {
+        watchouts.unshift(`NPL ${km.nplPct.toFixed(2)}% (QoQ +${km.nplQoqDeltaPct.toFixed(2)}% badhyo)`);
+      } else if (km.nplQoqDeltaPct !== null && km.nplQoqDeltaPct < -0.2) {
+        strengths.unshift(`NPL ${km.nplPct.toFixed(2)}% (QoQ ${km.nplQoqDeltaPct.toFixed(2)}% sudhriyo)`);
+      }
+    }
+    if (km.revenueYoyPct !== null && km.revenueYoyPct > 10) {
+      strengths.push(`Operating Revenue ${fmtSignedPct(km.revenueYoyPct)} YoY`);
+    } else if (km.revenueYoyPct !== null && km.revenueYoyPct < -5) {
+      watchouts.push(`Operating Revenue ${fmtSignedPct(km.revenueYoyPct)} YoY ghatyo`);
+    }
+    if (pePctile !== null && pePctile >= 70 && effectivePe !== null) {
+      strengths.push(`P/E ${effectivePe.toFixed(1)}x (${peerBasis === 'sector' ? 'sector' : 'market'} ma ${pePctile.toFixed(0)}th %ile sasto)`);
+    } else if (pePctile !== null && pePctile <= 25 && effectivePe !== null) {
+      watchouts.push(`P/E ${effectivePe.toFixed(1)}x peer group bhanda mahango (${pePctile.toFixed(0)}th %ile)`);
+    }
+    if (effectiveMos !== null && effectiveMos >= 15) {
+      strengths.push(`Fair value bhanda ${effectiveMos.toFixed(1)}% MoS discount`);
+    }
+
+    const summaryParts: string[] = [];
+    if (km.revenueYoyPct !== null) summaryParts.push(`Rev ${fmtSignedPct(km.revenueYoyPct)} YoY`);
+    if (km.operatingProfitYoyPct !== null) summaryParts.push(`Op Profit ${fmtSignedPct(km.operatingProfitYoyPct)} YoY`);
+    if (km.netProfitYoyPct !== null) summaryParts.push(`Net Profit ${fmtSignedPct(km.netProfitYoyPct)} YoY`);
+    if (dividendCapacity.estDividendPct !== null) summaryParts.push(`Est Div ~${dividendCapacity.estDividendPct.toFixed(1)}%`);
+    if (pePctile !== null && effectivePe !== null) summaryParts.push(`P/E ${effectivePe.toFixed(1)}x (${pePctile.toFixed(0)}th %ile)`);
+    if (effectiveMos !== null) summaryParts.push(`MoS ${fmtSignedPct(effectiveMos)}`);
+    const plainSummary =
+      summaryParts.length > 0
+        ? summaryParts.join(' · ')
+        : 'Quarterly report data incomplete — full ratio comparison unavailable.';
+
     const sectorRoePctile = computePercentileRank(
       activePool.map((p) => p.roe).filter((v): v is number => v !== null),
       km.roePct,
@@ -2164,7 +2808,7 @@ export function scoreQuarterlyReportUniverse(
     );
     const sectorDePctile = computePercentileRank(
       activePool.map((p) => p.debtToEquity).filter((v): v is number => v !== null),
-      km.debtToEquity,
+      effectiveDe,
       true
     );
     const sectorPriceToEbitdaPctile = computePercentileRank(
@@ -2205,7 +2849,7 @@ export function scoreQuarterlyReportUniverse(
       totalDebtCr,
       cashCr,
       currentRatio,
-      debtToEquity: km.debtToEquity,
+      debtToEquity: effectiveDe,
       nplPct: km.nplPct,
       nplQoqDeltaPct: km.nplQoqDeltaPct,
       carPct: km.carPct,
@@ -2224,6 +2868,7 @@ export function scoreQuarterlyReportUniverse(
       sectorCarPctile,
       derived: derivedRatios,
       coreQuality,
+      balanceSheetRisk,
       dilution,
       sectorDrivers,
       reactionBroker,
@@ -2238,10 +2883,31 @@ export function scoreQuarterlyReportUniverse(
       ownValuationBand,
       reactionBroker,
       coreQuality,
+      balanceSheetRisk,
       verdict,
       earlySignalCount: earlyResult.earlySignalCount,
       priceHistory,
     });
+
+    let decision: DecisionTag = 'WAIT';
+    if (
+      balanceSheetRisk.isHardRisk ||
+      coreQuality.flag === 'Data Anomaly' ||
+      coreQuality.flag === 'One-Off Risk' ||
+      coreQuality.flag === 'Cash-Flow Alert' ||
+      verdict === 'Weak / Overvalued'
+    ) {
+      decision = 'AVOID';
+    } else if (buyZone.actionTag === 'SNIPER BUY ZONE') {
+      decision = 'BUY';
+    } else if (
+      buyZone.actionTag === 'DIP WATCH' ||
+      buyZone.status === 'Near Buy Zone' ||
+      verdict === 'Undervalued & Improving' ||
+      verdict === 'Improving Watch'
+    ) {
+      decision = 'WATCH';
+    }
 
     if (buyZone.actionTag === 'SNIPER BUY ZONE') {
       strengths.unshift(`SNIPER BUY ZONE (${buyZone.note})`);
@@ -2287,28 +2953,28 @@ export function scoreQuarterlyReportUniverse(
       sectorPbPercentile: pbPctile,
 
       revenueCr: revCrFinal,
-      revenueYoyPct: km.revenueYoyPct,
-      revenueQoqPct: km.revenueQoqPct,
+      revenueYoyPct: km.revenueYoyPct ?? periodGrowth.revenue.yoyPct,
+      revenueQoqPct: periodGrowth.qoqBasis === 'standalone' ? (periodGrowth.revenue.qoqPct ?? km.revenueQoqPct) : (km.revenueQoqPct ?? periodGrowth.revenue.qoqPct),
       operatingProfitCr: opProfCrFinal,
-      operatingProfitYoyPct: km.operatingProfitYoyPct,
-      operatingProfitQoqPct: km.operatingProfitQoqPct,
+      operatingProfitYoyPct: km.operatingProfitYoyPct ?? periodGrowth.operatingProfit.yoyPct,
+      operatingProfitQoqPct: periodGrowth.qoqBasis === 'standalone' ? (periodGrowth.operatingProfit.qoqPct ?? km.operatingProfitQoqPct) : (km.operatingProfitQoqPct ?? periodGrowth.operatingProfit.qoqPct),
       netProfitCr: netProfCrFinal,
-      netProfitYoyPct: km.netProfitYoyPct,
-      netProfitQoqPct: km.netProfitQoqPct,
+      netProfitYoyPct: km.netProfitYoyPct ?? periodGrowth.netProfit.yoyPct,
+      netProfitQoqPct: periodGrowth.qoqBasis === 'standalone' ? (periodGrowth.netProfit.qoqPct ?? km.netProfitQoqPct) : (km.netProfitQoqPct ?? periodGrowth.netProfit.qoqPct),
       operatingMarginPct: km.operatingMarginPct,
       netMarginPct: km.netMarginPct,
       ebitCr,
       depreciationCr,
       interestExpenseCr,
       eps: km.eps,
-      epsYoyPct: km.epsYoyPct,
-      epsQoqPct: km.epsQoqPct,
+      epsYoyPct: km.epsYoyPct ?? periodGrowth.eps.yoyPct,
+      epsQoqPct: periodGrowth.eps.qoqPct ?? km.epsQoqPct,
       bvps: km.bvps,
-      bvpsYoyPct: km.bvpsYoyPct,
+      bvpsYoyPct: km.bvpsYoyPct ?? periodGrowth.bvps.yoyPct,
       roePct: km.roePct,
       roaPct,
       roicPct,
-      roeQoqDeltaPct: km.roeQoqDeltaPct,
+      roeQoqDeltaPct: periodGrowth.roePct.qoqDelta ?? km.roeQoqDeltaPct,
       ocfCr: ocfCrFinal,
       capexCr,
       fcfCr,
@@ -2327,7 +2993,7 @@ export function scoreQuarterlyReportUniverse(
       currentAssetsCr,
       currentLiabilitiesCr,
       currentRatio,
-      debtToEquity: km.debtToEquity,
+      debtToEquity: effectiveDe,
       depositsCr,
       loansCr,
       cdRatioPct,
@@ -2345,6 +3011,10 @@ export function scoreQuarterlyReportUniverse(
       primaryArchetype: earlyResult.primaryArchetype,
       primaryArchetypeId: earlyResult.primaryArchetypeId,
       buyZone,
+      balanceSheetRisk,
+      dividendCapacity,
+      decision,
+      periodGrowth,
 
       undervaluedScore,
       reportQualityScore: round1(adjustedQuality),
@@ -2418,6 +3088,11 @@ export function scoreQuarterlyReportUniverse(
   let inBuyZoneCount = 0;
   let nearBuyZoneCount = 0;
   let fallingKnifeCount = 0;
+  let avoidRiskCount = 0;
+  let negReserveCount = 0;
+  let debtStressCount = 0;
+  let highDivCapacityCount = 0;
+  const estDivSamples: number[] = [];
   let lowCapCount = 0;
   let midCapCount = 0;
   let highCapCount = 0;
@@ -2443,6 +3118,15 @@ export function scoreQuarterlyReportUniverse(
     if (r.buyZone.status === 'In Buy Zone') inBuyZoneCount += 1;
     if (r.buyZone.status === 'Near Buy Zone') nearBuyZoneCount += 1;
     if (r.buyZone.trendState === 'Falling Knife') fallingKnifeCount += 1;
+    if (r.decision === 'AVOID') avoidRiskCount += 1;
+    if (r.balanceSheetRisk.hasNegativeReserve || r.balanceSheetRisk.flag === 'Negative Reserve') negReserveCount += 1;
+    if (r.balanceSheetRisk.hasHighDebt || r.balanceSheetRisk.hasWeakCoverage || r.balanceSheetRisk.flag === 'Debt Stress') {
+      debtStressCount += 1;
+    }
+    if (r.dividendCapacity.estDividendPct !== null) {
+      estDivSamples.push(r.dividendCapacity.estDividendPct);
+      if (r.dividendCapacity.estDividendPct >= 10) highDivCapacityCount += 1;
+    }
     if (r.capCategory === 'Low Cap') lowCapCount += 1;
     else if (r.capCategory === 'Mid Cap') midCapCount += 1;
     else if (r.capCategory === 'High Cap') highCapCount += 1;
@@ -2476,6 +3160,11 @@ export function scoreQuarterlyReportUniverse(
       inBuyZoneCount,
       nearBuyZoneCount,
       fallingKnifeCount,
+      avoidRiskCount,
+      negReserveCount,
+      debtStressCount,
+      highDivCapacityCount,
+      avgEstDividendPct: estDivSamples.length > 0 ? round1(estDivSamples.reduce((a, b) => a + b, 0) / estDivSamples.length) : null,
       lowCapCount,
       midCapCount,
       highCapCount,
@@ -2961,7 +3650,10 @@ export function buildQuarterlyReportsDigest(
           r.quarter === preferred.quarter &&
           r.sortKey < preferred.sortKey
       );
-      const yoyPct = (cur: number | null, prev: number | null): number | null => {
+      const prevPeer = records
+        .filter((r) => r !== preferred && r.sortKey < preferred.sortKey)
+        .sort((a, b) => b.sortKey - a.sortKey)[0] ?? null;
+      const pctDelta = (cur: number | null, prev: number | null): number | null => {
         if (cur === null || prev === null || prev === 0 || !Number.isFinite(cur) || !Number.isFinite(prev)) {
           return null;
         }
@@ -2990,11 +3682,23 @@ export function buildQuarterlyReportsDigest(
           roicPct: m.roicPct?.value ?? null,
           eps: effEps,
           bvps: effBvps,
-          revenueYoyPct: yoyPct(metricVal(preferred, 'revenue'), metricVal(yoyPeer, 'revenue')),
-          operatingProfitYoyPct: yoyPct(metricVal(preferred, 'operatingProfit'), metricVal(yoyPeer, 'operatingProfit')),
-          netProfitYoyPct: yoyPct(metricVal(preferred, 'netProfit'), metricVal(yoyPeer, 'netProfit')),
-          epsYoyPct: yoyPct(metricVal(preferred, 'eps'), metricVal(yoyPeer, 'eps')),
-          bvpsYoyPct: yoyPct(metricVal(preferred, 'bvps'), metricVal(yoyPeer, 'bvps')),
+          revenueYoyPct: pctDelta(metricVal(preferred, 'revenue'), metricVal(yoyPeer, 'revenue')),
+          operatingProfitYoyPct: pctDelta(metricVal(preferred, 'operatingProfit'), metricVal(yoyPeer, 'operatingProfit')),
+          netProfitYoyPct: pctDelta(metricVal(preferred, 'netProfit'), metricVal(yoyPeer, 'netProfit')),
+          epsYoyPct: pctDelta(metricVal(preferred, 'eps'), metricVal(yoyPeer, 'eps')),
+          bvpsYoyPct: pctDelta(metricVal(preferred, 'bvps'), metricVal(yoyPeer, 'bvps')),
+          revenueQoqPct: pctDelta(metricVal(preferred, 'revenue'), metricVal(prevPeer, 'revenue')),
+          operatingProfitQoqPct: pctDelta(metricVal(preferred, 'operatingProfit'), metricVal(prevPeer, 'operatingProfit')),
+          netProfitQoqPct: pctDelta(metricVal(preferred, 'netProfit'), metricVal(prevPeer, 'netProfit')),
+          epsQoqPct: pctDelta(metricVal(preferred, 'eps'), metricVal(prevPeer, 'eps')),
+          roeQoqDeltaPct:
+            m.roePct?.value !== null && m.roePct?.value !== undefined && metricVal(prevPeer, 'roePct') !== null
+              ? round2(m.roePct.value - metricVal(prevPeer, 'roePct')!)
+              : null,
+          nplQoqDeltaPct:
+            m.nplPct?.value !== null && m.nplPct?.value !== undefined && metricVal(prevPeer, 'nplPct') !== null
+              ? round2(m.nplPct.value - metricVal(prevPeer, 'nplPct')!)
+              : null,
           pe: ltp !== null && effEps !== null && effEps > 0 ? round2(ltp / effEps) : m.reportedPe?.value ?? null,
           pb: ltp !== null && effBvps !== null && effBvps > 0 ? round2(ltp / effBvps) : m.reportedPb?.value ?? null,
           debtToEquity: m.debtToEquity?.value ?? null,
