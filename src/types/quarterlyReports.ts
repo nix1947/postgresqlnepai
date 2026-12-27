@@ -214,9 +214,10 @@ export interface QuarterlyDividendCapacity {
   status: DividendCapacityStatus;
   basis: DividendCapacityBasis;
   estDividendPct: number | null; // Conservative estimate % on Paid-Up Capital (face value Rs 100)
-  distributablePoolPct: number | null; // (RE + Remaining FY NP) / Paid-Up % (no double-count)
-  rePlusNpToCapPct: number | null; // Exact raw formula: (Retained Earnings + Period Net Profit) / Paid-Up %
-  retainedToCapPct: number | null; // Retained Earnings / Paid-Up %
+  distributablePoolPct: number | null; // Clamped (>=0) (RE + Remaining FY Adj. NP) / Paid-Up % (no double-count)
+  rePlusRemNpToCapPct: number | null; // Unclamped (RE + Remaining FY Adj. NP) / Paid-Up % (after 21% NRB res. for BFIs)
+  rePlusNpToCapPct: number | null; // Legacy raw (RE + NP) / Paid-Up % (note: double-counts YTD NP on NFRS balance sheets)
+  retainedToCapPct: number | null; // True NFRS current Retained Earnings / Paid-Up % (already includes YTD NP)
   annualizedNpToCapPct: number | null; // Annualized Net Profit / Paid-Up %
   impliedYieldPct: number | null; // estDividendPct * (100 / LTP) if LTP known (cash-equivalent face yield)
   note: string;

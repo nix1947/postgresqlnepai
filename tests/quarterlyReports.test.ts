@@ -992,6 +992,62 @@ test('Dividend capacity computes RE + remaining FY NP without double-counting an
   assert.equal(blockedDiv.estDividendPct, 0);
   assert.equal(blockedDiv.rePlusNpToCapPct, 22);
 
+  // BFI Q1 (EBL-like): RE already includes Q1 NP -> true RE/Paid = 26.9% (NOT double-counted 35.6%)
+  // Remaining 3Q NP (125.27 * 3 = 375.81) * 0.79 (20% Gen Res + 1% CSR) = 296.89 -> FY pool = (387.09 + 296.89) / 1440.74 = 47.5%
+  const bfiQ1 = computeDividendCapacitySignal({
+    sectorGroup: 'Banking',
+    quarter: 'Q1',
+    paidUpCapitalCr: 1440.74,
+    retainedEarningsCr: 387.09,
+    reservesCr: 1649.47,
+    netWorthCr: 3477.3,
+    netProfitCr: 125.27,
+    payoutRatioPct: null,
+    debtToEquity: null,
+    ltp: 713.9,
+    balanceSheetRisk: healthyRisk,
+  });
+  assert.equal(bfiQ1.retainedToCapPct, 26.9);
+  assert.equal(bfiQ1.rePlusRemNpToCapPct, 47.5);
+  assert.equal(bfiQ1.distributablePoolPct, 47.5);
+  assert.equal(bfiQ1.estDividendPct, 30.9); // 47.5 * 0.65
+
+  // Q4: remaining FY NP is 0 -> rePlusRemNpToCapPct === retainedToCapPct (no double-counting FY profit)
+  const bfiQ4 = computeDividendCapacitySignal({
+    sectorGroup: 'Banking',
+    quarter: 'Q4',
+    paidUpCapitalCr: 1372.14,
+    retainedEarningsCr: 550.42,
+    reservesCr: 1572.78,
+    netWorthCr: 3495.34,
+    netProfitCr: 506.99,
+    payoutRatioPct: null,
+    debtToEquity: null,
+    ltp: 700,
+    balanceSheetRisk: healthyRisk,
+  });
+  assert.equal(bfiQ4.retainedToCapPct, 40.1);
+  assert.equal(bfiQ4.rePlusRemNpToCapPct, 40.1);
+  assert.equal(bfiQ4.distributablePoolPct, 40.1);
+
+  // Loss-making Q1 with positive RE: remaining projected loss (-30 Cr) erodes RE (10 Cr) -> blocked to 0%
+  const lossErosion = computeDividendCapacitySignal({
+    sectorGroup: 'Hydropower',
+    quarter: 'Q1',
+    paidUpCapitalCr: 100,
+    retainedEarningsCr: 10,
+    reservesCr: 50,
+    netWorthCr: 160,
+    netProfitCr: -10,
+    payoutRatioPct: null,
+    debtToEquity: 0.5,
+    ltp: 200,
+    balanceSheetRisk: healthyRisk,
+  });
+  assert.equal(lossErosion.rePlusRemNpToCapPct, -20);
+  assert.equal(lossErosion.distributablePoolPct, 0);
+  assert.equal(lossErosion.estDividendPct, 0);
+
   // Summary counts aggregate highDivCapacityCount and avgEstDividendPct
   const divCo = makeCompany({
     symbol: 'DIVCO',

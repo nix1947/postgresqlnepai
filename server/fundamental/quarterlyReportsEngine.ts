@@ -1065,6 +1065,7 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
       basis: 'unavailable',
       estDividendPct: null,
       distributablePoolPct: null,
+      rePlusRemNpToCapPct: null,
       rePlusNpToCapPct: null,
       retainedToCapPct: null,
       annualizedNpToCapPct: null,
@@ -1078,11 +1079,19 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
   // Remaining fraction of FY not yet inside period-end Balance Sheet Retained Earnings
   const remainingFactor = q === 'Q1' ? 0.75 : q === 'Q2' ? 0.5 : q === 'Q3' ? 0.25 : 0;
 
+  const bfi = isBfiOrMicro(inp.sectorGroup);
+  // NRB directive requires BFIs to appropriate 20% to General Reserve + 1% CSR before distribution
+  const netToReFactor = bfi ? 0.79 : 1;
+
   const retained = inp.retainedEarningsCr;
   const annNp = inp.netProfitCr !== null ? round2(inp.netProfitCr * annualizeFactor) : null;
-  const remNp = annNp !== null && annNp > 0 ? annNp * remainingFactor : 0;
+  const remNpRaw = annNp !== null ? annNp * remainingFactor : 0;
+  // Do NOT clamp negative remNp to 0 — projected losses erode positive Retained Earnings
+  const remNp = remNpRaw > 0 ? remNpRaw * netToReFactor : remNpRaw;
 
   const retainedToCapPct = retained !== null ? round1((retained / cap) * 100) : null;
+  const rePlusRemNpToCapPct =
+    retained !== null ? round1(((retained + remNp) / cap) * 100) : null;
   const rePlusNpToCapPct =
     retained !== null && inp.netProfitCr !== null
       ? round1(((retained + inp.netProfitCr) / cap) * 100)
@@ -1103,6 +1112,7 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
       basis: 'blocked',
       estDividendPct: 0,
       distributablePoolPct: round1(Math.min(0, ((retained ?? 0) + remNp) / cap * 100)),
+      rePlusRemNpToCapPct,
       rePlusNpToCapPct,
       retainedToCapPct,
       annualizedNpToCapPct,
@@ -1119,6 +1129,7 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
       basis: 'unavailable',
       estDividendPct: null,
       distributablePoolPct: null,
+      rePlusRemNpToCapPct: null,
       rePlusNpToCapPct: null,
       retainedToCapPct: null,
       annualizedNpToCapPct: null,
@@ -1127,7 +1138,6 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
     };
   }
 
-  const bfi = isBfiOrMicro(inp.sectorGroup);
   let basis: DividendCapacityBasis;
   let poolCr: number;
 
@@ -1139,7 +1149,8 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
     poolCr = Math.max(0, retained);
   } else {
     basis = 'np_proxy';
-    poolCr = Math.max(0, annNp ?? 0);
+    const proxyNp = annNp ?? 0;
+    poolCr = Math.max(0, proxyNp > 0 ? proxyNp * netToReFactor : 0);
   }
 
   const distributablePoolPct = round1((poolCr / cap) * 100);
@@ -1176,10 +1187,16 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
 
   const basisLabel =
     basis === 're_plus_rem_np'
-      ? `RE + Rem. FY NP`
+      ? remainingFactor === 0
+        ? 'RE only (Q4 already includes FY NP)'
+        : bfi
+          ? 'RE + Rem. FY NP (after 21% NRB res.)'
+          : 'RE + Rem. FY NP'
       : basis === 'retained_only'
         ? 'Retained only'
-        : 'Ann. NP proxy (RE missing)';
+        : bfi
+          ? 'Ann. NP proxy after 21% NRB res. (RE missing)'
+          : 'Ann. NP proxy (RE missing)';
 
   const debtNote =
     inp.balanceSheetRisk.hasHighDebt || inp.balanceSheetRisk.hasWeakCoverage
@@ -1191,6 +1208,7 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
     basis,
     estDividendPct: estPct,
     distributablePoolPct,
+    rePlusRemNpToCapPct,
     rePlusNpToCapPct,
     retainedToCapPct,
     annualizedNpToCapPct,

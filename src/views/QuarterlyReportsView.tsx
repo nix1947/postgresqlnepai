@@ -98,6 +98,7 @@ type SortKey =
   | 'bsRiskFlag'
   | 'estDividendPct'
   | 'rePlusNpToCapPct'
+  | 'retainedToCapPct'
   | 'growthMomentum'
   | 'revQoq'
   | 'revYoy'
@@ -297,6 +298,8 @@ function getSortValue(r: QuarterlyReportRow, key: SortKey): string | number | nu
       return r.dividendCapacity.estDividendPct;
     case 'rePlusNpToCapPct':
       return r.dividendCapacity.rePlusNpToCapPct;
+    case 'retainedToCapPct':
+      return r.dividendCapacity.retainedToCapPct;
     case 'growthMomentum': {
       const m = r.periodGrowth.momentum;
       return m === 'Turnaround' ? 6 : m === 'Accelerating' ? 5 : m === 'Recovering' ? 4 : m === 'Mixed' ? 3 : m === 'Slowing' ? 2 : m === 'Contracting' ? 1 : 0;
@@ -838,7 +841,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       'Symbol', 'Company', 'Sector', 'Sector Group', 'Fiscal Year', 'Quarter', 'Period', 'Published Date',
       'LTP', 'Price Mode', 'Market Cap (Cr)', 'Paid-Up Capital (Cr)', 'Outstanding Shares', 'Cap Category', 'Cap Basis',
       'Verdict', 'Decision', 'BS Risk Flag', 'BS Risk Reasons',
-      'Est. Dividend % (Paid-Up)', '(RE+NP)/Paid-Up %', 'Distributable Pool %', 'RE / Paid-Up %', 'Ann. NP / Paid-Up %', 'Est. Div Basis', 'Implied Face Yield %',
+      'Est. Dividend % (Paid-Up)', 'RE / Paid-Up % (True)', 'FY Pool (RE+Rem.NP) / Paid-Up %', 'Distributable Pool %', 'Ann. NP / Paid-Up %', 'Est. Div Basis', 'Implied Face Yield %',
       'Growth Momentum', 'QoQ Basis', 'Prev Period', 'YoY Period',
       'Missing / Gate Reasons', 'Undervalued Score', 'Report Quality Score', 'Valuation Score', 'Data Coverage %',
       // P&L + Cash Flow (with standalone QoQ & YoY)
@@ -884,7 +887,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           r.symbol, r.companyName, r.sector, r.sectorGroup, r.fiscalYear, r.quarter, r.periodLabel, r.publicationDate ?? '',
           r.ltp ?? '', r.isLiveLtp ? 'LIVE' : 'EOD', r.marketCapCr ?? '', r.paidUpCapitalCr ?? '', r.outstandingShares ?? '', r.capCategory, r.capBasis,
           r.verdict, r.decision, r.balanceSheetRisk.flag, r.balanceSheetRisk.riskReasons.join('; '),
-          r.dividendCapacity.estDividendPct ?? '', r.dividendCapacity.rePlusNpToCapPct ?? '', r.dividendCapacity.distributablePoolPct ?? '', r.dividendCapacity.retainedToCapPct ?? '', r.dividendCapacity.annualizedNpToCapPct ?? '', r.dividendCapacity.basis, r.dividendCapacity.impliedYieldPct ?? '',
+          r.dividendCapacity.estDividendPct ?? '', r.dividendCapacity.retainedToCapPct ?? '', r.dividendCapacity.rePlusRemNpToCapPct ?? '', r.dividendCapacity.distributablePoolPct ?? '', r.dividendCapacity.annualizedNpToCapPct ?? '', r.dividendCapacity.basis, r.dividendCapacity.impliedYieldPct ?? '',
           r.periodGrowth.momentum, r.periodGrowth.qoqBasis, r.periodGrowth.prevPeriodLabel ?? '', r.periodGrowth.yoyPeriodLabel ?? '',
           r.missingGateReasons.join('; '), r.undervaluedScore, r.reportQualityScore, r.valuationScore, r.dataCoveragePct,
           r.revenueCr ?? '', r.revenueYoyPct ?? '', r.revenueQoqPct ?? '', r.periodGrowth.revenue.rawFilingQoqPct ?? '',
@@ -1537,7 +1540,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                     {renderSortHeader('decision', 'Decision', 'left')}
                     {renderSortHeader('ltp', 'LTP', 'right')}
                     {renderSortHeader('estDividendPct', 'Est. Div %', 'right')}
-                    {renderSortHeader('rePlusNpToCapPct', '(RE+NP)/Paid %', 'right')}
+                    {renderSortHeader('retainedToCapPct', 'RE / Paid %', 'right')}
                     {!showBalance && renderSortHeader('retainedEarningsCr', 'Retained', 'right')}
                     {!showPnl && renderSortHeader('netProfitCr', 'Net Profit', 'right')}
                     {renderSortHeader('paidUpCapitalCr', 'Paid-Up Cap', 'right')}
@@ -1718,18 +1721,23 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                         </div>
                       </td>
                       <td
-                        className={`py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums font-semibold ${
-                          row.dividendCapacity.rePlusNpToCapPct === null
+                        className={`py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums ${
+                          row.dividendCapacity.retainedToCapPct === null
                             ? 'text-slate-400 dark:text-slate-500'
-                            : row.dividendCapacity.rePlusNpToCapPct >= 15
+                            : row.dividendCapacity.retainedToCapPct >= 15
                               ? 'text-emerald-700 dark:text-emerald-400'
-                              : row.dividendCapacity.rePlusNpToCapPct < 0
+                              : row.dividendCapacity.retainedToCapPct < 0
                                 ? 'text-red-700 dark:text-red-400'
                                 : 'text-slate-900 dark:text-slate-100'
                         }`}
-                        title="Exact formula: (Retained Earnings + Period Net Profit) / Paid-Up Capital × 100"
+                        title="True NFRS formula: Retained Earnings ÷ Paid-Up Capital × 100. Period-end RE already includes current YTD Net Profit (net of appropriations), so adding RE + NP double-counts profit. FY Pool shows RE + remaining FY profit (after 21% NRB reserve for BFIs)."
                       >
-                        {fmtOpt(row.dividendCapacity.rePlusNpToCapPct, '%', 1)}
+                        <div className="font-semibold">{fmtOpt(row.dividendCapacity.retainedToCapPct, '%', 1)}</div>
+                        <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                          {row.dividendCapacity.rePlusRemNpToCapPct !== null
+                            ? `FY ${row.dividendCapacity.rePlusRemNpToCapPct.toFixed(1)}%`
+                            : '—'}
+                        </div>
                       </td>
                       {!showBalance && (
                         <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
@@ -2082,7 +2090,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                 </span>
               </div>
               <div className="font-mono tabular-nums text-[11px] text-slate-700 dark:text-slate-300">
-                (RE+NP)/Paid: <span className="font-semibold">{fmtOpt(selected.dividendCapacity.rePlusNpToCapPct, '%', 1)}</span> ({fmtCr(selected.retainedEarningsCr)} + {fmtCr(selected.netProfitCr)} ÷ {fmtCapCr(selected.paidUpCapitalCr)}) · Pool: {fmtOpt(selected.dividendCapacity.distributablePoolPct, '%', 1)} · Face Yield: {fmtOpt(selected.dividendCapacity.impliedYieldPct, '%', 2)}
+                RE/Paid: <span className="font-semibold">{fmtOpt(selected.dividendCapacity.retainedToCapPct, '%', 1)}</span> ({fmtCr(selected.retainedEarningsCr)} ÷ {fmtCapCr(selected.paidUpCapitalCr)}, no NP double-count) · FY Pool: {fmtOpt(selected.dividendCapacity.rePlusRemNpToCapPct, '%', 1)} · Face Yield: {fmtOpt(selected.dividendCapacity.impliedYieldPct, '%', 2)}
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-300">
                 {selected.dividendCapacity.note}
