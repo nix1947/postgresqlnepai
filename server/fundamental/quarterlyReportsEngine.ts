@@ -148,8 +148,12 @@ function mapHistory(records: QuarterlyStatementRecord[] | undefined): QuarterlyH
 }
 
 /** 1) Core Profit vs One-Off Trap Detector */
-export function computeCoreQualitySignal(row: ScreenedCompanyRow): QuarterlyCoreQualitySignal {
+export function computeCoreQualitySignal(
+  row: ScreenedCompanyRow,
+  ctx?: { reservesCr?: number | null; paidUpCapitalCr?: number | null; effectiveEps?: number | null }
+): QuarterlyCoreQualitySignal {
   const km = row.keyMetrics;
+  const activeEps = ctx?.effectiveEps !== undefined ? ctx.effectiveEps : km.eps;
   const npYoy = km.netProfitYoyPct;
   const opYoy = km.operatingProfitYoyPct;
   const oneOffGapPct =
@@ -165,7 +169,7 @@ export function computeCoreQualitySignal(row: ScreenedCompanyRow): QuarterlyCore
       ? round2(km.ocfCr / km.netProfitCr)
       : null;
 
-  // Sanity guard: Net Profit dramatically exceeding Operating Revenue flags non-operating gain or parsing mismatch
+  // Sanity guard 1: Net Profit dramatically exceeding Operating Revenue
   if (
     km.revenueCr !== null &&
     km.revenueCr > 0 &&
@@ -177,6 +181,57 @@ export function computeCoreQualitySignal(row: ScreenedCompanyRow): QuarterlyCore
       oneOffGapPct,
       ocfToProfitRatio,
       note: `Net Profit (${km.netProfitCr.toFixed(2)} Cr) > Op. Revenue (${km.revenueCr.toFixed(2)} Cr) — non-operating income or incomplete/mismatched filing parse.`,
+    };
+  }
+
+  // Sanity guard 2: Reported Revenue is exactly 0 despite positive Net Profit or EPS (e.g. ENL/HATHY parse gap)
+  if (
+    km.revenueCr !== null &&
+    km.revenueCr === 0 &&
+    ((km.netProfitCr !== null && km.netProfitCr > 0) || (activeEps !== null && activeEps > 0))
+  ) {
+    return {
+      flag: 'Data Anomaly',
+      oneOffGapPct,
+      ocfToProfitRatio,
+      note: `Op. Revenue is 0 despite positive Net Profit/EPS — incomplete filing parse; blocked from Buy signals.`,
+    };
+  }
+
+  // Sanity guard 3: Opposite sign between Net Profit and EPS (e.g. ADBL +NP / -EPS contradiction)
+  if (
+    km.netProfitCr !== null &&
+    activeEps !== null &&
+    Math.abs(km.netProfitCr) > 0.05 &&
+    Math.abs(activeEps) > 0.05 &&
+    Math.sign(km.netProfitCr) !== Math.sign(activeEps)
+  ) {
+    return {
+      flag: 'Data Anomaly',
+      oneOffGapPct,
+      ocfToProfitRatio,
+      note: `Net Profit (${km.netProfitCr.toFixed(2)} Cr) and EPS (${activeEps.toFixed(2)}) have opposite signs — verify preference dividend / filing parse.`,
+    };
+  }
+
+  // Sanity guard 4: Share-count / unit scale anomaly (e.g. CIT Res/Cap >25x or BVPS >2500 without revenue verification)
+  const resToCap =
+    ctx?.reservesCr !== null &&
+    ctx?.reservesCr !== undefined &&
+    ctx?.paidUpCapitalCr !== null &&
+    ctx?.paidUpCapitalCr !== undefined &&
+    ctx.paidUpCapitalCr > 0
+      ? ctx.reservesCr / ctx.paidUpCapitalCr
+      : null;
+  if (
+    (resToCap !== null && resToCap > 25) ||
+    (km.revenueCr === null && km.bvps !== null && km.bvps > 2500)
+  ) {
+    return {
+      flag: 'Data Anomaly',
+      oneOffGapPct,
+      ocfToProfitRatio,
+      note: `Possible share-unit/scale anomaly (Res/Cap ${resToCap !== null ? `${resToCap.toFixed(1)}x` : '—'}, BVPS Rs ${km.bvps !== null ? km.bvps.toFixed(0) : '—'}) — blocked from false Sniper Buy Zone.`,
     };
   }
 
@@ -1010,6 +1065,7 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
       basis: 'unavailable',
       estDividendPct: null,
       distributablePoolPct: null,
+      rePlusNpToCapPct: null,
       retainedToCapPct: null,
       annualizedNpToCapPct: null,
       impliedYieldPct: null,
@@ -1027,6 +1083,10 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
   const remNp = annNp !== null && annNp > 0 ? annNp * remainingFactor : 0;
 
   const retainedToCapPct = retained !== null ? round1((retained / cap) * 100) : null;
+  const rePlusNpToCapPct =
+    retained !== null && inp.netProfitCr !== null
+      ? round1(((retained + inp.netProfitCr) / cap) * 100)
+      : null;
   const annualizedNpToCapPct = annNp !== null ? round1((annNp / cap) * 100) : null;
 
   // Hard block when company has negative reserves / equity / accumulated loss exceeding profit
@@ -1043,6 +1103,7 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
       basis: 'blocked',
       estDividendPct: 0,
       distributablePoolPct: round1(Math.min(0, ((retained ?? 0) + remNp) / cap * 100)),
+      rePlusNpToCapPct,
       retainedToCapPct,
       annualizedNpToCapPct,
       impliedYieldPct: 0,
@@ -1058,6 +1119,7 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
       basis: 'unavailable',
       estDividendPct: null,
       distributablePoolPct: null,
+      rePlusNpToCapPct: null,
       retainedToCapPct: null,
       annualizedNpToCapPct: null,
       impliedYieldPct: null,
@@ -1129,6 +1191,7 @@ export function computeDividendCapacitySignal(inp: DividendCapacityInputs): Quar
     basis,
     estDividendPct: estPct,
     distributablePoolPct,
+    rePlusNpToCapPct,
     retainedToCapPct,
     annualizedNpToCapPct,
     impliedYieldPct,
@@ -1189,8 +1252,9 @@ function emptyGrowthMetric(current: number | null = null): GrowthMetricCompariso
  */
 export interface TtmEpsSignal {
   epsTtm: number | null; // strictly real TTM / 12M (null if unavailable)
-  epsAnnualized: number | null; // raw reported annualized EPS from filing
-  epsEffective: number | null; // epsTtm when available, else annualized fallback
+  epsRawQuarter: number | null; // non-annualized actual Q1/Q2/Q3 EPS (stored separately for reference)
+  epsAnnualized: number | null; // reported/implied annualized EPS
+  epsEffective: number | null; // 12M-basis EPS for P/E: reported TTM -> Q4 12M -> 4Q TTM -> annualized fallback
   epsSource: EpsSourceKind;
   epsSourceLabel: string;
   epsTtmPeriod: string | null;
@@ -1200,6 +1264,14 @@ const QUARTER_ANNUALIZE_MULT: Record<string, number> = {
   Q1: 4,
   Q2: 2,
   Q3: 4 / 3,
+  Q4: 1,
+  Annual: 1,
+};
+
+const QUARTER_YTD_FRACTION: Record<string, number> = {
+  Q1: 0.25,
+  Q2: 0.5,
+  Q3: 0.75,
   Q4: 1,
   Annual: 1,
 };
@@ -1215,15 +1287,16 @@ function hasAnnualizedEpsLabel(rec: QuarterlyStatementRecord | undefined): boole
 }
 
 /**
- * Policy:
- * - Q4 / Annual (12M): strictly use TTM EPS (reported NepseAlpha TTM -> full-year Q4/Annual filing).
- * - Q1 / Q2 / Q3: do NOT annualize EPS or P/E! Return actual/non-annualized YTD EPS:
- *   - De-annualize reported EPS only when the filing is actually annualized (ratio closer to mult than 1,
- *     or explicitly labeled annualized when NP/shares check is unavailable), preserving preference-share adjustments.
- *   - Keep already-raw (non-annualized) Q1/Q2/Q3 EPS untouched so it is never double-divided.
+ * Keeps P/E on an accurate 12-month basis (e.g. EBL ~20.0x TTM instead of 82x Q1-only):
+ * 1) Reported EPS TTM (NepseAlpha)
+ * 2) Q4 / Annual 12-month filing EPS
+ * 3) Computed true 4-quarter rolling TTM from ShareSansar history (curYTD + prevFY_Q4 - prevFY_sameQ_YTD)
+ * 4) Reported Annualized EPS fallback (single-quarter companies awaiting backfill)
+ *
+ * Also computes `epsRawQuarter` separately (non-annualized actual Q1/Q2/Q3 EPS, without double-dividing already-raw filings).
  */
 export function computeTtmEpsSignal(
-  _records: QuarterlyStatementRecord[] | undefined,
+  records: QuarterlyStatementRecord[] | undefined,
   latestRec: QuarterlyStatementRecord | undefined,
   fallbackEps: number | null,
   reportedEpsTtm?: { epsTtm: number; period: string | null } | null,
@@ -1237,40 +1310,9 @@ export function computeTtmEpsSignal(
         ? round2(fallbackEps)
         : null;
 
-  // Q4 / Annual -> use TTM
-  if (q === 'Q4' || q === 'Annual') {
-    if (reportedEpsTtm && Number.isFinite(reportedEpsTtm.epsTtm)) {
-      const val = round2(reportedEpsTtm.epsTtm);
-      return {
-        epsTtm: val,
-        epsAnnualized: reportedRaw,
-        epsEffective: val,
-        epsSource: 'reported_ttm',
-        epsSourceLabel: 'Q4 TTM (Rep.)',
-        epsTtmPeriod: reportedEpsTtm.period ?? latestRec?.periodLabel ?? null,
-      };
-    }
-    if (reportedRaw !== null) {
-      return {
-        epsTtm: reportedRaw,
-        epsAnnualized: reportedRaw,
-        epsEffective: reportedRaw,
-        epsSource: 'annual_filing',
-        epsSourceLabel: 'Q4 TTM (12M)',
-        epsTtmPeriod: latestRec?.periodLabel ?? null,
-      };
-    }
-    return {
-      epsTtm: null,
-      epsAnnualized: null,
-      epsEffective: null,
-      epsSource: 'unavailable',
-      epsSourceLabel: 'N/A',
-      epsTtmPeriod: null,
-    };
-  }
-
-  // Q1 / Q2 / Q3 -> NON-ANNUALIZED actual YTD EPS & P/E
+  // Separately calculate non-annualized Q1/Q2/Q3 EPS for transparency (never inflates P/E to 4x!)
+  let epsRawQuarter: number | null = null;
+  let impliedAnnEps: number | null = reportedRaw;
   if (q === 'Q1' || q === 'Q2' || q === 'Q3') {
     const mult = QUARTER_ANNUALIZE_MULT[q] ?? 1;
     const np = metricVal(latestRec, 'netProfit');
@@ -1283,9 +1325,6 @@ export function computeTtmEpsSignal(
           ? np / (shareCap / 100)
           : null;
 
-    let nonAnnEps: number | null = null;
-    let annRef: number | null = null;
-
     if (reportedRaw !== null) {
       const labeledAnn = hasAnnualizedEpsLabel(latestRec);
       if (rawFromPl !== null && Number.isFinite(rawFromPl) && Math.abs(rawFromPl) >= 0.05) {
@@ -1293,75 +1332,137 @@ export function computeTtmEpsSignal(
         const looksAnnualized = ratio > 0 && Math.abs(ratio - mult) < Math.abs(ratio - 1);
         const looksAlreadyRaw = ratio > 0 && Math.abs(ratio - 1) <= Math.abs(ratio - mult);
         if (looksAnnualized) {
-          nonAnnEps = round2(reportedRaw / mult);
-          annRef = reportedRaw;
+          epsRawQuarter = round2(reportedRaw / mult);
+          impliedAnnEps = reportedRaw;
         } else if (looksAlreadyRaw) {
-          nonAnnEps = reportedRaw;
-          annRef = round2(reportedRaw * mult);
+          epsRawQuarter = reportedRaw;
+          impliedAnnEps = round2(reportedRaw * mult);
         } else if (labeledAnn) {
-          nonAnnEps = round2(reportedRaw / mult);
-          annRef = reportedRaw;
+          epsRawQuarter = round2(reportedRaw / mult);
+          impliedAnnEps = reportedRaw;
         } else {
-          nonAnnEps = reportedRaw;
-          annRef = null;
+          epsRawQuarter = reportedRaw;
+          impliedAnnEps = reportedRaw;
         }
       } else if (labeledAnn) {
-        nonAnnEps = round2(reportedRaw / mult);
-        annRef = reportedRaw;
+        epsRawQuarter = round2(reportedRaw / mult);
+        impliedAnnEps = reportedRaw;
       } else {
-        nonAnnEps = reportedRaw;
-        annRef = null;
+        epsRawQuarter = reportedRaw;
+        impliedAnnEps = reportedRaw;
       }
     } else if (rawFromPl !== null && Number.isFinite(rawFromPl)) {
-      nonAnnEps = round2(rawFromPl);
-      annRef = null;
+      epsRawQuarter = round2(rawFromPl);
+      impliedAnnEps = round2(rawFromPl * mult);
     }
-
-    if (nonAnnEps !== null && Number.isFinite(nonAnnEps)) {
-      return {
-        epsTtm: null,
-        epsAnnualized: annRef,
-        epsEffective: nonAnnEps,
-        epsSource: 'raw_quarter',
-        epsSourceLabel: q === 'Q1' ? 'Q1 Raw' : `${q} YTD Raw`,
-        epsTtmPeriod: null,
-      };
-    }
-
-    return {
-      epsTtm: null,
-      epsAnnualized: null,
-      epsEffective: null,
-      epsSource: 'unavailable',
-      epsSourceLabel: 'N/A',
-      epsTtmPeriod: null,
-    };
   }
 
-  // Unknown quarter fallback
+  // Priority 1: Reported TTM (NepseAlpha)
   if (reportedEpsTtm && Number.isFinite(reportedEpsTtm.epsTtm)) {
     const val = round2(reportedEpsTtm.epsTtm);
     return {
       epsTtm: val,
-      epsAnnualized: reportedRaw,
+      epsRawQuarter,
+      epsAnnualized: impliedAnnEps,
       epsEffective: val,
       epsSource: 'reported_ttm',
-      epsSourceLabel: 'TTM (Reported)',
+      epsSourceLabel: 'TTM (Rep.)',
       epsTtmPeriod: reportedEpsTtm.period ?? latestRec?.periodLabel ?? null,
     };
   }
-  if (reportedRaw !== null) {
+
+  // Priority 2: Full-year Q4 / Annual filing (already 12 months)
+  if ((q === 'Q4' || q === 'Annual') && reportedRaw !== null) {
     return {
-      epsTtm: null,
+      epsTtm: reportedRaw,
+      epsRawQuarter: null,
       epsAnnualized: reportedRaw,
       epsEffective: reportedRaw,
+      epsSource: 'annual_filing',
+      epsSourceLabel: 'Q4 TTM (12M)',
+      epsTtmPeriod: latestRec?.periodLabel ?? null,
+    };
+  }
+
+  // Priority 3: True 4-quarter rolling TTM from ShareSansar history
+  if (latestRec && records && records.length >= 3 && (q === 'Q1' || q === 'Q2' || q === 'Q3')) {
+    const curStartYear = parseBsStartYear(latestRec.fiscalYear);
+    const curFrac = QUARTER_YTD_FRACTION[q] ?? null;
+    if (curStartYear !== null && curFrac !== null && curFrac < 1) {
+      const prevYear = curStartYear - 1;
+      const prevAnnual = records.find(
+        (r) =>
+          parseBsStartYear(r.fiscalYear) === prevYear &&
+          (r.quarter === 'Q4' || r.quarter === 'Annual')
+      );
+      const prevSameQ = records.find(
+        (r) => parseBsStartYear(r.fiscalYear) === prevYear && r.quarter === q
+      );
+
+      if (prevAnnual && prevSameQ) {
+        const curNp = metricVal(latestRec, 'netProfit');
+        const prevAnnNp = metricVal(prevAnnual, 'netProfit');
+        const prevSameNp = metricVal(prevSameQ, 'netProfit');
+        const shares = metricVal(latestRec, 'outstandingShares');
+
+        if (
+          curNp !== null &&
+          prevAnnNp !== null &&
+          prevSameNp !== null &&
+          shares !== null &&
+          shares > 0
+        ) {
+          const val = round2((curNp + prevAnnNp - prevSameNp) / shares);
+          if (Number.isFinite(val)) {
+            return {
+              epsTtm: val,
+              epsRawQuarter,
+              epsAnnualized: impliedAnnEps,
+              epsEffective: val,
+              epsSource: 'computed_ttm',
+              epsSourceLabel: '4Q TTM',
+              epsTtmPeriod: latestRec.periodLabel,
+            };
+          }
+        }
+
+        const curEps = metricVal(latestRec, 'eps');
+        const prevAnnEps = metricVal(prevAnnual, 'eps');
+        const prevSameEps = metricVal(prevSameQ, 'eps');
+        if (curEps !== null && prevAnnEps !== null && prevSameEps !== null) {
+          const val = round2(curEps * curFrac + prevAnnEps - prevSameEps * curFrac);
+          if (Number.isFinite(val)) {
+            return {
+              epsTtm: val,
+              epsRawQuarter,
+              epsAnnualized: impliedAnnEps,
+              epsEffective: val,
+              epsSource: 'computed_ttm',
+              epsSourceLabel: '4Q TTM',
+              epsTtmPeriod: latestRec.periodLabel,
+            };
+          }
+        }
+      }
+    }
+  }
+
+  // Priority 4: 12M annualized fallback (for single-quarter companies awaiting ShareSansar backfill)
+  if (impliedAnnEps !== null && Number.isFinite(impliedAnnEps)) {
+    return {
+      epsTtm: null,
+      epsRawQuarter,
+      epsAnnualized: impliedAnnEps,
+      epsEffective: impliedAnnEps,
       epsSource: 'annualized_fallback',
-      epsSourceLabel: 'Ann. (No TTM)',
+      epsSourceLabel: 'Ann. (1Q)',
       epsTtmPeriod: null,
     };
   }
+
   return {
     epsTtm: null,
+    epsRawQuarter,
     epsAnnualized: null,
     epsEffective: null,
     epsSource: 'unavailable',
@@ -2621,7 +2722,21 @@ export function scoreQuarterlyReportUniverse(
         : km.marginOfSafetyPct;
 
     // 6 Expert Signals
-    const coreQuality = computeCoreQualitySignal(row);
+    const preRec = records?.[0];
+    const preShareCapRaw = metricVal(preRec, 'shareCapital');
+    const preSharesRaw = metricVal(preRec, 'outstandingShares');
+    const prePaidUpCr =
+      preShareCapRaw !== null && preShareCapRaw > 0
+        ? toCr(preShareCapRaw)
+        : preSharesRaw !== null && preSharesRaw > 0
+          ? toCr(preSharesRaw * 100)
+          : null;
+    const preReservesCr = toCr(metricVal(preRec, 'reserves'));
+    const coreQuality = computeCoreQualitySignal(row, {
+      reservesCr: preReservesCr,
+      paidUpCapitalCr: prePaidUpCr,
+      effectiveEps,
+    });
     const inflection = computeInflectionSignal(records);
     const dilution = computeDilutionSignal(row, records);
     const sectorDrivers = computeSectorDrivers(row.sectorGroup, records);
@@ -3219,6 +3334,7 @@ export function scoreQuarterlyReportUniverse(
       interestExpenseCr,
       eps: effectiveEps,
       epsTtm: ttmSig.epsTtm,
+      epsRawQuarter: ttmSig.epsRawQuarter,
       epsAnnualized: ttmSig.epsAnnualized,
       epsSource: ttmSig.epsSource,
       epsSourceLabel: ttmSig.epsSourceLabel,
@@ -3448,7 +3564,7 @@ export function scoreQuarterlyReportUniverse(
     rows: analyzedRows,
     validationSummary: options.validationSummary ?? emptyValidationSummary(),
     caveats: [
-      `EPS & P/E rule: Q1/Q2/Q3 use NON-ANNUALIZED actual YTD EPS (${epsRawQuarterCount}/${analyzedRows.length} rows); Q4/Annual use TTM EPS (${epsTtmCoverageCount}/${analyzedRows.length} rows). Already-raw Q1–Q3 filings are never double-divided.`,
+      `EPS & P/E use 12-month basis (Reported TTM → Q4 12M → 4Q computed TTM → Annualized fallback): ${epsTtmCoverageCount}/${analyzedRows.length} rows have true TTM EPS; ${epsAnnualizedFallbackCount} single-quarter rows use Annualized EPS. Non-annualized Q1–Q3 EPS is kept separately as "EPS Raw" for transparency.`,
       'Valuation percentiles (P/E, P/B, PEG, Earnings Yield vs FD) are calculated relative to each sector peer group plus each company’s own historical filing band — zero hardcoded P/E cutoffs.',
       'Value-Trap Shield penalizes One-Off Gain gaps (Net Profit YoY far ahead of Operating Profit YoY), negative OCF on positive profit, and high paid-up capital dilution.',
       'Snapshot validation rows sync to PostgreSQL (`quarterly_report_snapshots`) and auto-backfill 3M/6M/12M forward returns as new EOD sessions arrive.',

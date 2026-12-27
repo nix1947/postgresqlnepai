@@ -215,6 +215,7 @@ export interface QuarterlyDividendCapacity {
   basis: DividendCapacityBasis;
   estDividendPct: number | null; // Conservative estimate % on Paid-Up Capital (face value Rs 100)
   distributablePoolPct: number | null; // (RE + Remaining FY NP) / Paid-Up % (no double-count)
+  rePlusNpToCapPct: number | null; // Exact raw formula: (Retained Earnings + Period Net Profit) / Paid-Up %
   retainedToCapPct: number | null; // Retained Earnings / Paid-Up %
   annualizedNpToCapPct: number | null; // Annualized Net Profit / Paid-Up %
   impliedYieldPct: number | null; // estDividendPct * (100 / LTP) if LTP known (cash-equivalent face yield)
@@ -359,6 +360,7 @@ export interface QuarterlyReportRow {
   interestExpenseCr: number | null;
   eps: number | null;
   epsTtm: number | null;
+  epsRawQuarter: number | null; // Non-annualized actual Q1/Q2/Q3 EPS (e.g. EBL Q1 = 8.70)
   epsAnnualized: number | null;
   epsSource: EpsSourceKind;
   epsSourceLabel: string;

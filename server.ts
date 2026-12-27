@@ -7266,6 +7266,92 @@ async function startServer() {
     }
   });
 
+  app.post('/api/fundamental/quarterly-reports/backfill-history', async (req, res) => {
+    try {
+      const maxCompaniesRaw = Number(req.body?.maxCompanies ?? 10);
+      const maxCompanies = Math.max(1, Math.min(25, Number.isFinite(maxCompaniesRaw) ? Math.floor(maxCompaniesRaw) : 10));
+      const maxNewsRaw = Number(req.body?.maxNewsArticles ?? req.body?.maxArticles ?? 6);
+      const maxNewsArticles = Math.max(1, Math.min(12, Number.isFinite(maxNewsRaw) ? Math.floor(maxNewsRaw) : 6));
+
+      const requestedSymbols: string[] = Array.isArray(req.body?.symbols)
+        ? req.body.symbols
+            .map((s: unknown) => (typeof s === 'string' ? s.trim().toUpperCase() : ''))
+            .filter((s: string) => isValidSymbol(s))
+        : [];
+
+      const db = getAppDb(DATA_DIR);
+      const needHistoryRows = db.query<{ symbol: string; cnt: number }>(
+        `SELECT symbol, COUNT(*) AS cnt
+         FROM fundamental_statements
+         GROUP BY symbol
+         HAVING cnt < 2
+         ORDER BY symbol ASC`
+      );
+      const missingPool = needHistoryRows.map((r) => r.symbol.toUpperCase());
+
+      // Prioritize requested symbols if provided, otherwise pull the next batch needing multi-quarter history
+      const targets = (requestedSymbols.length > 0 ? requestedSymbols : missingPool).slice(0, maxCompanies);
+      const results: Array<{
+        symbol: string;
+        recordsInLedger: number;
+        fiscalYearsInLedger: number;
+        upsertedCount: number;
+        error?: string;
+      }> = [];
+      let totalRecordsAdded = 0;
+
+      for (const symbol of targets) {
+        try {
+          const backfill = await scrapeHistoricalQuartersFromShareSansar(DATA_DIR, symbol, {
+            maxNewsArticles,
+          });
+          const ingestRes = ingestShareSansarHistoricalBackfill(fundamentalVault, backfill);
+          const upsertedCount = ingestRes.upsertedPeriods.length;
+          totalRecordsAdded += upsertedCount;
+          results.push({
+            symbol,
+            recordsInLedger: ingestRes.recordsInLedger,
+            fiscalYearsInLedger: ingestRes.fiscalYearsInLedger,
+            upsertedCount,
+          });
+        } catch (err) {
+          results.push({
+            symbol,
+            recordsInLedger: 0,
+            fiscalYearsInLedger: 0,
+            upsertedCount: 0,
+            error: err instanceof Error ? err.message : 'Backfill failed',
+          });
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+
+      if (totalRecordsAdded > 0) {
+        schedulePostgresWriteThrough(DATA_DIR, ['fundamental_ledgers', 'fundamental_statements']);
+      }
+
+      const remainingRow = db.get<{ cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM (
+           SELECT symbol FROM fundamental_statements GROUP BY symbol HAVING COUNT(*) < 2
+         )`
+      );
+
+      res.json({
+        source: 'ShareSansar',
+        processed: results.length,
+        updated: results.filter((r) => !r.error && r.upsertedCount > 0).length,
+        failed: results.filter((r) => Boolean(r.error)).length,
+        totalRecordsAdded,
+        remainingWithoutHistory: Number(remainingRow?.cnt ?? 0),
+        results,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'ShareSansar historical backfill failed',
+      });
+    }
+  });
+
   app.get('/api/floorsheet/intelligence', (req, res) => {
     try {
       const dateParam = typeof req.query.date === 'string' ? req.query.date.trim() : undefined;

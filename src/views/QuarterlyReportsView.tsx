@@ -97,6 +97,7 @@ type SortKey =
   | 'decision'
   | 'bsRiskFlag'
   | 'estDividendPct'
+  | 'rePlusNpToCapPct'
   | 'growthMomentum'
   | 'revQoq'
   | 'revYoy'
@@ -294,6 +295,8 @@ function getSortValue(r: QuarterlyReportRow, key: SortKey): string | number | nu
               : 1;
     case 'estDividendPct':
       return r.dividendCapacity.estDividendPct;
+    case 'rePlusNpToCapPct':
+      return r.dividendCapacity.rePlusNpToCapPct;
     case 'growthMomentum': {
       const m = r.periodGrowth.momentum;
       return m === 'Turnaround' ? 6 : m === 'Accelerating' ? 5 : m === 'Recovering' ? 4 : m === 'Mixed' ? 3 : m === 'Slowing' ? 2 : m === 'Contracting' ? 1 : 0;
@@ -429,6 +432,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
   const [data, setData] = useState<QuarterlyReportsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [savingSnap, setSavingSnap] = useState<boolean>(false);
+  const [backfilling, setBackfilling] = useState<boolean>(false);
   const [snapMessage, setSnapMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -629,6 +633,33 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     }
   };
 
+  const handleBackfillHistory = async (targetSymbols?: string[]) => {
+    setBackfilling(true);
+    setSnapMessage(null);
+    setError(null);
+    try {
+      const res = await fetch('/api/fundamental/quarterly-reports/backfill-history', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          targetSymbols && targetSymbols.length > 0
+            ? { symbols: targetSymbols, maxCompanies: targetSymbols.length }
+            : { maxCompanies: 10, maxArticles: 6, maxAnnouncementPages: 2 }
+        ),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || 'ShareSansar history sync failed');
+      setSnapMessage(
+        `ShareSansar History synced: ${json.updated ?? 0}/${json.processed ?? 0} companies updated (+${json.totalRecordsAdded ?? 0} periods). Remaining single-quarter companies: ${json.remainingWithoutHistory ?? 0}.`
+      );
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to sync ShareSansar history');
+    } finally {
+      setBackfilling(false);
+    }
+  };
+
   const filteredRows = useMemo(() => {
     const rows = data?.rows ?? [];
     const q = search.trim().toLowerCase();
@@ -807,7 +838,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       'Symbol', 'Company', 'Sector', 'Sector Group', 'Fiscal Year', 'Quarter', 'Period', 'Published Date',
       'LTP', 'Price Mode', 'Market Cap (Cr)', 'Paid-Up Capital (Cr)', 'Outstanding Shares', 'Cap Category', 'Cap Basis',
       'Verdict', 'Decision', 'BS Risk Flag', 'BS Risk Reasons',
-      'Est. Dividend % (Paid-Up)', 'Distributable Pool %', 'RE / Paid-Up %', 'Ann. NP / Paid-Up %', 'Est. Div Basis', 'Implied Face Yield %',
+      'Est. Dividend % (Paid-Up)', '(RE+NP)/Paid-Up %', 'Distributable Pool %', 'RE / Paid-Up %', 'Ann. NP / Paid-Up %', 'Est. Div Basis', 'Implied Face Yield %',
       'Growth Momentum', 'QoQ Basis', 'Prev Period', 'YoY Period',
       'Missing / Gate Reasons', 'Undervalued Score', 'Report Quality Score', 'Valuation Score', 'Data Coverage %',
       // P&L + Cash Flow (with standalone QoQ & YoY)
@@ -816,7 +847,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       'EBIT (Cr)', 'Depreciation (Cr)', 'Interest Expense (Cr)',
       'Net Profit (Cr)', 'Net Profit YoY %', 'Net Profit QoQ %', 'Net Profit Raw QoQ %',
       'Operating Margin %', 'Net Margin %',
-      'EPS (Active)', 'EPS TTM', 'EPS Annualized', 'EPS Basis', 'EPS TTM Period', 'EPS YoY %', 'EPS QoQ %',
+      'EPS (Active 12M)', 'EPS TTM', 'EPS Raw (Q1-Q3)', 'EPS Annualized', 'EPS Basis', 'EPS TTM Period', 'EPS YoY %', 'EPS QoQ %',
       'ROE %', 'ROE QoQ Δ (pp)', 'ROE YoY Δ (pp)', 'ROA %', 'ROIC %',
       'Reserves QoQ %', 'Reserves YoY %', 'Retained QoQ %', 'Retained YoY %', 'BVPS QoQ %',
       'NPL QoQ Δ (pp)', 'NPL YoY Δ (pp)',
@@ -853,7 +884,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           r.symbol, r.companyName, r.sector, r.sectorGroup, r.fiscalYear, r.quarter, r.periodLabel, r.publicationDate ?? '',
           r.ltp ?? '', r.isLiveLtp ? 'LIVE' : 'EOD', r.marketCapCr ?? '', r.paidUpCapitalCr ?? '', r.outstandingShares ?? '', r.capCategory, r.capBasis,
           r.verdict, r.decision, r.balanceSheetRisk.flag, r.balanceSheetRisk.riskReasons.join('; '),
-          r.dividendCapacity.estDividendPct ?? '', r.dividendCapacity.distributablePoolPct ?? '', r.dividendCapacity.retainedToCapPct ?? '', r.dividendCapacity.annualizedNpToCapPct ?? '', r.dividendCapacity.basis, r.dividendCapacity.impliedYieldPct ?? '',
+          r.dividendCapacity.estDividendPct ?? '', r.dividendCapacity.rePlusNpToCapPct ?? '', r.dividendCapacity.distributablePoolPct ?? '', r.dividendCapacity.retainedToCapPct ?? '', r.dividendCapacity.annualizedNpToCapPct ?? '', r.dividendCapacity.basis, r.dividendCapacity.impliedYieldPct ?? '',
           r.periodGrowth.momentum, r.periodGrowth.qoqBasis, r.periodGrowth.prevPeriodLabel ?? '', r.periodGrowth.yoyPeriodLabel ?? '',
           r.missingGateReasons.join('; '), r.undervaluedScore, r.reportQualityScore, r.valuationScore, r.dataCoveragePct,
           r.revenueCr ?? '', r.revenueYoyPct ?? '', r.revenueQoqPct ?? '', r.periodGrowth.revenue.rawFilingQoqPct ?? '',
@@ -861,7 +892,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           r.ebitCr ?? '', r.depreciationCr ?? '', r.interestExpenseCr ?? '',
           r.netProfitCr ?? '', r.netProfitYoyPct ?? '', r.netProfitQoqPct ?? '', r.periodGrowth.netProfit.rawFilingQoqPct ?? '',
           r.operatingMarginPct ?? '', r.netMarginPct ?? '',
-          r.eps ?? '', r.epsTtm ?? '', r.epsAnnualized ?? '', r.epsSourceLabel, r.epsTtmPeriod ?? '', r.epsYoyPct ?? '', r.epsQoqPct ?? '',
+          r.eps ?? '', r.epsTtm ?? '', r.epsRawQuarter ?? '', r.epsAnnualized ?? '', r.epsSourceLabel, r.epsTtmPeriod ?? '', r.epsYoyPct ?? '', r.epsQoqPct ?? '',
           r.roePct ?? '', r.periodGrowth.roePct.qoqDelta ?? '', r.periodGrowth.roePct.yoyDelta ?? '', r.roaPct ?? '', r.roicPct ?? '',
           r.periodGrowth.reserves.qoqPct ?? '', r.periodGrowth.reserves.yoyPct ?? '', r.periodGrowth.retainedEarnings.qoqPct ?? '', r.periodGrowth.retainedEarnings.yoyPct ?? '', r.periodGrowth.bvps.qoqPct ?? '',
           r.periodGrowth.nplPct.qoqDelta ?? '', r.periodGrowth.nplPct.yoyDelta ?? '',
@@ -991,6 +1022,16 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
             </button>
             <button
               type="button"
+              disabled={backfilling}
+              onClick={() => void handleBackfillHistory()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/50 disabled:opacity-50 text-xs font-medium text-emerald-800 dark:text-emerald-300 cursor-pointer"
+              title="Pull multi-quarter historical filings (Q1–Q4 across prior FYs) directly from ShareSansar for YoY/QoQ growth"
+            >
+              <Database className={`w-3.5 h-3.5 ${backfilling ? 'animate-pulse' : ''}`} />
+              <span>{backfilling ? 'Syncing ShareSansar…' : 'Sync ShareSansar (10)'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => onSelectFundamentalMenu('monitor')}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
             >
@@ -1025,7 +1066,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
             { label: 'Neg. Reserve', val: String(summary?.negReserveCount ?? 0), sub: 'div blocked', cls: (summary?.negReserveCount ?? 0) > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-400', box: (summary?.negReserveCount ?? 0) > 0 ? 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
             { label: 'Debt Stress', val: String(summary?.debtStressCount ?? 0), sub: 'D/E >2.5x / IntCov', cls: (summary?.debtStressCount ?? 0) > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-400', box: (summary?.debtStressCount ?? 0) > 0 ? 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
             { label: 'Falling Knives', val: String(summary?.fallingKnifeCount ?? 0), sub: 'wait for base', cls: (summary?.fallingKnifeCount ?? 0) > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-400', box: (summary?.fallingKnifeCount ?? 0) > 0 ? 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
-            { label: 'Analyzed / EPS', val: `${summary?.totalEvaluated ?? 0}`, sub: `${summary?.epsTtmCoverageCount ?? 0} Q4 TTM · ${summary?.epsRawQuarterCount ?? 0} Q1-3 Raw`, cls: 'text-slate-900 dark:text-slate-100', box: 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
+            { label: 'Analyzed / TTM', val: `${summary?.totalEvaluated ?? 0}`, sub: `${summary?.epsTtmCoverageCount ?? 0} TTM · ${summary?.epsAnnualizedFallbackCount ?? 0} Ann.`, cls: 'text-slate-900 dark:text-slate-100', box: 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
           ].map((k) => (
             <div
               key={k.label}
@@ -1496,6 +1537,10 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                     {renderSortHeader('decision', 'Decision', 'left')}
                     {renderSortHeader('ltp', 'LTP', 'right')}
                     {renderSortHeader('estDividendPct', 'Est. Div %', 'right')}
+                    {renderSortHeader('rePlusNpToCapPct', '(RE+NP)/Paid %', 'right')}
+                    {!showBalance && renderSortHeader('retainedEarningsCr', 'Retained', 'right')}
+                    {!showPnl && renderSortHeader('netProfitCr', 'Net Profit', 'right')}
+                    {renderSortHeader('paidUpCapitalCr', 'Paid-Up Cap', 'right')}
                     {renderSortHeader('bsRiskFlag', 'Reserve / Debt', 'left')}
 
                     {showOverview && (
@@ -1516,7 +1561,6 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                       </>
                     )}
                     {renderSortHeader('marketCapCr', 'Market Cap', 'right')}
-                    {renderSortHeader('paidUpCapitalCr', 'Paid-Up Cap', 'right')}
                     {renderSortHeader('periodLabel', 'Period', 'left')}
 
                     {showGrowth && (
@@ -1554,7 +1598,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                         {renderSortHeader('netProfitCr', 'Net Prof (YoY/QoQ)', 'right')}
                         {renderSortHeader('operatingMarginPct', 'Op. Margin', 'right')}
                         {renderSortHeader('netMarginPct', 'Net Margin', 'right')}
-                        {renderSortHeader('eps', 'EPS (Raw / Q4 TTM)', 'right')}
+                        {renderSortHeader('eps', 'EPS (TTM / 12M)', 'right')}
                         {renderSortHeader('roePct', 'ROE', 'right')}
                         {renderSortHeader('roaPct', 'ROA', 'right')}
                         {renderSortHeader('roicPct', 'ROIC', 'right')}
@@ -1673,6 +1717,33 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                               : '—'}
                         </div>
                       </td>
+                      <td
+                        className={`py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums font-semibold ${
+                          row.dividendCapacity.rePlusNpToCapPct === null
+                            ? 'text-slate-400 dark:text-slate-500'
+                            : row.dividendCapacity.rePlusNpToCapPct >= 15
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : row.dividendCapacity.rePlusNpToCapPct < 0
+                                ? 'text-red-700 dark:text-red-400'
+                                : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                        title="Exact formula: (Retained Earnings + Period Net Profit) / Paid-Up Capital × 100"
+                      >
+                        {fmtOpt(row.dividendCapacity.rePlusNpToCapPct, '%', 1)}
+                      </td>
+                      {!showBalance && (
+                        <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {fmtCr(row.retainedEarningsCr)}
+                        </td>
+                      )}
+                      {!showPnl && (
+                        <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {fmtCr(row.netProfitCr)}
+                        </td>
+                      )}
+                      <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                        {fmtCapCr(row.paidUpCapitalCr)}
+                      </td>
                       <td className="py-2 px-2 whitespace-nowrap text-[11px]" title={row.balanceSheetRisk.note}>
                         <div className={bsRiskTone(row.balanceSheetRisk.flag)}>
                           {row.balanceSheetRisk.flag}
@@ -1720,8 +1791,8 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums">
                             <div className="text-slate-900 dark:text-slate-100">{fmtOpt(row.pe, 'x', 1)}</div>
                             <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                              <span className={row.peTtm !== null ? 'text-emerald-700 dark:text-emerald-400' : row.epsSource === 'raw_quarter' ? 'text-blue-700 dark:text-blue-400' : 'text-amber-700 dark:text-amber-400'}>
-                                {row.peTtm !== null ? 'Q4 TTM' : row.epsSource === 'raw_quarter' ? `${row.quarter} Raw` : 'Ann.'}
+                              <span className={row.peTtm !== null ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+                                {row.peTtm !== null ? row.epsSourceLabel : 'Ann.'}
                               </span>
                               {row.sectorPePercentile !== null
                                 ? ` · ${row.sectorPePercentile.toFixed(0)}%${row.sectorPeerCount < 3 ? ' (thin)' : ''}`
@@ -1772,9 +1843,6 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                         <div className={`text-[10px] font-sans font-medium ${capCategoryTone(row.capCategory)}`}>
                           {row.capCategory}
                         </div>
-                      </td>
-                      <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                        {fmtCapCr(row.paidUpCapitalCr)}
                       </td>
                       <td className="py-2 px-2 whitespace-nowrap font-mono text-[11px] text-slate-700 dark:text-slate-300">
                         {row.fiscalYear} {row.quarter}
@@ -1876,8 +1944,9 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtOpt(row.netMarginPct, '%', 1)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums">
                             <div className="text-slate-900 dark:text-slate-100">{fmtOpt(row.eps, '', 2)}</div>
-                            <div className={`text-[10px] font-sans ${row.epsTtm !== null ? 'text-emerald-700 dark:text-emerald-400' : row.epsSource === 'raw_quarter' ? 'text-blue-700 dark:text-blue-400' : 'text-amber-700 dark:text-amber-400'}`} title={row.epsAnnualized !== null ? `Annualized Ref EPS: ${row.epsAnnualized.toFixed(2)}` : undefined}>
+                            <div className={`text-[10px] font-sans ${row.epsTtm !== null ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`} title={row.epsRawQuarter !== null ? `Non-annualized ${row.quarter} Raw EPS: ${row.epsRawQuarter.toFixed(2)}` : undefined}>
                               {row.epsSourceLabel}
+                              {row.epsRawQuarter !== null ? ` · Raw ${row.epsRawQuarter.toFixed(2)}` : ''}
                             </div>
                           </td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-800 dark:text-slate-200">{fmtOpt(row.roePct, '%', 1)}</td>
@@ -2013,7 +2082,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                 </span>
               </div>
               <div className="font-mono tabular-nums text-[11px] text-slate-700 dark:text-slate-300">
-                Pool: {fmtOpt(selected.dividendCapacity.distributablePoolPct, '%', 1)} · RE/Cap: {fmtOpt(selected.dividendCapacity.retainedToCapPct, '%', 1)} · Ann. NP/Cap: {fmtOpt(selected.dividendCapacity.annualizedNpToCapPct, '%', 1)} · Face Yield: {fmtOpt(selected.dividendCapacity.impliedYieldPct, '%', 2)}
+                (RE+NP)/Paid: <span className="font-semibold">{fmtOpt(selected.dividendCapacity.rePlusNpToCapPct, '%', 1)}</span> ({fmtCr(selected.retainedEarningsCr)} + {fmtCr(selected.netProfitCr)} ÷ {fmtCapCr(selected.paidUpCapitalCr)}) · Pool: {fmtOpt(selected.dividendCapacity.distributablePoolPct, '%', 1)} · Face Yield: {fmtOpt(selected.dividendCapacity.impliedYieldPct, '%', 2)}
               </div>
               <p className="text-[11px] text-slate-600 dark:text-slate-300">
                 {selected.dividendCapacity.note}

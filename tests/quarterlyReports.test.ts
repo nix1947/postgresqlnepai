@@ -968,12 +968,13 @@ test('Dividend capacity computes RE + remaining FY NP without double-counting an
     balanceSheetRisk: healthyRisk,
   });
   assert.equal(q2Div.basis, 're_plus_rem_np');
+  assert.equal(q2Div.rePlusNpToCapPct, 30);
   assert.equal(q2Div.distributablePoolPct, 30);
   assert.equal(q2Div.estDividendPct, 18);
   assert.equal(q2Div.impliedYieldPct, 6);
   assert.equal(q2Div.status, 'Strong (≥15%)');
 
-  // Negative reserve hard-blocks dividend estimate to 0%
+  // Negative reserve hard-blocks dividend estimate to 0%, but formula column stays visible
   const blockedDiv = computeDividendCapacitySignal({
     sectorGroup: 'Hydropower',
     quarter: 'Q2',
@@ -989,6 +990,7 @@ test('Dividend capacity computes RE + remaining FY NP without double-counting an
   });
   assert.equal(blockedDiv.status, 'Blocked');
   assert.equal(blockedDiv.estDividendPct, 0);
+  assert.equal(blockedDiv.rePlusNpToCapPct, 22);
 
   // Summary counts aggregate highDivCapacityCount and avgEstDividendPct
   const divCo = makeCompany({
@@ -1105,7 +1107,7 @@ test('computePeriodGrowthSignal computes standalone-quarter YTD-adjusted QoQ, Yo
   assert.equal(fallbackPg.qoqBasis, 'raw_filing');
 });
 
-test('computeTtmEpsSignal returns non-annualized EPS & P/E for Q1/Q2/Q3 and TTM for Q4', () => {
+test('computeTtmEpsSignal uses 12M/4Q-TTM EPS for P/E and keeps raw Q1/Q2/Q3 EPS separate', () => {
   const q1Ann = makeRecord({
     symbol: 'Q1ANN',
     fy: '2083/84',
@@ -1118,6 +1120,32 @@ test('computeTtmEpsSignal returns non-annualized EPS & P/E for Q1/Q2/Q3 and TTM 
     shareCapital: 4e8,
   });
   q1Ann.metrics.outstandingShares.value = 4_000_000;
+
+  const q1Prev = makeRecord({
+    symbol: 'Q1ANN',
+    fy: '2082/83',
+    quarter: 'Q1',
+    sortKey: 20821,
+    pubDate: '2025-11-01',
+    revenue: 9e7,
+    netProfit: 2e7, // 2 Cr prev Q1 YTD
+    eps: 20,
+    shareCapital: 4e8,
+  });
+  q1Prev.metrics.outstandingShares.value = 4_000_000;
+
+  const q4Prev = makeRecord({
+    symbol: 'Q1ANN',
+    fy: '2082/83',
+    quarter: 'Q4',
+    sortKey: 20824,
+    pubDate: '2026-08-01',
+    revenue: 4e8,
+    netProfit: 1e8, // 10 Cr prev FY -> 4Q TTM NP = 3 + 10 - 2 = 11 Cr -> EPS 27.50
+    eps: 25,
+    shareCapital: 4e8,
+  });
+  q4Prev.metrics.outstandingShares.value = 4_000_000;
 
   const q1AlreadyRaw = makeRecord({
     symbol: 'Q1RAW',
@@ -1170,41 +1198,77 @@ test('computeTtmEpsSignal returns non-annualized EPS & P/E for Q1/Q2/Q3 and TTM 
     shareCapital: 4e8,
   });
 
-  // 1) Q1 annualized -> de-annualized to 7.50 (NOT 30)
-  const r1 = computeTtmEpsSignal([q1Ann], q1Ann, 30, { epsTtm: 99, period: 'Q1 FY 2083/84' });
-  assert.equal(r1.epsSource, 'raw_quarter');
-  assert.equal(r1.epsEffective, 7.5);
-  assert.equal(r1.epsTtm, null);
-  assert.equal(r1.epsAnnualized, 30);
-  assert.equal(r1.epsSourceLabel, 'Q1 Raw');
+  // 1) Reported TTM wins first while keeping raw Q1 EPS separate
+  const rRep = computeTtmEpsSignal([q1Ann], q1Ann, 30, { epsTtm: 32.5, period: 'Q1 FY 2083/84' });
+  assert.equal(rRep.epsSource, 'reported_ttm');
+  assert.equal(rRep.epsEffective, 32.5);
+  assert.equal(rRep.epsTtm, 32.5);
+  assert.equal(rRep.epsRawQuarter, 7.5);
+  assert.equal(rRep.epsSourceLabel, 'TTM (Rep.)');
 
-  // 2) Q1 already-raw -> stays 8.55 (NOT divided by 4!)
+  // 2) Full 4Q rolling TTM from ShareSansar history (3 + 10 - 2 = 11 Cr / 0.4 Cr shares = 27.50)
+  const rTtm4q = computeTtmEpsSignal([q1Ann, q4Prev, q1Prev], q1Ann, 30, null);
+  assert.equal(rTtm4q.epsSource, 'computed_ttm');
+  assert.equal(rTtm4q.epsEffective, 27.5);
+  assert.equal(rTtm4q.epsTtm, 27.5);
+  assert.equal(rTtm4q.epsRawQuarter, 7.5);
+  assert.equal(rTtm4q.epsAnnualized, 30);
+  assert.equal(rTtm4q.epsSourceLabel, '4Q TTM');
+
+  // 3) Single Q1 annualized falls back to 12M annualized for P/E (NOT raw 7.5 -> 4x P/E)
+  const r1Fallback = computeTtmEpsSignal([q1Ann], q1Ann, 30, null);
+  assert.equal(r1Fallback.epsSource, 'annualized_fallback');
+  assert.equal(r1Fallback.epsEffective, 30);
+  assert.equal(r1Fallback.epsTtm, null);
+  assert.equal(r1Fallback.epsRawQuarter, 7.5);
+  assert.equal(r1Fallback.epsAnnualized, 30);
+  assert.equal(r1Fallback.epsSourceLabel, 'Ann. (1Q)');
+
+  // 4) Q1 already-raw keeps epsRawQuarter = 8.55 (NOT divided by 4!) and annualizes for 12M fallback
   const r1Raw = computeTtmEpsSignal([q1AlreadyRaw], q1AlreadyRaw, 8.55, null);
-  assert.equal(r1Raw.epsSource, 'raw_quarter');
-  assert.equal(r1Raw.epsEffective, 8.55);
+  assert.equal(r1Raw.epsSource, 'annualized_fallback');
+  assert.equal(r1Raw.epsRawQuarter, 8.55);
+  assert.equal(r1Raw.epsAnnualized, 34.2);
+  assert.equal(r1Raw.epsEffective, 34.2);
   assert.equal(r1Raw.epsTtm, null);
 
-  // 3) Q2 & Q3 annualized -> de-annualized to YTD actual
-  assert.equal(computeTtmEpsSignal([q2Ann], q2Ann, 20, null).epsEffective, 10);
-  assert.equal(computeTtmEpsSignal([q3Ann], q3Ann, 20, null).epsEffective, 15);
+  // 5) Q2 & Q3 annualized keep YTD raw separately and 12M annualized as active fallback
+  const r2 = computeTtmEpsSignal([q2Ann], q2Ann, 20, null);
+  assert.equal(r2.epsRawQuarter, 10);
+  assert.equal(r2.epsEffective, 20);
+  const r3 = computeTtmEpsSignal([q3Ann], q3Ann, 20, null);
+  assert.equal(r3.epsRawQuarter, 15);
+  assert.equal(r3.epsEffective, 20);
 
-  // 4) Q4 uses TTM (reported TTM preferred, else Q4 12M filing)
-  const r4Rep = computeTtmEpsSignal([q4], q4, 25, { epsTtm: 28.5, period: 'Q4 FY 2082/83' });
-  assert.equal(r4Rep.epsSource, 'reported_ttm');
-  assert.equal(r4Rep.epsTtm, 28.5);
-  assert.equal(r4Rep.epsEffective, 28.5);
+  // 6) Q4 uses 12M filing as TTM
   const r4Fy = computeTtmEpsSignal([q4], q4, 25, null);
   assert.equal(r4Fy.epsSource, 'annual_filing');
   assert.equal(r4Fy.epsTtm, 25);
+  assert.equal(r4Fy.epsRawQuarter, null);
   assert.equal(r4Fy.epsSourceLabel, 'Q4 TTM (12M)');
 
-  // 5) Scoring computes P/E from non-annualized EPS on Q1 and from TTM EPS on Q4
-  const c1 = makeCompany({
+  // 7) Scoring uses 4Q TTM P/E when history exists, annualized fallback on single Q1, and Q4 12M on Q4
+  const cTtm = makeCompany({
     symbol: 'Q1ANN',
     sectorGroup: 'Hydropower',
     quarter: 'Q1',
+    ltp: 275,
+    pe: 9.17,
+    pb: 1.5,
+    intrinsicValue: 350,
+    revenueYoyPct: 10,
+    opProfitYoyPct: 10,
+    netProfitYoyPct: 10,
+    epsYoyPct: 10,
+    roePct: 12,
+  });
+  cTtm.keyMetrics.eps = 30;
+  const cSingle = makeCompany({
+    symbol: 'Q2ANN',
+    sectorGroup: 'Hydropower',
+    quarter: 'Q2',
     ltp: 150,
-    pe: 5, // old annualized 150/30
+    pe: 7.5,
     pb: 1.5,
     intrinsicValue: 200,
     revenueYoyPct: 10,
@@ -1213,7 +1277,7 @@ test('computeTtmEpsSignal returns non-annualized EPS & P/E for Q1/Q2/Q3 and TTM 
     epsYoyPct: 10,
     roePct: 12,
   });
-  c1.keyMetrics.eps = 30;
+  cSingle.keyMetrics.eps = 20;
   const c4 = makeCompany({
     symbol: 'Q4CO',
     sectorGroup: 'Hydropower',
@@ -1230,25 +1294,90 @@ test('computeTtmEpsSignal returns non-annualized EPS & P/E for Q1/Q2/Q3 and TTM 
   });
   c4.keyMetrics.eps = 25;
 
-  const digest = scoreQuarterlyReportUniverse([c1, c4], {
+  const digest = scoreQuarterlyReportUniverse([cTtm, cSingle, c4], {
     asOfDate: '2026-12-25',
     sessionMode: 'EOD',
     historyBySymbol: new Map([
-      ['Q1ANN', [q1Ann]],
+      ['Q1ANN', [q1Ann, q4Prev, q1Prev]],
+      ['Q2ANN', [q2Ann]],
       ['Q4CO', [q4]],
     ]),
   });
-  const rowQ1 = digest.rows.find((r) => r.symbol === 'Q1ANN')!;
+  const rowTtm = digest.rows.find((r) => r.symbol === 'Q1ANN')!;
+  const rowSingle = digest.rows.find((r) => r.symbol === 'Q2ANN')!;
   const rowQ4 = digest.rows.find((r) => r.symbol === 'Q4CO')!;
-  assert.equal(rowQ1.eps, 7.5);
-  assert.equal(rowQ1.pe, 20); // 150 / 7.5 (non-annualized!)
-  assert.equal(rowQ1.peTtm, null);
+  assert.equal(rowTtm.eps, 27.5);
+  assert.equal(rowTtm.epsRawQuarter, 7.5);
+  assert.equal(rowTtm.pe, 10); // 275 / 27.5 (4Q TTM!)
+  assert.equal(rowTtm.peTtm, 10);
+  assert.equal(rowSingle.eps, 20);
+  assert.equal(rowSingle.epsRawQuarter, 10);
+  assert.equal(rowSingle.pe, 7.5); // 150 / 20 (12M annualized fallback, NOT 150/10!)
+  assert.equal(rowSingle.peTtm, null);
   assert.equal(rowQ4.eps, 25);
   assert.equal(rowQ4.epsTtm, 25);
   assert.equal(rowQ4.pe, 10);
   assert.equal(rowQ4.peTtm, 10);
-  assert.equal(digest.summary.epsTtmCoverageCount, 1);
-  assert.equal(digest.summary.epsRawQuarterCount, 1);
+  assert.equal(digest.summary.epsTtmCoverageCount, 2);
+  assert.equal(digest.summary.epsAnnualizedFallbackCount, 1);
+});
+
+test('Data Anomaly Shield blocks CIT scale anomaly, ADBL NP/EPS sign mismatch, and ENL Rev=0 profit', () => {
+  const adbl = makeCompany({
+    symbol: 'ADBL_T',
+    sectorGroup: 'Banking',
+    quarter: 'Q1',
+    ltp: 320,
+    pe: 15,
+    pb: 1.4,
+    intrinsicValue: 400,
+    revenueYoyPct: 5,
+    opProfitYoyPct: 5,
+    netProfitYoyPct: 5,
+    epsYoyPct: 5,
+    roePct: -0.5,
+    netProfitCr: 10.92,
+  });
+  adbl.keyMetrics.eps = -1.51;
+  assert.equal(computeCoreQualitySignal(adbl).flag, 'Data Anomaly');
+
+  const enl = makeCompany({
+    symbol: 'ENL_T',
+    sectorGroup: 'Other',
+    quarter: 'Q1',
+    ltp: 200,
+    pe: 15,
+    pb: 1.5,
+    intrinsicValue: 250,
+    revenueYoyPct: 0,
+    opProfitYoyPct: 0,
+    netProfitYoyPct: 0,
+    epsYoyPct: 0,
+    roePct: 5,
+    netProfitCr: 1.21,
+  });
+  enl.keyMetrics.revenueCr = 0;
+  enl.keyMetrics.eps = 2.19;
+  assert.equal(computeCoreQualitySignal(enl).flag, 'Data Anomaly');
+
+  const cit = makeCompany({
+    symbol: 'CIT_T',
+    sectorGroup: 'Other',
+    quarter: 'Q1',
+    ltp: 1700,
+    pe: 15,
+    pb: 0.31,
+    intrinsicValue: 2800,
+    revenueYoyPct: 0,
+    opProfitYoyPct: 0,
+    netProfitYoyPct: 0,
+    epsYoyPct: 0,
+    roePct: 2,
+    netProfitCr: 0.32,
+  });
+  cit.keyMetrics.revenueCr = null;
+  cit.keyMetrics.bvps = 5441.19;
+  assert.equal(computeCoreQualitySignal(cit, { reservesCr: 363, paidUpCapitalCr: 6.8 }).flag, 'Data Anomaly');
 });
 
 
