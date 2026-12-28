@@ -212,7 +212,7 @@ export const SYNC_TABLE_SPECS: SyncTableSpec[] = [
   {
     tableName: 'fundamental_statements',
     conflictCols: ['id'],
-    incrementalColumn: 'collection_date',
+    incrementalColumn: 'updated_at',
     sampleKeyCol: 'id',
     sampleValueCols: ['eps', 'net_profit', 'roe_pct'],
     columns: cols([
@@ -223,7 +223,14 @@ export const SYNC_TABLE_SPECS: SyncTableSpec[] = [
       ['revenue', 'float'], ['operating_profit', 'float'], ['roe_pct', 'float'],
       ['roa_pct', 'float'], ['bvps', 'float'], ['net_worth', 'float'],
       ['total_assets', 'float'], ['debt_to_equity', 'float'], ['npl_pct', 'float'],
-      ['car_pct', 'float'], ['payload_json', 'text'],
+      ['car_pct', 'float'],
+      ['share_capital', 'float'], ['reserves', 'float'], ['retained_earnings', 'float'],
+      ['outstanding_shares', 'float'], ['total_liabilities', 'float'], ['total_debt', 'float'],
+      ['cash_and_equivalents', 'float'], ['operating_cash_flow', 'float'], ['free_cash_flow', 'float'],
+      ['deposits', 'float'], ['loans', 'float'], ['cd_ratio_pct', 'float'],
+      ['eps_raw_quarter', 'float'], ['eps_ttm', 'float'], ['re_to_paid_up_pct', 'float'],
+      ['updated_at', 'text'],
+      ['payload_json', 'text'],
     ]),
   },
   {
@@ -1024,6 +1031,10 @@ export const SYNC_TABLE_SPECS: SyncTableSpec[] = [
       ['fcf_yield_pct', 'float'], ['net_debt_cr', 'float'], ['price_to_ebitda', 'float'],
       ['buy_zone_status', 'text'], ['buy_zone_low', 'float'], ['buy_zone_high', 'float'],
       ['drawdown_52w_pct', 'float'],
+      ['retained_earnings_cr', 'float'], ['net_profit_cr', 'float'], ['reserves_cr', 'float'],
+      ['re_to_paid_up_pct', 'float'], ['re_plus_rem_np_pct', 'float'], ['est_dividend_pct', 'float'],
+      ['eps_active', 'float'], ['eps_ttm', 'float'], ['eps_raw_quarter', 'float'],
+      ['eps_source', 'text'], ['pe_ttm', 'float'],
       ['created_at', 'text'],
     ]),
   },
@@ -1090,9 +1101,42 @@ async function ensureQuarterlyAndSniperPgSchema(pg: PgQueryable, tableName: stri
       'buy_zone_low DOUBLE PRECISION',
       'buy_zone_high DOUBLE PRECISION',
       'drawdown_52w_pct DOUBLE PRECISION',
+      'retained_earnings_cr DOUBLE PRECISION',
+      'net_profit_cr DOUBLE PRECISION',
+      'reserves_cr DOUBLE PRECISION',
+      're_to_paid_up_pct DOUBLE PRECISION',
+      're_plus_rem_np_pct DOUBLE PRECISION',
+      'est_dividend_pct DOUBLE PRECISION',
+      'eps_active DOUBLE PRECISION',
+      'eps_ttm DOUBLE PRECISION',
+      'eps_raw_quarter DOUBLE PRECISION',
+      'eps_source TEXT',
+      'pe_ttm DOUBLE PRECISION',
     ];
     for (const def of extraCols) {
       await pg.query(`ALTER TABLE quarterly_report_snapshots ADD COLUMN IF NOT EXISTS ${def}`);
+    }
+  } else if (tableName === 'fundamental_statements') {
+    const stmtExtraCols = [
+      'share_capital DOUBLE PRECISION',
+      'reserves DOUBLE PRECISION',
+      'retained_earnings DOUBLE PRECISION',
+      'outstanding_shares DOUBLE PRECISION',
+      'total_liabilities DOUBLE PRECISION',
+      'total_debt DOUBLE PRECISION',
+      'cash_and_equivalents DOUBLE PRECISION',
+      'operating_cash_flow DOUBLE PRECISION',
+      'free_cash_flow DOUBLE PRECISION',
+      'deposits DOUBLE PRECISION',
+      'loans DOUBLE PRECISION',
+      'cd_ratio_pct DOUBLE PRECISION',
+      'eps_raw_quarter DOUBLE PRECISION',
+      'eps_ttm DOUBLE PRECISION',
+      're_to_paid_up_pct DOUBLE PRECISION',
+      'updated_at TEXT',
+    ];
+    for (const def of stmtExtraCols) {
+      await pg.query(`ALTER TABLE fundamental_statements ADD COLUMN IF NOT EXISTS ${def}`);
     }
   } else if (tableName === 'undervalued_sniper_watchlist') {
     await pg.query(`
@@ -1311,7 +1355,11 @@ export async function runSqliteToPostgresSync(opts: SyncRunOptions): Promise<Syn
   for (const spec of targetSpecs) {
     const table = spec.tableName;
     try {
-      if (table === 'quarterly_report_snapshots' || table === 'undervalued_sniper_watchlist') {
+      if (
+        table === 'quarterly_report_snapshots' ||
+        table === 'fundamental_statements' ||
+        table === 'undervalued_sniper_watchlist'
+      ) {
         await ensureQuarterlyAndSniperPgSchema(opts.pg, table);
       }
       const sqliteCountRow = opts.sqliteDb.get<{ cnt: number }>(`SELECT COUNT(*) AS cnt FROM "${table}"`);

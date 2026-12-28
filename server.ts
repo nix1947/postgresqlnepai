@@ -36,6 +36,7 @@ import {
 } from './server/db/retryWorkerService.ts';
 import { runSqliteToPostgresSync } from './server/db/postgresSyncService.ts';
 import { ConsolidatedDataRepository } from './server/db/repositories/consolidatedDataRepository.ts';
+import { FundamentalsRepository } from './server/db/repositories/fundamentalsRepository.ts';
 import { collectAndIndexAnnualReportsForSymbol } from './server/fundamental/annualReportCollector.ts';
 import { collectMacroAndRegulatoryIndicators } from './server/macro/macroCollectorService.ts';
 import { isValidDateStr, MarketStore } from './server/marketStore.ts';
@@ -7348,6 +7349,44 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'ShareSansar historical backfill failed',
+      });
+    }
+  });
+
+  app.get('/api/fundamental/normalized-metrics', (req, res) => {
+    try {
+      const symbol = typeof req.query.symbol === 'string' && req.query.symbol.trim()
+        ? req.query.symbol.trim().toUpperCase()
+        : undefined;
+      if (symbol && !/^[A-Z0-9]{2,12}$/.test(symbol)) {
+        res.status(400).json({ error: 'Invalid symbol parameter' });
+        return;
+      }
+      const fiscalYear = typeof req.query.fiscalYear === 'string' && req.query.fiscalYear.trim()
+        ? req.query.fiscalYear.trim()
+        : undefined;
+      const quarter = typeof req.query.quarter === 'string' && req.query.quarter.trim()
+        ? req.query.quarter.trim()
+        : undefined;
+      const minRePctRaw = typeof req.query.minRePct === 'string' ? Number(req.query.minRePct) : NaN;
+      const minRePct = Number.isFinite(minRePctRaw) ? minRePctRaw : undefined;
+      const latestOnly = req.query.latestOnly === 'true' || req.query.latestOnly === '1';
+      const limitRaw = typeof req.query.limit === 'string' ? Number(req.query.limit) : 100;
+      const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.floor(limitRaw))) : 100;
+
+      const repo = new FundamentalsRepository(getAppDb(DATA_DIR));
+      const rows = repo.listNormalizedQuarterlyMetrics({
+        symbol,
+        fiscalYear,
+        quarter,
+        minRePct,
+        latestOnly,
+        limit,
+      });
+      res.json({ count: rows.length, rows });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to query normalized quarterly metrics',
       });
     }
   });

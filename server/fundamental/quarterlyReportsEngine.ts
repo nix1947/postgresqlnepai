@@ -3743,8 +3743,11 @@ export function saveQuarterlyReportSnapshots(
            ebitda_cr, interest_coverage, reserve_to_capital_ratio,
            fcf_yield_pct, net_debt_cr, price_to_ebitda,
            buy_zone_status, buy_zone_low, buy_zone_high, drawdown_52w_pct,
+           retained_earnings_cr, net_profit_cr, reserves_cr,
+           re_to_paid_up_pct, re_plus_rem_np_pct, est_dividend_pct,
+           eps_active, eps_ttm, eps_raw_quarter, eps_source, pe_ttm,
            created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(snapshot_date, symbol) DO UPDATE SET
            period_label = excluded.period_label,
            quarter = excluded.quarter,
@@ -3779,7 +3782,18 @@ export function saveQuarterlyReportSnapshots(
            buy_zone_status = excluded.buy_zone_status,
            buy_zone_low = excluded.buy_zone_low,
            buy_zone_high = excluded.buy_zone_high,
-           drawdown_52w_pct = excluded.drawdown_52w_pct`,
+           drawdown_52w_pct = excluded.drawdown_52w_pct,
+           retained_earnings_cr = excluded.retained_earnings_cr,
+           net_profit_cr = excluded.net_profit_cr,
+           reserves_cr = excluded.reserves_cr,
+           re_to_paid_up_pct = excluded.re_to_paid_up_pct,
+           re_plus_rem_np_pct = excluded.re_plus_rem_np_pct,
+           est_dividend_pct = excluded.est_dividend_pct,
+           eps_active = excluded.eps_active,
+           eps_ttm = excluded.eps_ttm,
+           eps_raw_quarter = excluded.eps_raw_quarter,
+           eps_source = excluded.eps_source,
+           pe_ttm = excluded.pe_ttm`,
         [
           snapshotDate,
           r.symbol.toUpperCase(),
@@ -3819,6 +3833,17 @@ export function saveQuarterlyReportSnapshots(
           r.buyZone.buyZoneLow,
           r.buyZone.buyZoneHigh,
           r.buyZone.drawdown52wPct,
+          r.retainedEarningsCr,
+          r.netProfitCr,
+          r.reservesCr,
+          r.dividendCapacity.retainedToCapPct,
+          r.dividendCapacity.rePlusRemNpToCapPct,
+          r.dividendCapacity.estDividendPct,
+          r.eps,
+          r.epsTtm,
+          r.epsRawQuarter,
+          r.epsSource,
+          r.peTtm,
           nowIso,
         ]
       );

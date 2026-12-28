@@ -603,13 +603,30 @@ export function normalizeShareSansarSnapshot(
               parsedPeriod.periodLabel
             );
           }
-        } else if (pLower.includes("total shareholder's equity") || pLower === 'total equity' || pLower === 'net worth') {
-          metrics.netWorth = reported(val * mult, 'NPR', parsedPeriod.periodLabel, 'ShareSansar');
+        } else if (
+          pLower.includes("total shareholder's equity") ||
+          pLower === 'total equity' ||
+          pLower === 'net worth' ||
+          pLower.includes('total equity attributable to equity shareholders')
+        ) {
+          if (!pLower.includes('liabilit')) {
+            metrics.netWorth = reported(val * mult, 'NPR', parsedPeriod.periodLabel, 'ShareSansar');
+          }
         } else if (pLower === 'total assets' || pLower === 'application of fund/assets') {
           metrics.totalAssets = reported(val * mult, 'NPR', parsedPeriod.periodLabel, 'ShareSansar');
         } else if (pLower === 'total liabilities') {
           metrics.totalLiabilities = reported(val * mult, 'NPR', parsedPeriod.periodLabel, 'ShareSansar');
-        } else if (pLower === 'share capital' || pLower === 'paid up capital') {
+        } else if (
+          (pLower === 'share capital' ||
+            pLower === 'paid up capital' ||
+            pLower === 'paid-up capital' ||
+            pLower === 'equity share capital' ||
+            pLower === 'paid up share capital' ||
+            pLower === 'paid-up share capital' ||
+            pLower === 'paid-up capital/share capital' ||
+            pLower === 'ordinary share capital') &&
+          !pLower.includes('advance')
+        ) {
           metrics.shareCapital = reported(val * mult, 'NPR', parsedPeriod.periodLabel, 'ShareSansar');
         } else if (
           pLower === 'reserves' ||
@@ -644,11 +661,20 @@ export function normalizeShareSansarSnapshot(
         } else if (pLower === 'current liabilities' || pLower === 'total current liabilities') {
           metrics.currentLiabilities = reported(val * mult, 'NPR', parsedPeriod.periodLabel, 'ShareSansar');
         } else if (
-          pLower === 'profit for the period' ||
-          pLower === 'net profit' ||
-          pLower === 'profit/(loss) for the period' ||
-          pLower.includes('net profit/(loss) for the year') ||
-          pLower.includes('net profit/ (loss) for the year')
+          (pLower === 'profit for the period' ||
+            pLower === 'profit for the year' ||
+            pLower === 'net profit' ||
+            pLower === 'net profit for the period' ||
+            pLower === 'net profit for the year' ||
+            pLower === 'net profit after tax' ||
+            pLower === 'profit/(loss) for the period' ||
+            pLower === 'net profit/(loss) for the period' ||
+            pLower === 'profit/(loss) for the year' ||
+            pLower.includes('net profit/(loss) for the year') ||
+            pLower.includes('net profit/ (loss) for the year')) &&
+          !pLower.includes('before') &&
+          !pLower.includes('margin') &&
+          !pLower.includes('non-controlling')
         ) {
           metrics.netProfit = reported(val * mult, 'NPR', parsedPeriod.periodLabel, 'ShareSansar');
         } else if (

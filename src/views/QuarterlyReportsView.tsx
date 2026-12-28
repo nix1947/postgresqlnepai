@@ -142,6 +142,12 @@ type SignalFilter =
   | 'IN_BUY_ZONE'
   | 'NEAR_ZONE'
   | 'HIGH_DIV'
+  | 'LOW_PE_HIGH_DIV'
+  | 'LOW_PE_15'
+  | 'HIGH_RE_PAID'
+  | 'LOW_PE_HIGH_RE'
+  | 'HIGH_DIV_LOW_PB'
+  | 'LOW_PE_GROWTH'
   | 'SNIPER_WATCH'
   | 'RISK_ONLY'
   | 'DEBT_RESERVE_RISK'
@@ -165,6 +171,12 @@ const SIGNAL_FILTER_HELP: Record<SignalFilter, { tone: 'neutral' | 'buy' | 'risk
   IN_BUY_ZONE: { tone: 'buy', text: 'In Buy Zone: Price target buy band bhitra cha (trap & hard-risk stocks auto-blocked).' },
   NEAR_ZONE: { tone: 'info', text: 'Near Zone (≤8%): Buy zone bhanda 8% samma mathi — watchlist ma rakhna thik.' },
   HIGH_DIV: { tone: 'buy', text: 'Est. Dividend ≥10%: Retained earnings + baki FY net profit / Paid-Up Capital ko aadhar ma ≥10% estimated dividend capacity (neg. reserve blocked).' },
+  LOW_PE_HIGH_DIV: { tone: 'buy', text: 'Lowest P/E + High Div: P/E 0–20x bhitra ra Est. Div ≥10% (wa RE/Paid ≥10%) bhayeka clean stocks — sasto P/E mathi sort garieko.' },
+  LOW_PE_15: { tone: 'buy', text: 'Lowest P/E (≤15x): Positive P/E ≤15x ra no Data Anomaly / Negative Reserve / Severe Risk — sabai bhanda sasto P/E mathi.' },
+  HIGH_RE_PAID: { tone: 'buy', text: 'High RE / Paid (≥15%): Actual NFRS Retained Earnings ÷ Paid-Up Capital ≥15% (zero NP double-count) — highest mathi.' },
+  LOW_PE_HIGH_RE: { tone: 'buy', text: 'Low P/E + RE ≥10%: Sasto P/E (≤20x) ra majbut Retained Earnings buffer (≥10% of Paid-Up) bhayeka stocks.' },
+  HIGH_DIV_LOW_PB: { tone: 'buy', text: 'High Div + Low P/B: Est. Div ≥10% ra P/B ≤2.5x — value + dividend combo.' },
+  LOW_PE_GROWTH: { tone: 'buy', text: 'Low P/E + Profit↑: P/E ≤20x ra Net Profit YoY positive — cheap growth setups.' },
   SNIPER_WATCH: { tone: 'info', text: 'My Watchlist: Tapai le Crosshair click garera PostgreSQL ma save gareka target stocks.' },
   RISK_ONLY: { tone: 'risk', text: 'RISK — Avoid / Red Flags: Negative reserve, accumulated loss, high debt, weak interest coverage, one-off gain, cash-flow alert, or data anomaly!' },
   DEBT_RESERVE_RISK: { tone: 'risk', text: 'RISK — Neg. Reserve / High Debt: Reserves negative, equity eroded, D/E > 2.5x, or Int. Cov < 1.2x (e.g., UPPER-style solvency risk) — Buy bata block.' },
@@ -451,6 +463,9 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
   // Numeric filters
   const [minScore, setMinScore] = useState<string>('');
   const [maxPe, setMaxPe] = useState<string>('');
+  const [maxPb, setMaxPb] = useState<string>('');
+  const [minDiv, setMinDiv] = useState<string>('');
+  const [minRePaid, setMinRePaid] = useState<string>('');
   const [minMos, setMinMos] = useState<string>('');
   const [minNpYoy, setMinNpYoy] = useState<string>('');
   const [minRoe, setMinRoe] = useState<string>('');
@@ -582,6 +597,21 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     }
   };
 
+  const applySignalPreset = (id: SignalFilter) => {
+    const next: SignalFilter = signalFilter === id && id !== 'ALL' ? 'ALL' : id;
+    setSignalFilter(next);
+    if (next === 'LOW_PE_HIGH_DIV' || next === 'LOW_PE_15' || next === 'LOW_PE_HIGH_RE' || next === 'LOW_PE_GROWTH') {
+      setSortKey('pe');
+      setSortDir('asc');
+    } else if (next === 'HIGH_RE_PAID') {
+      setSortKey('retainedToCapPct');
+      setSortDir('desc');
+    } else if (next === 'HIGH_DIV' || next === 'HIGH_DIV_LOW_PB') {
+      setSortKey('estDividendPct');
+      setSortDir('desc');
+    }
+  };
+
   const resetFilters = () => {
     setFyFilter('ALL');
     setQuarterFilter('ALL');
@@ -592,6 +622,9 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     setSearch('');
     setMinScore('');
     setMaxPe('');
+    setMaxPb('');
+    setMinDiv('');
+    setMinRePaid('');
     setMinMos('');
     setMinNpYoy('');
     setMinRoe('');
@@ -609,6 +642,9 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     search.trim() !== '' ||
     minScore !== '' ||
     maxPe !== '' ||
+    maxPb !== '' ||
+    minDiv !== '' ||
+    minRePaid !== '' ||
     minMos !== '' ||
     minNpYoy !== '' ||
     minRoe !== '';
@@ -668,6 +704,9 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     const q = search.trim().toLowerCase();
     const minScoreNum = minScore.trim() !== '' ? Number(minScore) : null;
     const maxPeNum = maxPe.trim() !== '' ? Number(maxPe) : null;
+    const maxPbNum = maxPb.trim() !== '' ? Number(maxPb) : null;
+    const minDivNum = minDiv.trim() !== '' ? Number(minDiv) : null;
+    const minRePaidNum = minRePaid.trim() !== '' ? Number(minRePaid) : null;
     const minMosNum = minMos.trim() !== '' ? Number(minMos) : null;
     const minNpYoyNum = minNpYoy.trim() !== '' ? Number(minNpYoy) : null;
     const minRoeNum = minRoe.trim() !== '' ? Number(minRoe) : null;
@@ -681,6 +720,59 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       if (signalFilter === 'IN_BUY_ZONE' && r.buyZone.status !== 'In Buy Zone') return false;
       if (signalFilter === 'NEAR_ZONE' && r.buyZone.status !== 'Near Buy Zone' && r.buyZone.status !== 'In Buy Zone') return false;
       if (signalFilter === 'HIGH_DIV' && (r.dividendCapacity.estDividendPct === null || r.dividendCapacity.estDividendPct < 10)) return false;
+      if (
+        signalFilter === 'LOW_PE_HIGH_DIV' &&
+        (r.pe === null ||
+          r.pe <= 0 ||
+          r.pe > 20 ||
+          r.coreQuality.flag === 'Data Anomaly' ||
+          r.balanceSheetRisk.isHardRisk ||
+          ((r.dividendCapacity.estDividendPct ?? -1) < 10 && (r.dividendCapacity.retainedToCapPct ?? -1) < 10))
+      ) {
+        return false;
+      }
+      if (
+        signalFilter === 'LOW_PE_15' &&
+        (r.pe === null || r.pe <= 0 || r.pe > 15 || r.coreQuality.flag === 'Data Anomaly' || r.balanceSheetRisk.isHardRisk)
+      ) {
+        return false;
+      }
+      if (signalFilter === 'HIGH_RE_PAID' && (r.dividendCapacity.retainedToCapPct === null || r.dividendCapacity.retainedToCapPct < 15)) {
+        return false;
+      }
+      if (
+        signalFilter === 'LOW_PE_HIGH_RE' &&
+        (r.pe === null ||
+          r.pe <= 0 ||
+          r.pe > 20 ||
+          r.coreQuality.flag === 'Data Anomaly' ||
+          r.dividendCapacity.retainedToCapPct === null ||
+          r.dividendCapacity.retainedToCapPct < 10)
+      ) {
+        return false;
+      }
+      if (
+        signalFilter === 'HIGH_DIV_LOW_PB' &&
+        (r.pb === null ||
+          r.pb <= 0 ||
+          r.pb > 2.5 ||
+          r.coreQuality.flag === 'Data Anomaly' ||
+          r.dividendCapacity.estDividendPct === null ||
+          r.dividendCapacity.estDividendPct < 10)
+      ) {
+        return false;
+      }
+      if (
+        signalFilter === 'LOW_PE_GROWTH' &&
+        (r.pe === null ||
+          r.pe <= 0 ||
+          r.pe > 20 ||
+          r.coreQuality.flag === 'Data Anomaly' ||
+          r.netProfitYoyPct === null ||
+          r.netProfitYoyPct <= 0)
+      ) {
+        return false;
+      }
       if (signalFilter === 'SNIPER_WATCH' && !sniperMap.has(r.symbol.toUpperCase())) return false;
       if (signalFilter === 'RISK_ONLY' && r.decision !== 'AVOID' && !r.balanceSheetRisk.isHardRisk) return false;
       if (signalFilter === 'DEBT_RESERVE_RISK' && !r.balanceSheetRisk.isHardRisk) return false;
@@ -713,6 +805,15 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       if (minScoreNum !== null && Number.isFinite(minScoreNum) && r.undervaluedScore < minScoreNum) return false;
       if (maxPeNum !== null && Number.isFinite(maxPeNum)) {
         if (r.pe === null || r.pe <= 0 || r.pe > maxPeNum) return false;
+      }
+      if (maxPbNum !== null && Number.isFinite(maxPbNum)) {
+        if (r.pb === null || r.pb <= 0 || r.pb > maxPbNum) return false;
+      }
+      if (minDivNum !== null && Number.isFinite(minDivNum)) {
+        if (r.dividendCapacity.estDividendPct === null || r.dividendCapacity.estDividendPct < minDivNum) return false;
+      }
+      if (minRePaidNum !== null && Number.isFinite(minRePaidNum)) {
+        if (r.dividendCapacity.retainedToCapPct === null || r.dividendCapacity.retainedToCapPct < minRePaidNum) return false;
       }
       if (minMosNum !== null && Number.isFinite(minMosNum)) {
         if (r.marginOfSafetyPct === null || r.marginOfSafetyPct < minMosNum) return false;
@@ -764,6 +865,9 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     search,
     minScore,
     maxPe,
+    maxPb,
+    minDiv,
+    minRePaid,
     minMos,
     minNpYoy,
     minRoe,
@@ -1205,6 +1309,12 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                   { id: 'IN_BUY_ZONE', label: `In Buy Zone (${summary?.inBuyZoneCount ?? 0})` },
                   { id: 'NEAR_ZONE', label: `Near ≤8% (${(summary?.inBuyZoneCount ?? 0) + (summary?.nearBuyZoneCount ?? 0)})` },
                   { id: 'HIGH_DIV', label: `Est. Div ≥10% (${summary?.highDivCapacityCount ?? 0})` },
+                  { id: 'LOW_PE_HIGH_DIV', label: 'Low P/E + High Div' },
+                  { id: 'LOW_PE_15', label: 'Lowest P/E ≤15x' },
+                  { id: 'HIGH_RE_PAID', label: 'RE/Paid ≥15%' },
+                  { id: 'LOW_PE_HIGH_RE', label: 'Low P/E + RE≥10%' },
+                  { id: 'HIGH_DIV_LOW_PB', label: 'High Div + P/B≤2.5' },
+                  { id: 'LOW_PE_GROWTH', label: 'Low P/E + NP↑' },
                   { id: 'SNIPER_WATCH', label: `Watchlist (${sniperItems.length})` },
                 ] as const
               ).map((tab) => (
@@ -1212,7 +1322,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                   key={tab.id}
                   type="button"
                   title={SIGNAL_FILTER_HELP[tab.id].text}
-                  onClick={() => setSignalFilter(signalFilter === tab.id ? 'ALL' : tab.id)}
+                  onClick={() => applySignalPreset(tab.id)}
                   className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                     signalFilter === tab.id
                       ? 'bg-emerald-700 text-white'
@@ -1398,7 +1508,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
         </div>
 
         {/* Numeric Threshold Filters */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
           <label className="flex flex-col gap-0.5 text-[10px] text-slate-500 dark:text-slate-400">
             Min Score
             <input type="number" value={minScore} onChange={(e) => setMinScore(e.target.value)} placeholder="e.g. 60" className="px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
@@ -1408,11 +1518,23 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
             <input type="number" value={maxPe} onChange={(e) => setMaxPe(e.target.value)} placeholder="e.g. 20" className="px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
           </label>
           <label className="flex flex-col gap-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            Max P/B
+            <input type="number" step="0.1" value={maxPb} onChange={(e) => setMaxPb(e.target.value)} placeholder="e.g. 2.5" className="px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
+          </label>
+          <label className="flex flex-col gap-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            Min Div %
+            <input type="number" value={minDiv} onChange={(e) => setMinDiv(e.target.value)} placeholder="e.g. 10" className="px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
+          </label>
+          <label className="flex flex-col gap-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+            Min RE/Paid %
+            <input type="number" value={minRePaid} onChange={(e) => setMinRePaid(e.target.value)} placeholder="e.g. 15" className="px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
+          </label>
+          <label className="flex flex-col gap-0.5 text-[10px] text-slate-500 dark:text-slate-400">
             Min MoS %
             <input type="number" value={minMos} onChange={(e) => setMinMos(e.target.value)} placeholder="e.g. 10" className="px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
           </label>
           <label className="flex flex-col gap-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-            Min Net Profit YoY %
+            Min NP YoY %
             <input type="number" value={minNpYoy} onChange={(e) => setMinNpYoy(e.target.value)} placeholder="e.g. 15" className="px-2 py-1 text-xs font-mono rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
           </label>
           <label className="flex flex-col gap-0.5 text-[10px] text-slate-500 dark:text-slate-400">

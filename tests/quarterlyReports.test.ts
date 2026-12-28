@@ -22,6 +22,7 @@ import {
   upsertSniperWatchItem,
 } from '../server/fundamental/quarterlyReportsEngine.ts';
 import { closeAllAppDbs, getAppDb } from '../server/db/bootstrap.ts';
+import { FundamentalsRepository } from '../server/db/repositories/fundamentalsRepository.ts';
 import type { QuarterlyStatementRecord, ScreenedCompanyRow } from '../src/types/fundamental.ts';
 import type { PriceRow } from '../src/types/market.ts';
 import type { SmartBrokerSymbolGuard } from '../src/types/smartBrokerGuard.ts';
@@ -1436,4 +1437,82 @@ test('Data Anomaly Shield blocks CIT scale anomaly, ADBL NP/EPS sign mismatch, a
   assert.equal(computeCoreQualitySignal(cit, { reservesCr: 363, paidUpCapitalCr: 6.8 }).flag, 'Data Anomaly');
 });
 
+test('Migration 015 populates normalized quarterly metrics (RE/Paid-Up %, raw Q EPS, 4Q TTM EPS) cleanly', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-mig015-'));
+  try {
+    const db = getAppDb(tmpDir);
+    const q1Cur = makeRecord({
+      symbol: 'EBLT',
+      fy: '2083/84',
+      quarter: 'Q1',
+      sortKey: 20831,
+      pubDate: '2026-11-01',
+      revenue: 2e9,
+      netProfit: 1.2527e9,
+      eps: 34.78,
+      shareCapital: 1.44074e10,
+      retainedEarnings: 3.8709e9,
+    });
+    q1Cur.metrics.outstandingShares.value = 144_074_000;
+    const q4Prev = makeRecord({
+      symbol: 'EBLT',
+      fy: '2082/83',
+      quarter: 'Q4',
+      sortKey: 20824,
+      pubDate: '2026-08-01',
+      revenue: 8e9,
+      netProfit: 5.0699e9,
+      eps: 36.95,
+      shareCapital: 1.37214e10,
+      retainedEarnings: 5.5042e9,
+    });
+    q4Prev.metrics.outstandingShares.value = 137_214_000;
+    const q1Prev = makeRecord({
+      symbol: 'EBLT',
+      fy: '2082/83',
+      quarter: 'Q1',
+      sortKey: 20821,
+      pubDate: '2025-11-01',
+      revenue: 1.8e9,
+      netProfit: 1.1793e9,
+      eps: 36.44,
+      shareCapital: 1.29447e10,
+      retainedEarnings: 5.496e9,
+    });
+    q1Prev.metrics.outstandingShares.value = 129_447_000;
 
+    const repo = new FundamentalsRepository(db);
+    repo.upsertLedger({
+      symbol: 'EBLT',
+      companyName: 'Everest Bank Test',
+      sector: 'Commercial Banks',
+      sectorGroup: 'Banking',
+      updatedAt: new Date().toISOString(),
+      records: [q1Cur, q4Prev, q1Prev],
+      officialSources: [],
+    });
+
+    const rows = repo.listNormalizedQuarterlyMetrics({ symbol: 'EBLT' });
+    assert.equal(rows.length, 3);
+    const latest = rows[0]!;
+    assert.equal(latest.quarter, 'Q1');
+    assert.equal(latest.reToPaidUpPct, 26.9); // 387.09 / 1440.74 * 100 (no double-count!)
+    assert.equal(latest.epsRawQuarter, 8.7); // 34.78 / 4
+    assert.equal(latest.epsTtm, 35.7); // (125.27 + 506.99 - 117.93) / 144.074M
+    assert.equal(latest.shareCapital, 1.44074e10);
+    assert.equal(latest.retainedEarnings, 3.8709e9);
+    assert.ok(latest.updatedAt);
+
+    const latestOnly = repo.listNormalizedQuarterlyMetrics({ latestOnly: true, minRePct: 20 });
+    assert.equal(latestOnly.length, 1);
+    assert.equal(latestOnly[0]!.symbol, 'EBLT');
+
+    const snapCols = db.query<{ name: string }>('PRAGMA table_info(quarterly_report_snapshots)').map((c) => c.name);
+    for (const expected of ['retained_earnings_cr', 're_to_paid_up_pct', 're_plus_rem_np_pct', 'eps_ttm', 'eps_raw_quarter', 'pe_ttm']) {
+      assert.ok(snapCols.includes(expected), `Missing column ${expected} in quarterly_report_snapshots`);
+    }
+  } finally {
+    closeAllAppDbs();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

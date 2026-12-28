@@ -14,6 +14,8 @@ import { migration011StrategyAutoLab } from './011_strategy_auto_lab.ts';
 import { migration012EarlyCompounderSnapshots } from './012_early_compounder_snapshots.ts';
 import { migration013QuarterlyReportSnapshots } from './013_quarterly_report_snapshots.ts';
 import { migration014QuarterlySniperAndArchetypeCols } from './014_quarterly_sniper_and_archetype_cols.ts';
+import { migration015NormalizedQuarterlyMetrics } from './015_normalized_quarterly_metrics.ts';
+import { migration016BackfillCapitalAndProfitLabels } from './016_backfill_capital_and_profit_labels.ts';
 
 export const ALL_MIGRATIONS: MigrationDefinition[] = [
   migration001InitialSchema,
@@ -30,6 +32,8 @@ export const ALL_MIGRATIONS: MigrationDefinition[] = [
   migration012EarlyCompounderSnapshots,
   migration013QuarterlyReportSnapshots,
   migration014QuarterlySniperAndArchetypeCols,
+  migration015NormalizedQuarterlyMetrics,
+  migration016BackfillCapitalAndProfitLabels,
 ];
 
 export function runMigrations(db: SqliteDatabase): {

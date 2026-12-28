@@ -357,15 +357,32 @@ model FundamentalStatement {
   netWorth         Float?  @map("net_worth")
   totalAssets      Float?  @map("total_assets")
   debtToEquity     Float?  @map("debt_to_equity")
-  nplPct           Float?  @map("npl_pct")
-  carPct           Float?  @map("car_pct")
-  payloadJson      String  @map("payload_json")
+  nplPct             Float?  @map("npl_pct")
+  carPct             Float?  @map("car_pct")
+  shareCapital       Float?  @map("share_capital")
+  reserves           Float?
+  retainedEarnings   Float?  @map("retained_earnings")
+  outstandingShares  Float?  @map("outstanding_shares")
+  totalLiabilities   Float?  @map("total_liabilities")
+  totalDebt          Float?  @map("total_debt")
+  cashAndEquivalents Float?  @map("cash_and_equivalents")
+  operatingCashFlow  Float?  @map("operating_cash_flow")
+  freeCashFlow       Float?  @map("free_cash_flow")
+  deposits           Float?
+  loans              Float?
+  cdRatioPct         Float?  @map("cd_ratio_pct")
+  epsRawQuarter      Float?  @map("eps_raw_quarter")
+  epsTtm             Float?  @map("eps_ttm")
+  reToPaidUpPct      Float?  @map("re_to_paid_up_pct")
+  updatedAt          String? @map("updated_at")
+  payloadJson        String  @map("payload_json")
 
   ledger FundamentalLedger @relation(fields: [symbol], references: [symbol], onDelete: Cascade)
 
   @@unique([symbol, fiscalYear, quarter])
   @@index([symbol, sortKey(sort: Desc)])
   @@index([fiscalYear, quarter])
+  @@index([reToPaidUpPct(sort: Desc)])
   @@map("fundamental_statements")
 }
 

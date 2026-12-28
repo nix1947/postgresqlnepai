@@ -11,7 +11,49 @@ import type {
   RegulatoryKbNotice,
   SectorGroup,
 } from '../../../src/types/fundamental.ts';
+import { computeNormalizedStatementCols } from '../../fundamental/normalizedMetricsHelper.ts';
 import type { SqliteDatabase } from '../sqliteAdapter.ts';
+
+export interface NormalizedQuarterlyMetricRow {
+  id: string;
+  symbol: string;
+  fiscalYear: string;
+  quarter: string;
+  periodLabel: string;
+  sortKey: number;
+  publicationDate: string | null;
+  dataSource: string;
+  sourceUrl: string | null;
+  validationStatus: string;
+  eps: number | null;
+  epsRawQuarter: number | null;
+  epsTtm: number | null;
+  netProfit: number | null;
+  revenue: number | null;
+  operatingProfit: number | null;
+  roePct: number | null;
+  roaPct: number | null;
+  bvps: number | null;
+  netWorth: number | null;
+  totalAssets: number | null;
+  totalLiabilities: number | null;
+  shareCapital: number | null;
+  reserves: number | null;
+  retainedEarnings: number | null;
+  outstandingShares: number | null;
+  reToPaidUpPct: number | null;
+  totalDebt: number | null;
+  cashAndEquivalents: number | null;
+  operatingCashFlow: number | null;
+  freeCashFlow: number | null;
+  debtToEquity: number | null;
+  deposits: number | null;
+  loans: number | null;
+  cdRatioPct: number | null;
+  nplPct: number | null;
+  carPct: number | null;
+  updatedAt: string | null;
+}
 
 export interface StoredCompanyLedger {
   symbol: string;
@@ -193,15 +235,23 @@ export class FundamentalsRepository {
         ]
       );
 
-      for (const rec of ledger.records || []) {
+      const peerRecords = ledger.records || [];
+      const nowIso = new Date().toISOString();
+      for (const rec of peerRecords) {
         const m = rec.metrics;
+        const norm = computeNormalizedStatementCols(rec, peerRecords, nowIso);
         this.db.run(
           `INSERT INTO fundamental_statements (
             id, symbol, fiscal_year, quarter, period_label, sort_key,
             publication_date, collection_date, data_source, source_url, validation_status,
             eps, net_profit, revenue, operating_profit, roe_pct, roa_pct, bvps,
-            net_worth, total_assets, debt_to_equity, npl_pct, car_pct, payload_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            net_worth, total_assets, debt_to_equity, npl_pct, car_pct,
+            share_capital, reserves, retained_earnings, outstanding_shares,
+            total_liabilities, total_debt, cash_and_equivalents,
+            operating_cash_flow, free_cash_flow, deposits, loans, cd_ratio_pct,
+            eps_raw_quarter, eps_ttm, re_to_paid_up_pct, updated_at,
+            payload_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(symbol, fiscal_year, quarter) DO UPDATE SET
             id = excluded.id,
             period_label = excluded.period_label,
@@ -223,6 +273,22 @@ export class FundamentalsRepository {
             debt_to_equity = excluded.debt_to_equity,
             npl_pct = excluded.npl_pct,
             car_pct = excluded.car_pct,
+            share_capital = excluded.share_capital,
+            reserves = excluded.reserves,
+            retained_earnings = excluded.retained_earnings,
+            outstanding_shares = excluded.outstanding_shares,
+            total_liabilities = excluded.total_liabilities,
+            total_debt = excluded.total_debt,
+            cash_and_equivalents = excluded.cash_and_equivalents,
+            operating_cash_flow = excluded.operating_cash_flow,
+            free_cash_flow = excluded.free_cash_flow,
+            deposits = excluded.deposits,
+            loans = excluded.loans,
+            cd_ratio_pct = excluded.cd_ratio_pct,
+            eps_raw_quarter = excluded.eps_raw_quarter,
+            eps_ttm = excluded.eps_ttm,
+            re_to_paid_up_pct = excluded.re_to_paid_up_pct,
+            updated_at = excluded.updated_at,
             payload_json = excluded.payload_json`,
           [
             rec.id,
@@ -248,6 +314,22 @@ export class FundamentalsRepository {
             m?.debtToEquity?.value ?? null,
             m?.nplPct?.value ?? null,
             m?.carPct?.value ?? null,
+            norm.shareCapital,
+            norm.reserves,
+            norm.retainedEarnings,
+            norm.outstandingShares,
+            norm.totalLiabilities,
+            norm.totalDebt,
+            norm.cashAndEquivalents,
+            norm.operatingCashFlow,
+            norm.freeCashFlow,
+            norm.deposits,
+            norm.loans,
+            norm.cdRatioPct,
+            norm.epsRawQuarter,
+            norm.epsTtm,
+            norm.reToPaidUpPct,
+            norm.updatedAt,
             JSON.stringify(rec),
           ]
         );
@@ -282,15 +364,22 @@ export class FundamentalsRepository {
           ]
         );
 
-        for (const rec of ledger.records || []) {
+        const peerRecords = ledger.records || [];
+        for (const rec of peerRecords) {
           const m = rec.metrics;
+          const norm = computeNormalizedStatementCols(rec, peerRecords, now);
           this.db.run(
             `INSERT INTO fundamental_statements (
               id, symbol, fiscal_year, quarter, period_label, sort_key,
               publication_date, collection_date, data_source, source_url, validation_status,
               eps, net_profit, revenue, operating_profit, roe_pct, roa_pct, bvps,
-              net_worth, total_assets, debt_to_equity, npl_pct, car_pct, payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              net_worth, total_assets, debt_to_equity, npl_pct, car_pct,
+              share_capital, reserves, retained_earnings, outstanding_shares,
+              total_liabilities, total_debt, cash_and_equivalents,
+              operating_cash_flow, free_cash_flow, deposits, loans, cd_ratio_pct,
+              eps_raw_quarter, eps_ttm, re_to_paid_up_pct, updated_at,
+              payload_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(symbol, fiscal_year, quarter) DO UPDATE SET
               id = excluded.id,
               period_label = excluded.period_label,
@@ -312,6 +401,22 @@ export class FundamentalsRepository {
               debt_to_equity = excluded.debt_to_equity,
               npl_pct = excluded.npl_pct,
               car_pct = excluded.car_pct,
+              share_capital = excluded.share_capital,
+              reserves = excluded.reserves,
+              retained_earnings = excluded.retained_earnings,
+              outstanding_shares = excluded.outstanding_shares,
+              total_liabilities = excluded.total_liabilities,
+              total_debt = excluded.total_debt,
+              cash_and_equivalents = excluded.cash_and_equivalents,
+              operating_cash_flow = excluded.operating_cash_flow,
+              free_cash_flow = excluded.free_cash_flow,
+              deposits = excluded.deposits,
+              loans = excluded.loans,
+              cd_ratio_pct = excluded.cd_ratio_pct,
+              eps_raw_quarter = excluded.eps_raw_quarter,
+              eps_ttm = excluded.eps_ttm,
+              re_to_paid_up_pct = excluded.re_to_paid_up_pct,
+              updated_at = excluded.updated_at,
               payload_json = excluded.payload_json`,
             [
               rec.id,
@@ -337,6 +442,22 @@ export class FundamentalsRepository {
               m?.debtToEquity?.value ?? null,
               m?.nplPct?.value ?? null,
               m?.carPct?.value ?? null,
+              norm.shareCapital,
+              norm.reserves,
+              norm.retainedEarnings,
+              norm.outstandingShares,
+              norm.totalLiabilities,
+              norm.totalDebt,
+              norm.cashAndEquivalents,
+              norm.operatingCashFlow,
+              norm.freeCashFlow,
+              norm.deposits,
+              norm.loans,
+              norm.cdRatioPct,
+              norm.epsRawQuarter,
+              norm.epsTtm,
+              norm.reToPaidUpPct,
+              norm.updatedAt,
               JSON.stringify(rec),
             ]
           );
@@ -344,6 +465,106 @@ export class FundamentalsRepository {
       }
     });
     this.db.bumpMetaVersion('fundamentals');
+  }
+
+  public listNormalizedQuarterlyMetrics(opts: {
+    symbol?: string;
+    fiscalYear?: string;
+    quarter?: string;
+    minRePct?: number;
+    latestOnly?: boolean;
+    limit?: number;
+  }): NormalizedQuarterlyMetricRow[] {
+    const conds: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (opts.symbol) {
+      conds.push('fs.symbol = ?');
+      params.push(opts.symbol.trim().toUpperCase());
+    }
+    if (opts.fiscalYear) {
+      conds.push('fs.fiscal_year = ?');
+      params.push(opts.fiscalYear.trim());
+    }
+    if (opts.quarter) {
+      conds.push('fs.quarter = ?');
+      params.push(opts.quarter.trim());
+    }
+    if (opts.minRePct !== undefined && Number.isFinite(opts.minRePct)) {
+      conds.push('fs.re_to_paid_up_pct >= ?');
+      params.push(opts.minRePct);
+    }
+
+    const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+    const limit = Math.max(1, Math.min(500, Math.floor(opts.limit ?? 100)));
+    const joinLatest = opts.latestOnly
+      ? `INNER JOIN (
+           SELECT symbol, MAX(sort_key) AS max_sk
+           FROM fundamental_statements
+           GROUP BY symbol
+         ) latest ON fs.symbol = latest.symbol AND fs.sort_key = latest.max_sk`
+      : '';
+
+    const rows = this.db.query<Record<string, unknown>>(
+      `SELECT fs.id, fs.symbol, fs.fiscal_year, fs.quarter, fs.period_label, fs.sort_key,
+              fs.publication_date, fs.data_source, fs.source_url, fs.validation_status,
+              fs.eps, fs.eps_raw_quarter, fs.eps_ttm, fs.net_profit, fs.revenue, fs.operating_profit,
+              fs.roe_pct, fs.roa_pct, fs.bvps, fs.net_worth, fs.total_assets, fs.total_liabilities,
+              fs.share_capital, fs.reserves, fs.retained_earnings, fs.outstanding_shares,
+              fs.re_to_paid_up_pct, fs.total_debt, fs.cash_and_equivalents,
+              fs.operating_cash_flow, fs.free_cash_flow, fs.debt_to_equity,
+              fs.deposits, fs.loans, fs.cd_ratio_pct, fs.npl_pct, fs.car_pct, fs.updated_at
+       FROM fundamental_statements fs
+       ${joinLatest}
+       ${where}
+       ORDER BY fs.sort_key DESC, fs.re_to_paid_up_pct DESC, fs.symbol ASC
+       LIMIT ?`,
+      [...params, limit]
+    );
+
+    const numOrNull = (v: unknown): number | null =>
+      typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+    return rows.map((r) => ({
+      id: String(r.id),
+      symbol: String(r.symbol),
+      fiscalYear: String(r.fiscal_year),
+      quarter: String(r.quarter),
+      periodLabel: String(r.period_label),
+      sortKey: Number(r.sort_key),
+      publicationDate: r.publication_date ? String(r.publication_date) : null,
+      dataSource: String(r.data_source),
+      sourceUrl: r.source_url ? String(r.source_url) : null,
+      validationStatus: String(r.validation_status),
+      eps: numOrNull(r.eps),
+      epsRawQuarter: numOrNull(r.eps_raw_quarter),
+      epsTtm: numOrNull(r.eps_ttm),
+      netProfit: numOrNull(r.net_profit),
+      revenue: numOrNull(r.revenue),
+      operatingProfit: numOrNull(r.operating_profit),
+      roePct: numOrNull(r.roe_pct),
+      roaPct: numOrNull(r.roa_pct),
+      bvps: numOrNull(r.bvps),
+      netWorth: numOrNull(r.net_worth),
+      totalAssets: numOrNull(r.total_assets),
+      totalLiabilities: numOrNull(r.total_liabilities),
+      shareCapital: numOrNull(r.share_capital),
+      reserves: numOrNull(r.reserves),
+      retainedEarnings: numOrNull(r.retained_earnings),
+      outstandingShares: numOrNull(r.outstanding_shares),
+      reToPaidUpPct: numOrNull(r.re_to_paid_up_pct),
+      totalDebt: numOrNull(r.total_debt),
+      cashAndEquivalents: numOrNull(r.cash_and_equivalents),
+      operatingCashFlow: numOrNull(r.operating_cash_flow),
+      freeCashFlow: numOrNull(r.free_cash_flow),
+      debtToEquity: numOrNull(r.debt_to_equity),
+      deposits: numOrNull(r.deposits),
+      loans: numOrNull(r.loans),
+      cdRatioPct: numOrNull(r.cd_ratio_pct),
+      nplPct: numOrNull(r.npl_pct),
+      carPct: numOrNull(r.car_pct),
+      updatedAt: r.updated_at ? String(r.updated_at) : null,
+    }));
   }
 
   public getLedger(symbol: string): StoredCompanyLedger | null {
