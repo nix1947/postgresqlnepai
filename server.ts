@@ -116,6 +116,13 @@ import { evaluateScreenerUniverse } from './server/fundamental/investorScoringEn
 import { computeMasterScreener } from './server/fundamental/masterScreenerEngine.ts';
 import { MutualFundService } from './server/fundamental/mutualFundService.ts';
 import { AiAgentError, InvestingAgentsService } from './server/ai/investingAgentsService.ts';
+import {
+  checkFreeSearchAvailability,
+  getNepseChatStatus,
+  NepseChatError,
+  runNepseChatTurn,
+  verifyScriptWithWebSearch,
+} from './server/ai/nepseChatService.ts';
 import { ProPlatformService } from './server/pro/proPlatformService.ts';
 import { createProPlatformRouter } from './server/routes/proPlatformRoutes.ts';
 import {
@@ -3591,6 +3598,88 @@ async function startServer() {
       }
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to run AI agent',
+      });
+    }
+  });
+
+  app.get('/api/chat/nepse/status', async (req, res) => {
+    try {
+      const wantsProbe = req.query.probe === '1' || req.query.probe === 'true';
+      const force = req.query.force === '1' || req.query.force === 'true';
+      if (wantsProbe) {
+        await checkFreeSearchAvailability(force);
+      }
+      res.json(getNepseChatStatus());
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load chat status',
+      });
+    }
+  });
+
+  app.post('/api/chat/nepse', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        message?: string;
+        history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+        model?: string;
+        useWebSearch?: boolean;
+        activeSymbol?: string | null;
+        equityOnly?: boolean;
+        sessionMode?: string;
+      };
+      const modeRes = await resolveNepseSessionMode(req, body.sessionMode, false);
+      const result = await runNepseChatTurn(store, fundamentalVault, {
+        message: String(body.message ?? ''),
+        history: Array.isArray(body.history) ? body.history : [],
+        model: typeof body.model === 'string' ? body.model : 'gemini-helium',
+        useWebSearch: body.useWebSearch !== false,
+        activeSymbol:
+          typeof body.activeSymbol === 'string' && body.activeSymbol.trim()
+            ? body.activeSymbol.trim().toUpperCase()
+            : null,
+        equityOnly: body.equityOnly !== false,
+        sessionMode: modeRes.activeSessionMode,
+        liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
+        liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
+        dataDir: DATA_DIR,
+      });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof NepseChatError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to run NEPSE Analyst chat',
+      });
+    }
+  });
+
+  app.post('/api/chat/nepse/verify-script', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as {
+        symbol?: string;
+        equityOnly?: boolean;
+        sessionMode?: string;
+      };
+      const modeRes = await resolveNepseSessionMode(req, body.sessionMode, false);
+      const result = await verifyScriptWithWebSearch(store, fundamentalVault, {
+        symbol: String(body.symbol ?? ''),
+        equityOnly: body.equityOnly !== false,
+        sessionMode: modeRes.activeSessionMode,
+        liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
+        liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
+        dataDir: DATA_DIR,
+      });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof NepseChatError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to verify script against web search',
       });
     }
   });

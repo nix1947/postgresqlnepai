@@ -15,6 +15,7 @@ import {
   Download,
   FileBarChart2,
   FileText,
+  Globe,
   RefreshCw,
   RotateCcw,
   Scale,
@@ -2871,6 +2872,18 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
               </button>
               <button type="button" onClick={() => onInspectInAnalyzer(selected.symbol)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
                 <BarChart2 className="w-3.5 h-3.5" /><span>Chart</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('nepse-verify-symbol', { detail: { symbol: selected.symbol } })
+                  )
+                }
+                title={`Search web for ${selected.symbol} annual report, early info, AGM/dividend notices and verify/contradict against DB`}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5" /><span>Verify vs Web</span>
               </button>
             </div>
           </div>

@@ -111,6 +111,9 @@ const OnboardingResumeBar = lazyWithRetry(() =>
 const WatchlistAlertsDrawer = lazyWithRetry(() =>
   import('./components/WatchlistAlertsDrawer').then((m) => ({ default: m.WatchlistAlertsDrawer }))
 );
+const NepseAnalystChatbox = lazyWithRetry(() =>
+  import('./components/chat/NepseAnalystChatbox').then((m) => ({ default: m.NepseAnalystChatbox }))
+);
 
 import type {
   FloorSheetHubSubTab,
@@ -1792,6 +1795,14 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      <Suspense fallback={null}>
+        <NepseAnalystChatbox
+          equityOnly={equityOnly}
+          activeSymbol={activeTicker || explorerSymbol || valuationSymbol || null}
+          onInspectSymbol={inspectInTerminal}
+        />
+      </Suspense>
     </div>
   );
 }
