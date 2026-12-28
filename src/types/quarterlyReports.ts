@@ -342,6 +342,9 @@ export interface QuarterlyReportRow {
   sectorPeerCount: number;
   sectorPeerBasis: 'sector' | 'market_fallback' | 'insufficient';
   sectorPePercentile: number | null;
+  sectorAvgPe: number | null;
+  sectorMedianPe: number | null;
+  sectorPePeerCount: number;
   sectorPbPercentile: number | null;
 
   // Core quarterly report metrics

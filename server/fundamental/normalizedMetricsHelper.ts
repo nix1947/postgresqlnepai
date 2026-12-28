@@ -125,8 +125,8 @@ export function computeNormalizedStatementCols(
       const labeledAnn = hasAnnualizedEpsLabel(rec);
       if (rawFromPl !== null && Number.isFinite(rawFromPl) && Math.abs(rawFromPl) >= 0.05) {
         const ratio = reportedEps / rawFromPl;
-        const looksAnnualized = ratio > 0 && Math.abs(ratio - mult) < Math.abs(ratio - 1);
-        const looksAlreadyRaw = ratio > 0 && Math.abs(ratio - 1) <= Math.abs(ratio - mult);
+        const looksAnnualized = ratio > 0 && Math.abs(ratio - mult) / mult <= 0.25;
+        const looksAlreadyRaw = ratio > 0 && Math.abs(ratio - 1) <= 0.25;
         if (looksAnnualized) {
           epsRawQuarter = round2(reportedEps / mult);
         } else if (looksAlreadyRaw) {

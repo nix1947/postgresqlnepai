@@ -1347,8 +1347,8 @@ export function computeTtmEpsSignal(
       const labeledAnn = hasAnnualizedEpsLabel(latestRec);
       if (rawFromPl !== null && Number.isFinite(rawFromPl) && Math.abs(rawFromPl) >= 0.05) {
         const ratio = reportedRaw / rawFromPl;
-        const looksAnnualized = ratio > 0 && Math.abs(ratio - mult) < Math.abs(ratio - 1);
-        const looksAlreadyRaw = ratio > 0 && Math.abs(ratio - 1) <= Math.abs(ratio - mult);
+        const looksAnnualized = ratio > 0 && Math.abs(ratio - mult) / mult <= 0.25;
+        const looksAlreadyRaw = ratio > 0 && Math.abs(ratio - 1) <= 0.25;
         if (looksAnnualized) {
           epsRawQuarter = round2(reportedRaw / mult);
           impliedAnnEps = reportedRaw;
@@ -2763,10 +2763,21 @@ export function scoreQuarterlyReportUniverse(
 
     // Valuation score (peer-relative + MoS + own historical band)
     const pePctile = computePercentileRank(
-      activePool.map((p) => p.pe).filter((v): v is number => v !== null),
+      activePool.map((p) => p.pe).filter((v): v is number => v !== null && Number.isFinite(v) && v > 0),
       effectivePe,
       true
     );
+    const sectorPeValues = sectorPeers
+      .map((p) => p.pe)
+      .filter((v): v is number => v !== null && Number.isFinite(v) && v > 0);
+    const cleanSectorPeValues = sectorPeValues.filter((v) => v <= 150);
+    const avgPoolPe = cleanSectorPeValues.length > 0 ? cleanSectorPeValues : sectorPeValues;
+    const sectorAvgPe =
+      avgPoolPe.length > 0
+        ? round1(avgPoolPe.reduce((acc, v) => acc + v, 0) / avgPoolPe.length)
+        : null;
+    const sectorMedianPe = sectorPeValues.length > 0 ? round1(median(sectorPeValues)!) : null;
+    const sectorPePeerCount = sectorPeValues.length;
     const pbPctile = computePercentileRank(
       activePool.map((p) => p.pb).filter((v): v is number => v !== null),
       effectivePb,
@@ -3334,6 +3345,9 @@ export function scoreQuarterlyReportUniverse(
       sectorPeerCount: activePool.length,
       sectorPeerBasis: peerBasis,
       sectorPePercentile: pePctile,
+      sectorAvgPe,
+      sectorMedianPe,
+      sectorPePeerCount,
       sectorPbPercentile: pbPctile,
 
       revenueCr: revCrFinal,
