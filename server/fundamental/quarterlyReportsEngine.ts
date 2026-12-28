@@ -1766,7 +1766,7 @@ function finalizeArchetype(
   const available = checks.filter((c) => c.available);
   const met = available.filter((c) => c.passed);
   const missing = checks.filter((c) => !c.available).map((c) => c.label);
-  const reasons = met.map((c) => c.reason || c.label);
+  const reasons = Array.from(new Set(met.map((c) => c.reason || c.label)));
 
   if (available.length < minChecksRequired) {
     return {

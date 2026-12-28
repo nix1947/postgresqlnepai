@@ -3023,8 +3023,8 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                     </div>
                     {sig.reasons.length > 0 && (
                       <ul className="space-y-0.5 text-[10px] text-slate-700 dark:text-slate-300">
-                        {sig.reasons.slice(0, 3).map((reason) => (
-                          <li key={reason}>• {reason}</li>
+                        {sig.reasons.slice(0, 3).map((reason, rIdx) => (
+                          <li key={`${sig.id}-${rIdx}-${reason}`}>• {reason}</li>
                         ))}
                       </ul>
                     )}
@@ -3120,7 +3120,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
               </div>
               {selected.strengths.length > 0 ? (
                 <ul className="space-y-1 text-slate-700 dark:text-slate-300">
-                  {selected.strengths.map((s) => (<li key={s}>• {s}</li>))}
+                  {selected.strengths.map((s, idx) => (<li key={`${idx}-${s}`}>• {s}</li>))}
                 </ul>
               ) : (
                 <p className="text-slate-500 dark:text-slate-400">No standout positive triggers this quarter.</p>
@@ -3132,7 +3132,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
               </div>
               {selected.watchouts.length > 0 ? (
                 <ul className="space-y-1 text-slate-700 dark:text-slate-300">
-                  {selected.watchouts.map((w) => (<li key={w}>• {w}</li>))}
+                  {selected.watchouts.map((w, idx) => (<li key={`${idx}-${w}`}>• {w}</li>))}
                 </ul>
               ) : (
                 <p className="text-slate-500 dark:text-slate-400">No major red flags triggered.</p>
@@ -3296,7 +3296,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
 
       {data?.caveats?.length ? (
         <div className="border border-slate-200 dark:border-slate-800 rounded-md bg-slate-50/60 dark:bg-slate-950/40 px-4 py-3 text-[11px] text-slate-600 dark:text-slate-400 space-y-1">
-          {data.caveats.map((c) => (<p key={c}>• {c}</p>))}
+          {data.caveats.map((c, idx) => (<p key={`${idx}-${c}`}>• {c}</p>))}
         </div>
       ) : null}
 

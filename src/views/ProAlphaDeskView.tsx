@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Compass,
   Crosshair,
+  Download,
   Layers,
   RefreshCw,
   Search,
@@ -17,8 +18,10 @@ import {
   Users,
 } from 'lucide-react';
 import { useSessionMode } from '../context/SessionModeContext';
+import { usePortfolioDesk } from '../hooks/usePortfolioDesk';
 import { useWatchlist } from '../hooks/useWatchlist';
 import type { ArmedPyramidTranche } from '../types/liveMarket';
+import type { QuarterlyReportRow, QuarterlyReportsResponse } from '../types/quarterlyReports';
 import type {
   BrokerSkillStat,
   ConcentratedCorePick,
@@ -92,16 +95,51 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
   onOpenPortfolioDesk,
 }) => {
   const { hasSymbol, toggleSymbol } = useWatchlist();
+  const { holdings } = usePortfolioDesk();
 
-  const [capitalInput, setCapitalInput] = useState<string>('1000000');
-  const [riskInput, setRiskInput] = useState<string>('');
-  const [concentrationSlots, setConcentrationSlots] = useState<3 | 5 | 8>(5);
-  const [allocationStyle, setAllocationStyle] = useState<ConcentrationStyle>('concentrated');
+  const PREFS_KEY = 'nepse_pro_alpha_prefs_v1';
+  const loadPrefs = () => {
+    try {
+      const raw = localStorage.getItem(PREFS_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as {
+        capitalInput?: string;
+        riskInput?: string;
+        concentrationSlots?: 3 | 5 | 8;
+        allocationStyle?: ConcentrationStyle;
+        cleanFundOnly?: boolean;
+        skipHeld?: boolean;
+      };
+    } catch {
+      return null;
+    }
+  };
+  const initialPrefs = useMemo(() => loadPrefs(), []);
+
+  const [capitalInput, setCapitalInput] = useState<string>(() =>
+    typeof initialPrefs?.capitalInput === 'string' && initialPrefs.capitalInput.trim() !== ''
+      ? initialPrefs.capitalInput
+      : '1000000'
+  );
+  const [riskInput, setRiskInput] = useState<string>(() =>
+    typeof initialPrefs?.riskInput === 'string' ? initialPrefs.riskInput : ''
+  );
+  const [concentrationSlots, setConcentrationSlots] = useState<3 | 5 | 8>(() =>
+    initialPrefs?.concentrationSlots === 3 || initialPrefs?.concentrationSlots === 8
+      ? initialPrefs.concentrationSlots
+      : 5
+  );
+  const [allocationStyle, setAllocationStyle] = useState<ConcentrationStyle>(() =>
+    initialPrefs?.allocationStyle === 'regime_capped' ? 'regime_capped' : 'concentrated'
+  );
+  const [cleanFundOnly, setCleanFundOnly] = useState<boolean>(() => Boolean(initialPrefs?.cleanFundOnly));
+  const [skipHeld, setSkipHeld] = useState<boolean>(() => Boolean(initialPrefs?.skipHeld));
   const [activeTab, setActiveTab] = useState<DeskTab>('concentration');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [archetypeFilter, setArchetypeFilter] = useState<string>('ALL');
 
   const [data, setData] = useState<ProAlphaOverviewResponse | null>(null);
+  const [fundamentalMap, setFundamentalMap] = useState<Map<string, QuarterlyReportRow>>(() => new Map());
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,8 +147,39 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
   const [tradeFeedback, setTradeFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(
     null
   );
+  const [pickTooltip, setPickTooltip] = useState<{
+    text: string;
+    tone: 'clean' | 'risk' | 'info';
+    x: number;
+    y: number;
+  } | null>(null);
   const { sessionMode } = useSessionMode();
   const [mfSignals, setMfSignals] = useState<Record<string, StockMutualFundSignal>>({});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({
+          capitalInput,
+          riskInput,
+          concentrationSlots,
+          allocationStyle,
+          cleanFundOnly,
+          skipHeld,
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [capitalInput, riskInput, concentrationSlots, allocationStyle, cleanFundOnly, skipHeld]);
+
+  useEffect(() => {
+    if (!pickTooltip) return;
+    const hide = () => setPickTooltip(null);
+    window.addEventListener('scroll', hide, { capture: true, passive: true });
+    return () => window.removeEventListener('scroll', hide, { capture: true });
+  }, [pickTooltip]);
 
   useEffect(() => {
     fetch('/api/mutual-funds/signals')
@@ -120,6 +189,24 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
       })
       .catch(() => null);
   }, []);
+
+  useEffect(() => {
+    const qs = new URLSearchParams({
+      equityOnly: String(equityOnly),
+      sessionMode,
+    });
+    fetch(`/api/fundamental/quarterly-reports?${qs.toString()}`)
+      .then((r) => (r.ok ? (r.json() as Promise<QuarterlyReportsResponse>) : null))
+      .then((body) => {
+        if (!body?.rows) return;
+        const map = new Map<string, QuarterlyReportRow>();
+        for (const row of body.rows) {
+          map.set(row.symbol.toUpperCase(), row);
+        }
+        setFundamentalMap(map);
+      })
+      .catch(() => null);
+  }, [equityOnly, sessionMode]);
 
   const fetchOverview = useCallback(async () => {
     setLoading(true);
@@ -449,23 +536,165 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
     [executePaperBuyOrder, fetchOverview]
   );
 
+  const isFundHardRisk = useCallback(
+    (sym: string): { blocked: boolean; label: string | null; row: QuarterlyReportRow | undefined } => {
+      const row = fundamentalMap.get(sym.toUpperCase());
+      if (!row) return { blocked: false, label: null, row: undefined };
+      if (row.coreQuality.flag === 'Data Anomaly') {
+        return { blocked: true, label: 'Data Anomaly', row };
+      }
+      if (row.balanceSheetRisk.isHardRisk || row.balanceSheetRisk.flag === 'Severe Risk') {
+        return { blocked: true, label: row.balanceSheetRisk.flag, row };
+      }
+      return { blocked: false, label: null, row };
+    },
+    [fundamentalMap]
+  );
+
+  const isReliableTtm = (r: QuarterlyReportRow | undefined) =>
+    Boolean(
+      r &&
+        (r.epsSource === 'reported_ttm' ||
+          r.epsSource === 'computed_ttm' ||
+          r.epsSource === 'annual_filing')
+    );
+
+  const portfolioExposure = useMemo(() => {
+    const bySymbol = new Map<string, { shares: number; valueNpr: number; weightPct: number; sector: string }>();
+    const bySector = new Map<string, { valueNpr: number; weightPct: number; count: number }>();
+    if (holdings.length === 0) {
+      return { bySymbol, bySector, totalValueNpr: 0, uniqueSymbols: 0 };
+    }
+    const priceBySym = new Map<string, { price: number; sector: string }>();
+    for (const s of data?.setups ?? []) {
+      if (s.close > 0) priceBySym.set(s.symbol.toUpperCase(), { price: s.close, sector: s.sector });
+    }
+    for (const [sym, r] of fundamentalMap.entries()) {
+      if (!priceBySym.has(sym) && r.ltp && r.ltp > 0) {
+        priceBySym.set(sym, { price: r.ltp, sector: r.sector });
+      }
+    }
+    const agg = new Map<string, { shares: number; valueNpr: number; sector: string }>();
+    let totalValueNpr = 0;
+    for (const h of holdings) {
+      const sym = h.symbol.trim().toUpperCase();
+      if (!sym || !(h.shares > 0)) continue;
+      const meta = priceBySym.get(sym);
+      const qRow = fundamentalMap.get(sym);
+      const price = meta?.price ?? (qRow?.ltp && qRow.ltp > 0 ? qRow.ltp : h.buyPrice);
+      const val = h.shares * price;
+      if (!(val > 0)) continue;
+      totalValueNpr += val;
+      const prev = agg.get(sym);
+      agg.set(sym, {
+        shares: (prev?.shares ?? 0) + h.shares,
+        valueNpr: (prev?.valueNpr ?? 0) + val,
+        sector: meta?.sector ?? qRow?.sector ?? prev?.sector ?? 'Other',
+      });
+    }
+    if (totalValueNpr <= 0) {
+      return { bySymbol, bySector, totalValueNpr: 0, uniqueSymbols: 0 };
+    }
+    for (const [sym, e] of agg.entries()) {
+      bySymbol.set(sym, {
+        shares: e.shares,
+        valueNpr: e.valueNpr,
+        weightPct: (e.valueNpr / totalValueNpr) * 100,
+        sector: e.sector,
+      });
+      const prevSec = bySector.get(e.sector) ?? { valueNpr: 0, weightPct: 0, count: 0 };
+      const nextVal = prevSec.valueNpr + e.valueNpr;
+      bySector.set(e.sector, {
+        valueNpr: nextVal,
+        weightPct: (nextVal / totalValueNpr) * 100,
+        count: prevSec.count + 1,
+      });
+    }
+    return { bySymbol, bySector, totalValueNpr, uniqueSymbols: agg.size };
+  }, [holdings, data?.setups, fundamentalMap]);
+
+  const projectedSectorMap = useMemo(() => {
+    const out = new Map<string, { currentPct: number; projectedPct: number }>();
+    if (!data) return out;
+    const basketAddBySector = new Map<string, number>();
+    let totalBasketAdd = 0;
+    for (const p of data.concentrationPlan.picks) {
+      const add = p.pilotCostNpr || 0;
+      if (!(add > 0)) continue;
+      totalBasketAdd += add;
+      basketAddBySector.set(
+        p.setup.sector,
+        (basketAddBySector.get(p.setup.sector) ?? 0) + add
+      );
+    }
+    const denom = portfolioExposure.totalValueNpr + totalBasketAdd;
+    if (denom <= 0) return out;
+    const sectors = new Set<string>([
+      ...portfolioExposure.bySector.keys(),
+      ...basketAddBySector.keys(),
+    ]);
+    for (const sec of sectors) {
+      const curVal = portfolioExposure.bySector.get(sec)?.valueNpr ?? 0;
+      const addVal = basketAddBySector.get(sec) ?? 0;
+      out.set(sec, {
+        currentPct: portfolioExposure.totalValueNpr > 0 ? (curVal / portfolioExposure.totalValueNpr) * 100 : 0,
+        projectedPct: ((curVal + addVal) / denom) * 100,
+      });
+    }
+    return out;
+  }, [data, portfolioExposure]);
+
+  const buildPickWhyLine = useCallback(
+    (s: ProAlphaSetup, rankLabel?: string): { text: string; tone: 'clean' | 'risk' | 'info' } => {
+      const risk = isFundHardRisk(s.symbol);
+      const q = risk.row;
+      const parts: string[] = [];
+      if (risk.blocked && risk.label) parts.push(`RISK: ${risk.label}`);
+      parts.push(`Vol ${s.volumeConvictionScore}/100`);
+      parts.push(`Thrust ${s.turnoverThrustMult.toFixed(1)}x`);
+      if (q?.pe !== null && q?.pe !== undefined && q.pe > 0 && q.sectorAvgPe !== null && q.sectorAvgPe > 0) {
+        const diff = ((q.pe - q.sectorAvgPe) / q.sectorAvgPe) * 100;
+        parts.push(`P/E ${q.pe.toFixed(1)}x (${diff > 0 ? '+' : ''}${diff.toFixed(0)}% vs Ind)`);
+      } else if (s.pe !== null && s.pe > 0) {
+        parts.push(`P/E ${s.pe.toFixed(1)}x`);
+      }
+      if (q?.dividendCapacity.impliedYieldPct !== null && q?.dividendCapacity.impliedYieldPct !== undefined && q.dividendCapacity.impliedYieldPct > 0) {
+        parts.push(`Yield ${q.dividendCapacity.impliedYieldPct.toFixed(1)}%`);
+      }
+      if (q) {
+        parts.push(isReliableTtm(q) ? '4Q TTM' : `⚠ ${q.epsSourceLabel}`);
+      }
+      const prefix = rankLabel ? `${rankLabel} ${s.symbol}` : s.symbol;
+      return {
+        text: `${prefix} · ${s.archetype} · ${parts.slice(0, 5).join(' · ')}`,
+        tone: risk.blocked ? 'risk' : isReliableTtm(q) ? 'clean' : 'info',
+      };
+    },
+    [isFundHardRisk]
+  );
+
   const filteredCorePicks = useMemo(() => {
     if (!data) return [];
     const q = searchQuery.trim().toUpperCase();
-    return data.concentrationPlan.picks.filter(
-      (p) =>
+    return data.concentrationPlan.picks.filter((p) => {
+      if (cleanFundOnly && isFundHardRisk(p.setup.symbol).blocked) return false;
+      if (skipHeld && portfolioExposure.bySymbol.has(p.setup.symbol.toUpperCase())) return false;
+      return (
         !q ||
         p.setup.symbol.includes(q) ||
         p.setup.sector.toUpperCase().includes(q) ||
         p.setup.name.toUpperCase().includes(q)
-    );
-  }, [data, searchQuery]);
+      );
+    });
+  }, [data, searchQuery, cleanFundOnly, skipHeld, isFundHardRisk, portfolioExposure.bySymbol]);
 
   const filteredSetups = useMemo(() => {
     if (!data) return [];
     const q = searchQuery.trim().toUpperCase();
     return data.setups.filter((s) => {
       if (archetypeFilter !== 'ALL' && s.archetype !== archetypeFilter) return false;
+      if (cleanFundOnly && isFundHardRisk(s.symbol).blocked) return false;
+      if (skipHeld && portfolioExposure.bySymbol.has(s.symbol.toUpperCase())) return false;
       if (
         q &&
         !s.symbol.includes(q) &&
@@ -476,7 +705,66 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
       }
       return true;
     });
-  }, [data, searchQuery, archetypeFilter]);
+  }, [data, searchQuery, archetypeFilter, cleanFundOnly, skipHeld, isFundHardRisk, portfolioExposure.bySymbol]);
+
+  const coreRiskBlockedCount = useMemo(() => {
+    if (!data) return 0;
+    return data.concentrationPlan.picks.filter((p) => isFundHardRisk(p.setup.symbol).blocked).length;
+  }, [data, isFundHardRisk]);
+
+  const handleExportCsv = useCallback(() => {
+    const rows =
+      activeTab === 'concentration'
+        ? filteredCorePicks.map((p) => ({
+            rank: p.rank,
+            weightPct: p.convictionWeightPct,
+            s: p.setup,
+          }))
+        : filteredSetups.map((s, idx) => ({
+            rank: idx + 1,
+            weightPct: s.allocationPctOfCapital,
+            s,
+          }));
+    if (rows.length === 0) return;
+    const esc = (v: string | number | null | undefined) => {
+      const str = v === null || v === undefined ? '' : String(v);
+      return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+    const headers = [
+      'Rank', 'Symbol', 'Sector', 'Archetype', 'Weight %', 'Close', 'Change %',
+      'Pro Score', 'Vol Score', 'Thrust x', 'U/D Vol x', 'Entry', 'Stop Loss', 'T1', 'T2',
+      'Fund. Gate', 'EPS Basis', 'P/E', 'Ind Avg P/E', 'ROE %', 'Est Div %', 'Eff Yield %',
+      'Held Weight %', 'Sector Projected %',
+    ];
+    const lines = [
+      headers.join(','),
+      ...rows.map(({ rank, weightPct, s }) => {
+        const risk = isFundHardRisk(s.symbol);
+        const q = risk.row;
+        const held = portfolioExposure.bySymbol.get(s.symbol.toUpperCase());
+        const secProj = projectedSectorMap.get(s.sector);
+        return [
+          rank, s.symbol, s.sector, s.archetype, weightPct, s.close, s.changePct,
+          s.proScore, s.volumeConvictionScore, s.turnoverThrustMult, s.upDownVol20,
+          s.entryPrice, s.stopLoss, s.target1, s.target2,
+          risk.blocked ? `RISK:${risk.label}` : q ? 'CLEAN' : 'UNAVAILABLE',
+          q?.epsSourceLabel ?? '', q?.pe ?? s.pe ?? '', q?.sectorAvgPe ?? '', q?.roePct ?? s.roePct ?? '',
+          q?.dividendCapacity.estDividendPct ?? '', q?.dividendCapacity.impliedYieldPct ?? '',
+          held ? held.weightPct.toFixed(1) : '0',
+          secProj ? secProj.projectedPct.toFixed(1) : '',
+        ]
+          .map(esc)
+          .join(',');
+      }),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pro-alpha-${activeTab}-${data?.regime.asOfDate ?? 'latest'}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [activeTab, filteredCorePicks, filteredSetups, isFundHardRisk, portfolioExposure.bySymbol, projectedSectorMap, data?.regime.asOfDate]);
 
   const filteredStealth = useMemo(() => {
     if (!data) return [];
@@ -607,10 +895,19 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
               type="button"
               onClick={() => void fetchOverview()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Recalculate</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              title="Export active picks/setups with Quarterly Risk Gate, Eff. Yield %, and Held/Sector weight to CSV"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>CSV</span>
             </button>
           </div>
         </div>
@@ -750,7 +1047,34 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCleanFundOnly((v) => !v)}
+            title="Hide stocks flagged with Data Anomaly, Negative Reserve, Debt Stress, or Severe Risk in Quarterly Reports"
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              cleanFundOnly
+                ? 'bg-emerald-700 text-white border-emerald-700'
+                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>
+              Clean Fund.{coreRiskBlockedCount > 0 ? ` (${coreRiskBlockedCount} risk)` : ''}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSkipHeld((v) => !v)}
+            title="Hide stocks you already hold in Portfolio Trade Desk to focus on fresh diversification candidates"
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              skipHeld
+                ? 'bg-blue-700 text-white border-blue-700'
+                : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+            }`}
+          >
+            <span>Skip Held ({portfolioExposure.uniqueSymbols})</span>
+          </button>
           {activeTab === 'setups' && (
             <select
               value={archetypeFilter}
@@ -1167,7 +1491,20 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
                     className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 overflow-hidden"
                   >
                     {/* Header Row */}
-                    <div className="p-4 flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800">
+                    <div
+                      className="p-4 flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800"
+                      onMouseEnter={(e) => {
+                        const info = buildPickWhyLine(s, `CORE #${pick.rank}`);
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setPickTooltip({
+                          text: info.text,
+                          tone: info.tone,
+                          x: Math.min(window.innerWidth - 20, Math.max(12, rect.left + 12)),
+                          y: Math.max(8, rect.top - 32),
+                        });
+                      }}
+                      onMouseLeave={() => setPickTooltip(null)}
+                    >
                       <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">
@@ -1180,6 +1517,62 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
                           >
                             {s.symbol}
                           </button>
+                          {(() => {
+                            const fRisk = isFundHardRisk(s.symbol);
+                            const qRow = fRisk.row;
+                            const held = portfolioExposure.bySymbol.get(s.symbol.toUpperCase());
+                            const secProj = projectedSectorMap.get(s.sector);
+                            return (
+                              <>
+                                {fRisk.blocked && fRisk.label ? (
+                                  <span
+                                    title={`Quarterly Reports flagged hard risk (${fRisk.label}). Avoid concentrating new capital until resolved.`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-900/70"
+                                  >
+                                    <AlertTriangle className="w-3 h-3" />
+                                    RISK: {fRisk.label}
+                                  </span>
+                                ) : qRow ? (
+                                  <span
+                                    title={
+                                      isReliableTtm(qRow)
+                                        ? `Quarterly check clean · Consistent ${qRow.epsSourceLabel}`
+                                        : 'Quarterly check clean, but EPS is single-quarter annualized — verify seasonality.'
+                                    }
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                      isReliableTtm(qRow)
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900/60'
+                                        : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-900/60'
+                                    }`}
+                                  >
+                                    {isReliableTtm(qRow) ? `CLEAN · ${qRow.epsSourceLabel}` : `⚠ ${qRow.epsSourceLabel}`}
+                                  </span>
+                                ) : null}
+                                {held && (
+                                  <span
+                                    title={`Already own ${held.shares.toLocaleString('en-US')} kitta (NPR ${Math.round(held.valueNpr).toLocaleString('en-US')} · ${held.weightPct.toFixed(1)}% of portfolio)`}
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-200"
+                                  >
+                                    HELD {held.weightPct.toFixed(1)}%
+                                  </span>
+                                )}
+                                {secProj && (portfolioExposure.totalValueNpr > 0 || secProj.projectedPct >= 35) && (
+                                  <span
+                                    title={`${s.sector} portfolio exposure: current ${secProj.currentPct.toFixed(1)}% → projected ${secProj.projectedPct.toFixed(1)}% after deploying pilot basket`}
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold ${
+                                      secProj.projectedPct >= 40
+                                        ? 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300'
+                                        : secProj.projectedPct >= 35
+                                          ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    Sec {secProj.currentPct.toFixed(0)}%→{secProj.projectedPct.toFixed(0)}%
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                           <span className="text-xs text-slate-600 dark:text-slate-300 truncate max-w-xs">
                             {s.name}
                           </span>
@@ -1232,7 +1625,35 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
                           <span>U/D Vol {s.upDownVol20.toFixed(2)}x</span>
                           <span>Close Pos {s.closePosPct.toFixed(0)}%</span>
                           {s.roePct !== null && <span>ROE {s.roePct.toFixed(1)}%</span>}
-                          {s.pe !== null && <span>P/E {s.pe.toFixed(1)}x</span>}
+                          {(() => {
+                            const qRow = fundamentalMap.get(s.symbol.toUpperCase());
+                            const peVal = qRow?.pe ?? s.pe;
+                            const indPe = qRow?.sectorAvgPe ?? null;
+                            const effY = qRow?.dividendCapacity.impliedYieldPct ?? null;
+                            return (
+                              <>
+                                {peVal !== null && (
+                                  <span
+                                    className={
+                                      indPe !== null && peVal > 0 && indPe > 0
+                                        ? peVal <= indPe
+                                          ? 'text-emerald-700 dark:text-emerald-400'
+                                          : 'text-red-700 dark:text-red-400'
+                                        : undefined
+                                    }
+                                  >
+                                    P/E {peVal.toFixed(1)}x
+                                    {indPe !== null && indPe > 0 ? ` (Ind ${indPe.toFixed(1)})` : ''}
+                                  </span>
+                                )}
+                                {effY !== null && effY > 0 && (
+                                  <span className="text-emerald-700 dark:text-emerald-400">
+                                    Eff.Yield {effY.toFixed(2)}%
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                           {s.marginOfSafetyPct !== null && (
                             <span
                               className={
@@ -1558,7 +1979,20 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
                 const watched = hasSymbol(s.symbol);
                 return (
                   <div key={s.symbol} className="p-4 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div
+                      className="flex flex-wrap items-start justify-between gap-3"
+                      onMouseEnter={(e) => {
+                        const info = buildPickWhyLine(s);
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        setPickTooltip({
+                          text: info.text,
+                          tone: info.tone,
+                          x: Math.min(window.innerWidth - 20, Math.max(12, rect.left + 8)),
+                          y: Math.max(8, rect.top - 30),
+                        });
+                      }}
+                      onMouseLeave={() => setPickTooltip(null)}
+                    >
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <button
@@ -1568,6 +2002,36 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
                           >
                             {s.symbol}
                           </button>
+                          {(() => {
+                            const fRisk = isFundHardRisk(s.symbol);
+                            const qRow = fRisk.row;
+                            const held = portfolioExposure.bySymbol.get(s.symbol.toUpperCase());
+                            return (
+                              <>
+                                {fRisk.blocked && fRisk.label ? (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-900/70">
+                                    <AlertTriangle className="w-3 h-3" />
+                                    {fRisk.label}
+                                  </span>
+                                ) : qRow ? (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                      isReliableTtm(qRow)
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                                        : 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                                    }`}
+                                  >
+                                    {isReliableTtm(qRow) ? qRow.epsSourceLabel : `⚠ ${qRow.epsSourceLabel}`}
+                                  </span>
+                                ) : null}
+                                {held && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-200">
+                                    HELD {held.weightPct.toFixed(1)}%
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                           <span className="text-xs text-slate-600 dark:text-slate-300 truncate max-w-xs">
                             {s.name}
                           </span>
@@ -1717,14 +2181,14 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
                     {/* Evidence & Cautions */}
                     <div className="flex flex-wrap items-start justify-between gap-2 text-xs">
                       <div className="space-y-0.5 text-slate-600 dark:text-slate-400">
-                        {s.reasons.map((r) => (
-                          <div key={r}>+ {r}</div>
+                        {s.reasons.map((r, rIdx) => (
+                          <div key={`${s.symbol}-r-${rIdx}-${r}`}>+ {r}</div>
                         ))}
                       </div>
                       {s.cautions.length > 0 && (
                         <div className="space-y-0.5 text-amber-700 dark:text-amber-400">
-                          {s.cautions.map((c) => (
-                            <div key={c}>! {c}</div>
+                          {s.cautions.map((c, cIdx) => (
+                            <div key={`${s.symbol}-c-${cIdx}-${c}`}>! {c}</div>
                           ))}
                         </div>
                       )}
@@ -2113,6 +2577,21 @@ export const ProAlphaDeskView: React.FC<ProAlphaDeskViewProps> = ({
             </table>
           </div>
         </section>
+      )}
+
+      {pickTooltip && (
+        <div
+          style={{ left: `${pickTooltip.x}px`, top: `${pickTooltip.y}px` }}
+          className={`fixed z-50 pointer-events-none px-2.5 py-1 rounded shadow-lg border text-[11px] font-medium whitespace-nowrap max-w-[92vw] truncate ${
+            pickTooltip.tone === 'risk'
+              ? 'bg-red-950/95 text-red-100 border-red-700'
+              : pickTooltip.tone === 'clean'
+                ? 'bg-emerald-950/95 text-emerald-100 border-emerald-700'
+                : 'bg-slate-900/95 text-slate-100 border-slate-700'
+          }`}
+        >
+          {pickTooltip.text}
+        </div>
       )}
     </div>
   );
