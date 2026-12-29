@@ -687,7 +687,7 @@ export const AnnualReportView: React.FC<AnnualReportViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-2 font-mono">
       {onSelectFundamentalMenu && (
         <FundamentalMenuBar
           active="annual-reports"
@@ -696,79 +696,61 @@ export const AnnualReportView: React.FC<AnnualReportViewProps> = ({
         />
       )}
 
-      {/* Universe Overview Header */}
-      <section className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1.5">
-          <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            Annual Report Analysis &amp; Stock Intelligence
+      {/* Bloomberg AR <GO> Command Header */}
+      <section className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="bbg-fn-tag">AR &lt;GO&gt;</span>
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-amber-400 truncate">
+            Annual Reports &amp; Audited Filings
           </h2>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-3xl leading-relaxed">
-            Structured distillation of stored financial statements, multi-year growth trends, management quality, regulatory standing, and strategic direction across NEPSE companies.
-          </p>
           {universe?.fiscalContext && (
-            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-              Current BS FY {universe.fiscalContext.currentFy} · Latest Closed FY {universe.fiscalContext.latestCompletedFy} · Prior FY {universe.fiscalContext.previousCompletedFy} · Poush End ~{universe.fiscalContext.poushEndApproxDate}{' '}
-              ({universe.fiscalContext.poushEndPassed
-                ? 'Crossed — latest FY audited AR expected'
-                : `${universe.fiscalContext.daysUntilPoushEnd}d left — falls back to prior FY if latest AR not yet published`})
-            </p>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate">
+              FY {universe.fiscalContext.currentFy} · CLOSED {universe.fiscalContext.latestCompletedFy} · POUSH ~{universe.fiscalContext.poushEndApproxDate} (
+              {universe.fiscalContext.poushEndPassed
+                ? 'PASSED'
+                : `${universe.fiscalContext.daysUntilPoushEnd}d`})
+            </span>
           )}
         </div>
 
         {universe && (
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-mono tabular-nums shrink-0">
-            <div>
-              <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-sans">
-                Covered Stocks
-              </span>
-              <span className="font-semibold text-slate-900 dark:text-slate-100">
-                {universe.totalCompanies}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-sans">
-                Multi-FY History
-              </span>
-              <span className="font-semibold text-slate-900 dark:text-slate-100">
-                {universe.multiFyCount}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-sans">
-                Audited Annual
-              </span>
-              <span className="font-semibold text-slate-900 dark:text-slate-100">
-                {universe.auditedAnnualCount}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-500 dark:text-slate-400 block text-[11px] font-sans">
-                AI Distilled
-              </span>
-              <span className="font-semibold text-blue-600 dark:text-blue-400">
-                {universe.aiDistilledCount}
-              </span>
-            </div>
+          <div className="flex flex-wrap items-center gap-3 text-[10px] tabular-nums shrink-0 uppercase">
+            <span>
+              <span className="text-slate-500">COV </span>
+              <strong className="text-slate-900 dark:text-slate-100">{universe.totalCompanies}</strong>
+            </span>
+            <span>
+              <span className="text-slate-500">MULTI-FY </span>
+              <strong className="text-slate-900 dark:text-slate-100">{universe.multiFyCount}</strong>
+            </span>
+            <span>
+              <span className="text-slate-500">AUDITED </span>
+              <strong className="text-emerald-600 dark:text-emerald-400">{universe.auditedAnnualCount}</strong>
+            </span>
+            <span>
+              <span className="text-slate-500">AI </span>
+              <strong className="text-amber-600 dark:text-amber-400">{universe.aiDistilledCount}</strong>
+            </span>
           </div>
         )}
       </section>
 
       {error && (
-        <div className="border border-red-200 dark:border-red-900 rounded-lg bg-red-50 dark:bg-red-950/30 px-4 py-3 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-4">
+        <div className="border border-red-200 dark:border-red-900 rounded-sm bg-red-50 dark:bg-red-950/30 px-2.5 py-1.5 text-[10.5px] text-red-700 dark:text-red-300 flex items-center justify-between gap-3">
           <span>{error}</span>
           <button
             type="button"
             onClick={() => void loadUniverse()}
-            className="px-3 py-1.5 rounded-md border border-red-300 dark:border-red-800 font-medium hover:bg-red-100 dark:hover:bg-red-900/40 whitespace-nowrap shrink-0"
+            className="px-2 py-0.5 rounded-sm border border-red-300 dark:border-red-800 font-bold uppercase hover:bg-red-100 dark:hover:bg-red-900/40 whitespace-nowrap shrink-0"
           >
-            Retry
+            RETRY
           </button>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-2 items-start">
         {/* Left: Searchable Company Roster */}
-        <aside className="lg:col-span-4 xl:col-span-3 border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 overflow-hidden">
+        <aside className="lg:col-span-4 xl:col-span-3 border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] overflow-hidden">
           <div className="p-3.5 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />

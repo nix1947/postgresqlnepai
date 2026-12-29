@@ -3060,6 +3060,11 @@ export function scoreQuarterlyReportUniverse(
       km.epsYoyPct !== null;
     if (!hasAnyYoy) missingGateReasons.push('No YoY growth data');
     if (coreQuality.flag === 'Data Anomaly') missingGateReasons.push('NP > Rev anomaly');
+    const isLossMakingEps = effectiveEps !== null && effectiveEps <= 0;
+    const isLossMakingProfit = km.netProfitCr !== null && km.netProfitCr <= 0;
+    const isLossMaking = isLossMakingEps || isLossMakingProfit;
+    if (isLossMakingEps) missingGateReasons.push(`Negative/Zero EPS (${effectiveEps!.toFixed(2)})`);
+    else if (isLossMakingProfit) missingGateReasons.push(`Negative/Zero Net Profit (${km.netProfitCr!.toFixed(2)} Cr)`);
     if (balanceSheetRisk.isHardRisk) {
       missingGateReasons.push(balanceSheetRisk.flag);
     }
@@ -3069,12 +3074,16 @@ export function scoreQuarterlyReportUniverse(
       (km.netProfitYoyPct !== null && km.netProfitYoyPct > 0) ||
       (km.epsYoyPct !== null && km.epsYoyPct > 0);
 
-    const undervaluedScore =
+    let undervaluedScore =
       valuationResult.usedWeight > 0 && qualityResult.usedWeight > 0
         ? round1(adjustedQuality * 0.55 + shrunkValuationScore * 0.45)
         : qualityResult.usedWeight > 0
           ? round1(adjustedQuality)
           : shrunkValuationScore;
+    if (isLossMaking) {
+      // Loss-making companies must never outrank profitable peers via P/B or reserve scores
+      undervaluedScore = round1(Math.min(undervaluedScore * 0.65, 38));
+    }
 
     const mosBlocksUndervalued = effectiveMos !== null && effectiveMos < 0;
 
@@ -3087,6 +3096,8 @@ export function scoreQuarterlyReportUniverse(
     ) {
       verdict = 'Insufficient Data';
     } else if (balanceSheetRisk.flag === 'Severe Risk') {
+      verdict = 'Weak / Overvalued';
+    } else if (isLossMaking) {
       verdict = 'Weak / Overvalued';
     } else if (
       missingGateReasons.length === 0 &&
@@ -3121,6 +3132,11 @@ export function scoreQuarterlyReportUniverse(
     const strengths: string[] = [];
     const watchouts: string[] = [];
 
+    if (isLossMaking) {
+      watchouts.unshift(
+        `Loss-making (${isLossMakingEps ? `EPS ${effectiveEps!.toFixed(2)}` : `NP ${km.netProfitCr!.toFixed(2)} Cr`}) — excluded from Sector Top 3 & Undervalued picks.`
+      );
+    }
     if (balanceSheetRisk.isHardRisk) {
       watchouts.unshift(`${balanceSheetRisk.flag.toUpperCase()}: ${balanceSheetRisk.note}`);
     } else if (balanceSheetRisk.flag === 'Watch') {

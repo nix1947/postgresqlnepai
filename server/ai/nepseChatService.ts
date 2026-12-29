@@ -188,8 +188,8 @@ export async function checkFreeSearchAvailability(force = false): Promise<FreeSe
     quotaState.lastError = 'GEMINI_API_KEY not configured.';
     return getFreeSearchQuotaSnapshot();
   }
-  const now = Date.now();
-  if (!force && quotaState.lastCheckedAt !== null && now < quotaState.cooldownUntil) {
+  // Never fire automatic background Google Search probes — only check when explicitly forced by user
+  if (!force) {
     return getFreeSearchQuotaSnapshot();
   }
   if (probeInFlight) {
@@ -228,11 +228,11 @@ export async function checkFreeSearchAvailability(force = false): Promise<FreeSe
 export function getNepseChatStatus() {
   return {
     configured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
-    defaultModel: 'gemini-helium' as NepseChatModel,
+    defaultModel: 'gemini-3.5-flash-lite' as NepseChatModel,
     freeQuota: getFreeSearchQuotaSnapshot(),
     models: [
-      { id: 'gemini-helium' as NepseChatModel, label: 'Helium', description: 'Free when quota allows + Google Search' },
-      { id: 'gemini-3.5-flash-lite' as NepseChatModel, label: 'Fast', description: 'Always-on free DB analyst' },
+      { id: 'gemini-3.5-flash-lite' as NepseChatModel, label: 'Fast DB', description: 'Default quiet free DB analyst' },
+      { id: 'gemini-helium' as NepseChatModel, label: 'Helium', description: 'Optional deep/web mode (may hit quota)' },
     ],
   };
 }
@@ -254,7 +254,11 @@ function isBlockedFromTop(r: QuarterlyReportRow): boolean {
   return (
     r.coreQuality.flag === 'Data Anomaly' ||
     r.balanceSheetRisk.isHardRisk ||
-    r.balanceSheetRisk.flag === 'Severe Risk'
+    r.balanceSheetRisk.flag === 'Severe Risk' ||
+    (r.eps !== null && r.eps <= 0) ||
+    (r.netProfitCr !== null && r.netProfitCr <= 0) ||
+    r.verdict === 'Weak / Overvalued' ||
+    r.verdict === 'Insufficient Data'
   );
 }
 
@@ -514,7 +518,7 @@ export async function runNepseChatTurn(
 
   const model: NepseChatModel = ALLOWED_MODELS.includes(req.model as NepseChatModel)
     ? (req.model as NepseChatModel)
-    : 'gemini-helium';
+    : 'gemini-3.5-flash-lite';
 
   const ai = getGeminiClient();
 
@@ -567,7 +571,7 @@ export async function runNepseChatTurn(
       : enrichedUserText;
 
   const wantsHelium = model === 'gemini-helium';
-  const wantsWebSearch = wantsHelium && req.useWebSearch !== false;
+  const wantsWebSearch = wantsHelium && req.useWebSearch === true;
   const inCooldown = quotaState.lastCheckedAt !== null && Date.now() < quotaState.cooldownUntil;
   const skipHeliumForQuota = wantsHelium && inCooldown && !quotaState.heliumAvailable;
 
@@ -669,6 +673,7 @@ export async function verifyScriptWithWebSearch(
     liveTradingDate: string | null;
     liveLtpBySymbol: Map<string, number>;
     dataDir: string;
+    useWebSearch?: boolean;
   }
 ): Promise<ScriptVerificationResponse> {
   const sym = (params.symbol || '').trim().toUpperCase();
@@ -719,9 +724,10 @@ Format your reply clearly in **Nepali-English** (concise, scannable bullets) wit
 - Short balanced takeaway referencing valuation (P/E vs Ind, Buy Zone, 4Q TTM vs 1Q Ann. reliability) and risk flags. End with: *Decision support only — manage position sizing & stop-loss.*`;
 
   const inCooldown = quotaState.lastCheckedAt !== null && Date.now() < quotaState.cooldownUntil;
-  const skipWebSearch = inCooldown && !quotaState.searchAvailable;
+  const allowWeb = params.useWebSearch === true;
+  const skipWebSearch = !allowWeb || (inCooldown && !quotaState.searchAvailable);
 
-  // 1) Try free Google Search grounding when not in cooldown
+  // 1) Try Google Search grounding ONLY when explicitly requested and not in cooldown
   if (!skipWebSearch) {
     try {
       const probeAi = getFastProbeClient();

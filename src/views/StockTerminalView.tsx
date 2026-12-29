@@ -4,7 +4,9 @@ import {
   CheckCircle2,
   Compass,
   GitCompare,
+  Globe,
   Layers,
+  Radio,
   Scale,
   Search,
   ShieldAlert,
@@ -20,7 +22,9 @@ import { PatternChartCanvas } from '../components/patterns/PatternChartCanvas';
 import { PatternInlinePaperPanel } from '../components/patterns/PatternInlinePaperPanel';
 import { ForensicAuditPanel } from '../components/stock/ForensicAuditPanel';
 import { QuarterlyReportPanel } from '../components/stock/QuarterlyReportPanel';
+import { StockPositionCalculator } from '../components/stock/StockPositionCalculator';
 import { ValuationPeersPanel } from '../components/stock/ValuationPeersPanel';
+import { usePortfolioDesk } from '../hooks/usePortfolioDesk';
 import { useTradingSettings } from '../hooks/useTradingSettings';
 import { useCompareList, useWatchlist } from '../hooks/useWatchlist';
 import type {
@@ -34,6 +38,7 @@ import type {
   MasterScreenerResponse,
   MasterScreenerRow,
 } from '../types/fundamental';
+import type { LiveStockQuantum, LiveTerminalSnapshot } from '../types/liveMarket';
 import type { PriceRow, SymbolInfo } from '../types/market';
 import type { CompanyRiskNewsResponse } from '../types/tradeDeskIntel';
 import { buildPlainEnglishVerdict } from '../utils/plainEnglish';
@@ -135,10 +140,26 @@ export interface StockTerminalViewProps {
   onInspectBroker: (brokerId: string, date?: string) => void;
   onOpenCompareDrawer: () => void;
   onAskAiAgents?: (symbol: string) => void;
+  onOpenLiveTerminal?: () => void;
 }
 
 type TerminalTab = 'decision' | 'fundamentals' | 'valuation' | 'technicals' | 'risks';
 type ScreenerPresetFilter = 'all' | 'watchlist' | 'confluence' | 'undervalued_breakout';
+type RailSortKey = 'score' | 'change' | 'mos';
+
+const RECENT_TICKERS_KEY = 'nepse_stock360_recent_v1';
+
+function loadRecentTickers(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_TICKERS_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((s): s is string => typeof s === 'string' && s.length > 0).slice(0, 7)
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 function fmtNum(v: number | null | undefined, digits = 1, suffix = ''): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return '—';
@@ -191,10 +212,12 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
   onInspectBroker,
   onOpenCompareDrawer,
   onAskAiAgents,
+  onOpenLiveTerminal,
 }) => {
   const { settings } = useTradingSettings();
   const { watchlist, hasSymbol, toggleSymbol, setAlertRule } = useWatchlist();
   const { compareSymbols, hasCompare, toggleCompare } = useCompareList();
+  const { holdings } = usePortfolioDesk();
 
   const defaultTicker = useMemo(() => {
     if (initialSymbol) return initialSymbol.toUpperCase();
@@ -206,7 +229,11 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
   const [selectedSymbol, setSelectedSymbol] = useState<string>(defaultTicker);
   const [tickerQuery, setTickerQuery] = useState<string>('');
   const [railFilter, setRailFilter] = useState<ScreenerPresetFilter>('all');
+  const [railSort, setRailSort] = useState<RailSortKey>('score');
+  const [recentTickers, setRecentTickers] = useState<string[]>(() => loadRecentTickers());
   const [terminalTab, setTerminalTab] = useState<TerminalTab>('decision');
+  const [liveMap, setLiveMap] = useState<Map<string, LiveStockQuantum>>(() => new Map());
+  const [liveAsOf, setLiveAsOf] = useState<string | null>(null);
 
   const [explorer, setExplorer] = useState<ExplorerOverviewResponse | null>(null);
   const [patternDetail, setPatternDetail] = useState<PatternSymbolDetailResponse | null>(null);
@@ -229,6 +256,43 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
       setSelectedSymbol(initialSymbol.toUpperCase());
     }
   }, [initialSymbol, selectedSymbol]);
+
+  useEffect(() => {
+    if (!selectedSymbol) return;
+    setRecentTickers((prev) => {
+      const next = [selectedSymbol, ...prev.filter((s) => s !== selectedSymbol)].slice(0, 7);
+      try {
+        localStorage.setItem(RECENT_TICKERS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }, [selectedSymbol]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchLive = async () => {
+      try {
+        const res = await fetch('/api/live/snapshot');
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as LiveTerminalSnapshot;
+        if (!active || !Array.isArray(data.stocks)) return;
+        const m = new Map<string, LiveStockQuantum>();
+        for (const s of data.stocks) m.set(s.symbol.toUpperCase(), s);
+        setLiveMap(m);
+        setLiveAsOf(data.summary?.tradingDate ?? null);
+      } catch {
+        // optional live intraday enrichment
+      }
+    };
+    void fetchLive();
+    const timer = window.setInterval(() => void fetchLive(), 30_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   const loadUnifiedStock = useCallback(
     async (sym: string) => {
@@ -318,11 +382,52 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
     [activeMasterRow]
   );
 
-  const ltp = patternDetail?.ltp ?? activeMasterRow?.ltp ?? riskNews?.ltp ?? null;
-  const changePct = patternDetail?.changePct ?? activeMasterRow?.changePct ?? riskNews?.changePct ?? null;
+  const liveQuote = liveMap.get(selectedSymbol.toUpperCase()) ?? null;
+  const ltp =
+    liveQuote?.ltp ?? patternDetail?.ltp ?? activeMasterRow?.ltp ?? riskNews?.ltp ?? null;
+  const changePct =
+    liveQuote?.changePct ??
+    patternDetail?.changePct ??
+    activeMasterRow?.changePct ??
+    riskNews?.changePct ??
+    null;
   const companyName =
     explorer?.companyName ?? patternDetail?.companyName ?? activeMasterRow?.companyName ?? selectedSymbol;
   const sector = explorer?.sector ?? patternDetail?.sector ?? activeMasterRow?.sector ?? 'NEPSE';
+
+  const portfolioCtx = useMemo(() => {
+    if (!holdings || holdings.length === 0) return null;
+    let totalMv = 0;
+    const sectorMv = new Map<string, number>();
+    let targetShares = 0;
+    let targetCost = 0;
+    let targetMv = 0;
+    for (const h of holdings) {
+      const sym = h.symbol.toUpperCase();
+      const row = masterRowMap.get(sym);
+      const px = liveMap.get(sym)?.ltp ?? row?.ltp ?? h.buyPrice;
+      const mv = h.shares * px;
+      const sec = row?.sector ?? 'Other';
+      totalMv += mv;
+      sectorMv.set(sec, (sectorMv.get(sec) ?? 0) + mv);
+      if (sym === selectedSymbol.toUpperCase()) {
+        targetShares += h.shares;
+        targetCost += h.shares * h.buyPrice;
+        targetMv += mv;
+      }
+    }
+    if (totalMv <= 0) return null;
+    const currentSectorMv = sectorMv.get(sector) ?? 0;
+    return {
+      isHeld: targetShares > 0,
+      shares: targetShares,
+      avgCost: targetShares > 0 ? targetCost / targetShares : 0,
+      unrealizedRs: targetMv - targetCost,
+      unrealizedPct: targetCost > 0 ? ((targetMv - targetCost) / targetCost) * 100 : 0,
+      weightPct: (targetMv / totalMv) * 100,
+      sectorWeightPct: (currentSectorMv / totalMv) * 100,
+    };
+  }, [holdings, masterRowMap, liveMap, selectedSymbol, sector]);
 
   const dossier = useMemo(
     () =>
@@ -384,8 +489,15 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
         });
       }
     }
+    if (railSort === 'change') {
+      base.sort((a, b) => (b.changePct ?? -999) - (a.changePct ?? -999));
+    } else if (railSort === 'mos') {
+      base.sort((a, b) => (b.mosPct ?? -999) - (a.mosPct ?? -999));
+    } else {
+      base.sort((a, b) => (b.masterScore ?? -999) - (a.masterScore ?? -999));
+    }
     return base.slice(0, 80);
-  }, [masterData, allSymbols, watchlist, railFilter, tickerQuery]);
+  }, [masterData, allSymbols, watchlist, railFilter, railSort, tickerQuery]);
 
   const activePattern: PatternDetectionCandidate | null = useMemo(() => {
     if (!patternDetail) return null;
@@ -478,7 +590,7 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
                 key={f.id}
                 type="button"
                 onClick={() => setRailFilter(f.id)}
-                className={`px-2 py-1 rounded font-medium transition-colors whitespace-nowrap truncate ${
+                className={`px-2 py-1 rounded font-medium transition-colors whitespace-nowrap truncate cursor-pointer ${
                   railFilter === f.id
                     ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100'
@@ -488,6 +600,52 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
               </button>
             ))}
           </div>
+
+          <div className="flex items-center justify-between gap-1 text-[10px]">
+            <span className="text-slate-500">Sort:</span>
+            <div className="inline-flex items-center gap-0.5 p-0.5 rounded bg-slate-100 dark:bg-slate-800">
+              {(
+                [
+                  { id: 'score', label: 'Score' },
+                  { id: 'change', label: 'Chg %' },
+                  { id: 'mos', label: 'MoS %' },
+                ] as Array<{ id: RailSortKey; label: string }>
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setRailSort(s.id)}
+                  className={`px-1.5 py-0.5 rounded font-medium cursor-pointer transition-colors ${
+                    railSort === s.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {recentTickers.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              <span className="text-[10px] text-slate-400">Recent:</span>
+              {recentTickers.slice(0, 6).map((sym) => (
+                <button
+                  key={`rec-${sym}`}
+                  type="button"
+                  onClick={() => setSelectedSymbol(sym)}
+                  className={`font-mono text-[10px] hover:underline cursor-pointer ${
+                    sym === selectedSymbol
+                      ? 'text-blue-600 dark:text-blue-400 font-bold'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
@@ -685,11 +843,36 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
                 </button>
               )}
 
+              {onOpenLiveTerminal && (
+                <button
+                  type="button"
+                  onClick={onOpenLiveTerminal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>Live Terminal</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('nepse-verify-symbol', { detail: { symbol: selectedSymbol } })
+                  )
+                }
+                title="Verify latest annual report, early info & notices against local DB"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 font-medium transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Globe className="w-3.5 h-3.5" />
+                <span>Verify vs Web</span>
+              </button>
+
               {onAskAiAgents && (
                 <button
                   type="button"
                   onClick={() => onAskAiAgents(selectedSymbol)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium transition-colors whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white font-medium transition-colors whitespace-nowrap cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>Ask AI Agents</span>
@@ -697,6 +880,70 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
               )}
             </div>
           </div>
+
+          {/* Live Intraday & Portfolio Exposure Strip */}
+          {(liveQuote || portfolioCtx) && (
+            <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono tabular-nums">
+              {liveQuote && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300">
+                  <span className="font-sans font-semibold text-slate-900 dark:text-slate-100">
+                    Session{liveAsOf ? ` (${liveAsOf})` : ''}:
+                  </span>
+                  <span>O {liveQuote.open.toFixed(1)}</span>
+                  <span>H {liveQuote.high.toFixed(1)}</span>
+                  <span>L {liveQuote.low.toFixed(1)}</span>
+                  {liveQuote.vwap !== null && <span>VWAP {liveQuote.vwap.toFixed(1)}</span>}
+                  <span>RVOL {liveQuote.rvol.toFixed(2)}x</span>
+                  <span>RTO {liveQuote.rto.toFixed(2)}x</span>
+                  <span>Turn {(liveQuote.turnover / 1e7).toFixed(2)} Cr</span>
+                  <span>Tx {liveQuote.transactions.toLocaleString()}</span>
+                </div>
+              )}
+
+              {portfolioCtx && (
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                  {portfolioCtx.isHeld ? (
+                    <>
+                      <span className="font-sans font-semibold text-emerald-700 dark:text-emerald-400">
+                        Held {portfolioCtx.shares.toLocaleString()} kitta
+                      </span>
+                      <span className="text-slate-500">
+                        WACC Rs {portfolioCtx.avgCost.toFixed(1)}
+                      </span>
+                      <span
+                        className={
+                          portfolioCtx.unrealizedRs >= 0
+                            ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                            : 'text-rose-600 dark:text-rose-400 font-semibold'
+                        }
+                      >
+                        P&amp;L {portfolioCtx.unrealizedRs >= 0 ? '+' : ''}
+                        Rs {Math.round(portfolioCtx.unrealizedRs).toLocaleString()} (
+                        {portfolioCtx.unrealizedPct >= 0 ? '+' : ''}
+                        {portfolioCtx.unrealizedPct.toFixed(1)}%)
+                      </span>
+                      <span className="text-slate-500">
+                        Wt {portfolioCtx.weightPct.toFixed(1)}%
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-sans text-slate-500">Not in portfolio</span>
+                  )}
+                  <span
+                    className={
+                      portfolioCtx.sectorWeightPct >= 40
+                        ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                        : portfolioCtx.sectorWeightPct >= 30
+                          ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                          : 'text-slate-500'
+                    }
+                  >
+                    · {sector} Exp {portfolioCtx.sectorWeightPct.toFixed(1)}%
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Unified Decision Summary Strip */}
           {(playbook || activeVerdict || gate) && (
@@ -1231,6 +1478,27 @@ export const StockTerminalView: React.FC<StockTerminalViewProps> = ({
                         </section>
                       </div>
                     )}
+
+                    {/* SEBON Fee-Aware Position Size & Break-Even Calculator */}
+                    <StockPositionCalculator
+                      symbol={selectedSymbol}
+                      ltp={ltp}
+                      suggestedEntry={
+                        activePattern?.geometry.idealEntry ??
+                        longTrend?.bullRun?.pyramidPlan.starterEntry ??
+                        ltp
+                      }
+                      suggestedStopLoss={
+                        activePattern?.geometry.stopLoss ??
+                        longTrend?.tradePlan.initialStopLoss ??
+                        null
+                      }
+                      suggestedTarget={
+                        activePattern?.geometry.target1 ??
+                        longTrend?.tradePlan.target2R ??
+                        null
+                      }
+                    />
 
                     {/* Direct Paper Execution & Portfolio Heat */}
                     <PatternInlinePaperPanel

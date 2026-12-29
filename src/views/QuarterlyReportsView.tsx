@@ -822,7 +822,11 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     const isBlocked = (r: QuarterlyReportRow) =>
       r.coreQuality.flag === 'Data Anomaly' ||
       r.balanceSheetRisk.isHardRisk ||
-      r.balanceSheetRisk.flag === 'Severe Risk';
+      r.balanceSheetRisk.flag === 'Severe Risk' ||
+      (r.eps !== null && r.eps <= 0) ||
+      (r.netProfitCr !== null && r.netProfitCr <= 0) ||
+      r.verdict === 'Weak / Overvalued' ||
+      r.verdict === 'Insufficient Data';
     const avgOf = (vals: Array<number | null | undefined>, maxVal?: number): number | null => {
       const clean = vals.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
       if (clean.length === 0) return null;
@@ -910,7 +914,13 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
             parts.push(
               r.coreQuality.flag === 'Data Anomaly'
                 ? 'Blocked: Data Anomaly'
-                : `Blocked: ${r.balanceSheetRisk.flag}`
+                : r.eps !== null && r.eps <= 0
+                  ? `Blocked: Neg. EPS ${r.eps.toFixed(2)}`
+                  : r.netProfitCr !== null && r.netProfitCr <= 0
+                    ? `Blocked: Loss (${r.netProfitCr.toFixed(1)} Cr)`
+                    : r.balanceSheetRisk.isHardRisk || r.balanceSheetRisk.flag === 'Severe Risk'
+                      ? `Blocked: ${r.balanceSheetRisk.flag}`
+                      : `Blocked: ${r.verdict}`
             );
           }
           if (r.pe !== null && r.pe > 0 && secAvgPe !== null && secAvgPe > 0) {
@@ -1415,105 +1425,106 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 min-w-0 max-w-full">
+    <div className="space-y-2 min-w-0 max-w-full font-mono">
       <FundamentalMenuBar
         active="quarterly-reports"
         activeSymbol={selected?.symbol ?? null}
         onSelect={onSelectFundamentalMenu}
       />
 
-      <section className="min-w-0 max-w-full border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <FileBarChart2 className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-              <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                Quarterly Report Analyzer &amp; Financial Statements
-              </h2>
-            </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-2xl">
-              FY / Quarter anusar P&amp;L Statement, Balance Sheet, Cash Flow, Paid-Up &amp; Market Cap (Low/Mid/High Cap), Value-Trap Shield, ra CSV export ekai thau ma.
-            </p>
+      <section className="min-w-0 max-w-full border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] p-2.5 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-[#1f293b] pb-1.5">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="bbg-fn-tag">QR &lt;GO&gt;</span>
+            <FileBarChart2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-amber-400 truncate">
+              Quarterly Earnings &amp; Statements Desk
+            </h2>
+            <span className="hidden xl:inline text-[10px] text-slate-500 uppercase truncate">
+              P&amp;L · BS · CF · Paid-Up · Value-Trap Shield
+            </span>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 shrink-0">
             <button
               type="button"
               disabled={filteredRows.length === 0}
               onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border border-slate-200 dark:border-[#263349] bg-slate-50 dark:bg-[#020408] hover:border-amber-500/60 disabled:opacity-50 text-[10px] font-bold uppercase text-slate-700 dark:text-slate-200 cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export Full CSV ({filteredRows.length})</span>
+              <Download className="w-3 h-3" />
+              <span>CSV ({filteredRows.length})</span>
             </button>
             <button
               type="button"
               disabled={savingSnap || (summary?.totalEvaluated ?? 0) === 0}
               onClick={() => void handleSaveSnapshot()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border border-slate-200 dark:border-[#263349] bg-slate-50 dark:bg-[#020408] hover:border-amber-500/60 disabled:opacity-50 text-[10px] font-bold uppercase text-slate-700 dark:text-slate-200 cursor-pointer"
             >
-              <Camera className="w-3.5 h-3.5" />
-              <span>{savingSnap ? 'Saving…' : 'Save Snapshot (PG)'}</span>
+              <Camera className="w-3 h-3" />
+              <span>{savingSnap ? 'SAVING…' : 'SNAP'}</span>
             </button>
             <button
               type="button"
               disabled={backfilling}
               onClick={() => void handleBackfillHistory()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/70 dark:bg-emerald-950/30 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/50 disabled:opacity-50 text-xs font-medium text-emerald-800 dark:text-emerald-300 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border border-emerald-500/40 bg-emerald-950/30 hover:bg-emerald-950/60 disabled:opacity-50 text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300 cursor-pointer"
               title="Pull multi-quarter historical filings (Q1–Q4 across prior FYs) directly from ShareSansar for YoY/QoQ growth"
             >
-              <Database className={`w-3.5 h-3.5 ${backfilling ? 'animate-pulse' : ''}`} />
-              <span>{backfilling ? 'Syncing ShareSansar…' : 'Sync ShareSansar (10)'}</span>
+              <Database className={`w-3 h-3 ${backfilling ? 'animate-pulse' : ''}`} />
+              <span>{backfilling ? 'SYNCING…' : 'SYNC SS (10)'}</span>
             </button>
             <button
               type="button"
               onClick={() => onSelectFundamentalMenu('monitor')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border border-slate-200 dark:border-[#263349] bg-slate-50 dark:bg-[#020408] hover:border-amber-500/60 text-[10px] font-bold uppercase text-slate-700 dark:text-slate-200 cursor-pointer"
             >
-              <Database className="w-3.5 h-3.5" />
-              <span>Pull Reports</span>
+              <Database className="w-3 h-3" />
+              <span>PULL</span>
             </button>
             <button
               type="button"
               disabled={loading}
               onClick={() => void loadData()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-medium cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-sm bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-black text-[10px] font-bold uppercase cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
+              <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+              <span>REFRESH</span>
             </button>
           </div>
         </div>
 
         {snapMessage && (
-          <div className="border border-emerald-200 dark:border-emerald-900/60 rounded-md px-3 py-2 bg-emerald-50/70 dark:bg-emerald-950/30 text-xs text-emerald-700 dark:text-emerald-300">
+          <div className="border border-emerald-500/40 rounded-sm px-2.5 py-1 bg-emerald-950/30 text-[10px] text-emerald-300">
             {snapMessage}
           </div>
         )}
 
-        {/* Color-Coded Decision KPI Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+        {/* Dense Bloomberg Decision KPI Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1">
           {[
-            { label: 'Ready to Buy', val: String(summary?.sniperBuyZoneCount ?? 0), sub: `${summary?.inBuyZoneCount ?? 0} in zone`, cls: 'text-emerald-700 dark:text-emerald-400', box: 'border-emerald-200 dark:border-emerald-900/70 bg-emerald-50/40 dark:bg-emerald-950/20' },
-            { label: 'Near Zone ≤8%', val: String(summary?.nearBuyZoneCount ?? 0), sub: 'watchlist zone', cls: 'text-blue-700 dark:text-blue-400', box: 'border-blue-200 dark:border-blue-900/70 bg-blue-50/40 dark:bg-blue-950/20' },
-            { label: 'Est. Div ≥10%', val: String(summary?.highDivCapacityCount ?? 0), sub: summary?.avgEstDividendPct !== null && summary?.avgEstDividendPct !== undefined ? `avg ~${summary.avgEstDividendPct.toFixed(1)}%` : 'on Paid-Up', cls: 'text-emerald-700 dark:text-emerald-400', box: 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
-            { label: 'Avoid / Red Flags', val: String(summary?.avoidRiskCount ?? 0), sub: 'blocked from Buy', cls: 'text-red-700 dark:text-red-400', box: 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' },
-            { label: 'Neg. Reserve', val: String(summary?.negReserveCount ?? 0), sub: 'div blocked', cls: (summary?.negReserveCount ?? 0) > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-400', box: (summary?.negReserveCount ?? 0) > 0 ? 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
-            { label: 'Debt Stress', val: String(summary?.debtStressCount ?? 0), sub: 'D/E >2.5x / IntCov', cls: (summary?.debtStressCount ?? 0) > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-400', box: (summary?.debtStressCount ?? 0) > 0 ? 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
-            { label: 'Falling Knives', val: String(summary?.fallingKnifeCount ?? 0), sub: 'wait for base', cls: (summary?.fallingKnifeCount ?? 0) > 0 ? 'text-red-700 dark:text-red-400' : 'text-slate-600 dark:text-slate-400', box: (summary?.fallingKnifeCount ?? 0) > 0 ? 'border-red-200 dark:border-red-900/70 bg-red-50/40 dark:bg-red-950/20' : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
-            { label: 'Analyzed / TTM', val: `${summary?.totalEvaluated ?? 0}`, sub: `${summary?.epsTtmCoverageCount ?? 0} TTM · ${summary?.epsAnnualizedFallbackCount ?? 0} Ann.`, cls: 'text-slate-900 dark:text-slate-100', box: 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60' },
+            { label: 'BUY ZONE', val: String(summary?.sniperBuyZoneCount ?? 0), sub: `${summary?.inBuyZoneCount ?? 0} in zone`, cls: 'text-emerald-600 dark:text-emerald-400', box: 'border-emerald-500/35 bg-emerald-950/15' },
+            { label: 'NEAR ≤8%', val: String(summary?.nearBuyZoneCount ?? 0), sub: 'watchlist', cls: 'text-sky-600 dark:text-sky-400', box: 'border-sky-500/35 bg-sky-950/15' },
+            { label: 'DIV ≥10%', val: String(summary?.highDivCapacityCount ?? 0), sub: summary?.avgEstDividendPct !== null && summary?.avgEstDividendPct !== undefined ? `avg ${summary.avgEstDividendPct.toFixed(1)}%` : 'Paid-Up', cls: 'text-emerald-600 dark:text-emerald-400', box: 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
+            { label: 'RED FLAGS', val: String(summary?.avoidRiskCount ?? 0), sub: 'blocked', cls: 'text-rose-600 dark:text-rose-400', box: 'border-rose-500/35 bg-rose-950/15' },
+            { label: 'NEG. RES', val: String(summary?.negReserveCount ?? 0), sub: 'div block', cls: (summary?.negReserveCount ?? 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500', box: (summary?.negReserveCount ?? 0) > 0 ? 'border-rose-500/35 bg-rose-950/15' : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
+            { label: 'DEBT STR', val: String(summary?.debtStressCount ?? 0), sub: 'D/E >2.5x', cls: (summary?.debtStressCount ?? 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500', box: (summary?.debtStressCount ?? 0) > 0 ? 'border-rose-500/35 bg-rose-950/15' : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
+            { label: 'FALL KNIFE', val: String(summary?.fallingKnifeCount ?? 0), sub: 'wait base', cls: (summary?.fallingKnifeCount ?? 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500', box: (summary?.fallingKnifeCount ?? 0) > 0 ? 'border-rose-500/35 bg-rose-950/15' : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
+            { label: 'EVAL / TTM', val: `${summary?.totalEvaluated ?? 0}`, sub: `${summary?.epsTtmCoverageCount ?? 0}T · ${summary?.epsAnnualizedFallbackCount ?? 0}A`, cls: 'text-amber-600 dark:text-amber-400', box: 'border-amber-500/35 bg-amber-950/10' },
           ].map((k) => (
             <div
               key={k.label}
-              className={`border rounded-md p-2.5 ${k.box}`}
+              className={`border rounded-sm px-2 py-1 ${k.box}`}
             >
-              <div className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
-                {k.label}
-              </div>
-              <div className={`mt-0.5 text-sm font-bold font-mono tabular-nums ${k.cls}`}>
-                {k.val}
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[9px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 truncate">
+                  {k.label}
+                </span>
+                <span className={`text-xs font-bold tabular-nums ${k.cls}`}>
+                  {k.val}
+                </span>
               </div>
               {'sub' in k && k.sub ? (
-                <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">{k.sub}</div>
+                <div className="text-[9px] text-slate-500 dark:text-slate-500 truncate">{k.sub}</div>
               ) : null}
             </div>
           ))}

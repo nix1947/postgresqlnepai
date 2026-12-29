@@ -71,38 +71,38 @@ export const MarketTrendCommandBar: React.FC = () => {
   }
 
   return (
-    <div className="border-b border-slate-200 dark:border-slate-800 bg-white/90 dark:bg-slate-900/90 backdrop-blur-sm">
-      {/* Compact Always-Visible Command Strip */}
-      <div className="max-w-[1620px] mx-auto px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
+    <div className="border-b border-slate-200 dark:border-[#1a2232] bg-white/95 dark:bg-[#060912] font-mono">
+      {/* Compact Always-Visible Terminal Tape */}
+      <div className="px-2.5 sm:px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
           {/* Traffic Light + Score + Deploy Guidance */}
           <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-bold tracking-wide shrink-0 ${LIGHT_BADGE[pulse.trafficLight]}`}
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border text-[9px] font-bold tracking-wider uppercase shrink-0 ${LIGHT_BADGE[pulse.trafficLight]}`}
             title={pulse.actionHeadline}
           >
-            <Activity className="w-3 h-3" />
+            <Activity className="w-2.5 h-2.5" />
             <span>{pulse.trafficLightLabel}</span>
-            <span className="opacity-85 font-mono">({pulse.score})</span>
+            <span className="opacity-85">({pulse.score})</span>
           </span>
 
-          <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
-            Deploy <strong className="text-slate-900 dark:text-white">{pulse.recommendedDeployPctRange}</strong>
-            <span className="text-slate-400"> · Cash {pulse.recommendedCashPctRange}</span>
+          <span className="tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
+            DEPLOY <strong className="text-slate-900 dark:text-slate-100">{pulse.recommendedDeployPctRange}</strong>
+            <span className="text-slate-400"> · CASH {pulse.recommendedCashPctRange}</span>
           </span>
 
           {/* Breadth */}
-          <span className="font-mono tabular-nums whitespace-nowrap">
-            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">{pulse.breadth.advancers}A</span>
-            <span className="text-slate-400">/</span>
-            <span className="text-rose-700 dark:text-rose-400 font-semibold">{pulse.breadth.decliners}D</span>
+          <span className="tabular-nums whitespace-nowrap">
+            <span className="text-emerald-700 dark:text-emerald-400 font-bold">{pulse.breadth.advancers}A</span>
+            <span className="text-slate-500">/</span>
+            <span className="text-rose-700 dark:text-rose-400 font-bold">{pulse.breadth.decliners}D</span>
             <span className="text-slate-400 ml-1">({pulse.breadth.breadthPct.toFixed(0)}%)</span>
           </span>
 
           {/* Turnover Pulse */}
-          <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
+          <span className="tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
             Rs {pulse.liquidity.turnoverCr.toFixed(0)} Cr
             {pulse.volumeProjectionFactor && pulse.volumeProjectionFactor > 1 && (
-              <span className="text-blue-600 dark:text-blue-400 ml-1">
+              <span className="text-sky-600 dark:text-sky-400 ml-1">
                 (proj {pulse.liquidity.projectedTurnoverCr.toFixed(0)})
               </span>
             )}
@@ -116,7 +116,7 @@ export const MarketTrendCommandBar: React.FC = () => {
           {/* NRB Macro Liquidity */}
           {pulse.macro.status !== 'NO_DATA' && (
             <span
-              className={`inline-flex items-center gap-1 font-mono tabular-nums whitespace-nowrap ${
+              className={`inline-flex items-center gap-1 tabular-nums whitespace-nowrap ${
                 pulse.macro.status === 'SUPPORTIVE'
                   ? 'text-emerald-700 dark:text-emerald-400'
                   : pulse.macro.status === 'TIGHT'
@@ -125,7 +125,7 @@ export const MarketTrendCommandBar: React.FC = () => {
               }`}
               title={pulse.macro.summary}
             >
-              <Landmark className="w-3 h-3 shrink-0" />
+              <Landmark className="w-2.5 h-2.5 shrink-0" />
               {pulse.macro.cdRatioPct !== null && <span>CD {pulse.macro.cdRatioPct.toFixed(1)}%</span>}
               {pulse.macro.interbankRatePct !== null && (
                 <span>· IB {pulse.macro.interbankRatePct.toFixed(2)}%</span>
@@ -135,9 +135,9 @@ export const MarketTrendCommandBar: React.FC = () => {
 
           {/* Hot Sectors */}
           {pulse.hotSectors.length > 0 && (
-            <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-200 whitespace-nowrap">
-              <Flame className="w-3 h-3 text-amber-500 shrink-0" />
-              <span className="font-medium">
+            <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+              <Flame className="w-2.5 h-2.5 text-amber-500 shrink-0" />
+              <span className="font-semibold">
                 {pulse.hotSectors.map((s) => `${s.sector} (${fmtSigned(s.avgChangePct, 1)})`).join(' · ')}
               </span>
             </span>
@@ -146,49 +146,49 @@ export const MarketTrendCommandBar: React.FC = () => {
           {/* FTD / Distribution Day Alert Chips */}
           {pulse.turnSignals.ftdDetected && (
             <span
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-emerald-500/40 bg-emerald-950/50 text-[9px] font-bold uppercase text-emerald-300"
               title={pulse.turnSignals.ftdNote ?? 'Follow-Through Day detected'}
             >
-              <TrendingUp className="w-3 h-3" />
-              <span>FTD Rally Start</span>
+              <TrendingUp className="w-2.5 h-2.5" />
+              <span>FTD</span>
             </span>
           )}
           {pulse.turnSignals.distributionAlertLevel === 'HIGH' && (
             <span
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-[10px] font-semibold text-rose-700 dark:text-rose-300"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-rose-500/40 bg-rose-950/50 text-[9px] font-bold uppercase text-rose-300"
               title={pulse.turnSignals.topWarning ?? 'Heavy distribution'}
             >
-              <ShieldAlert className="w-3 h-3" />
-              <span>{pulse.turnSignals.distributionDays25d} Dist Days</span>
+              <ShieldAlert className="w-2.5 h-2.5" />
+              <span>{pulse.turnSignals.distributionDays25d} DIST</span>
             </span>
           )}
           {pulse.turnSignals.distributionAlertLevel === 'WATCH' && (
             <span
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/50 text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-amber-500/40 bg-amber-950/40 text-[9px] font-bold uppercase text-amber-300"
               title={pulse.turnSignals.topWarning ?? 'Watch distribution days'}
             >
-              <AlertTriangle className="w-3 h-3" />
-              <span>{pulse.turnSignals.distributionDays25d} Dist Days</span>
+              <AlertTriangle className="w-2.5 h-2.5" />
+              <span>{pulse.turnSignals.distributionDays25d} DIST</span>
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => void loadPulse()}
-            className="p-1 rounded text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-0.5 rounded-sm text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
             title="Refresh market pulse"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
           </button>
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-[10px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-slate-200 dark:border-[#1c2638] text-[9px] font-bold uppercase text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 whitespace-nowrap"
           >
-            <span>{expanded ? 'Hide Sectors' : 'Trend & Sectors'}</span>
-            {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            <span>{expanded ? 'HIDE' : 'SECTORS'}</span>
+            {expanded ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
           </button>
         </div>
       </div>

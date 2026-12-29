@@ -202,145 +202,108 @@ export const CatalystCalendarView: React.FC<CatalystCalendarViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header & Primary Action */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <CalendarClock className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              Catalysts, Promoter Lock-Ins &amp; Corporate Calendar
-            </h2>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-3xl">
-            Live NEPSE Corporate Portal disclosures, Google Search grounded distillation, promoter unlock overhang countdowns, book-closure / AGM dates, fiscal reporting cutoffs, and deep buy-zone triggers.
-          </p>
+    <div className="space-y-2 font-mono">
+      {/* Bloomberg EVTS <GO> Header */}
+      <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="bbg-fn-tag">EVTS &lt;GO&gt;</span>
+          <CalendarClock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-amber-400 truncate">
+            Catalysts, Lock-Ins &amp; Corporate Calendar
+          </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => void loadCatalysts()}
             disabled={loading || crawling}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] bg-slate-50 dark:bg-[#020408] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Reload Calendar</span>
+            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+            <span>RELOAD</span>
           </button>
           <button
             type="button"
             onClick={() => void handleFetchAndPushKb()}
             disabled={crawling}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[10px] font-bold uppercase rounded-sm bg-amber-500 hover:bg-amber-400 text-black disabled:opacity-50 whitespace-nowrap shrink-0"
           >
-            <Database className={`w-3.5 h-3.5 ${crawling ? 'animate-spin' : ''}`} />
-            <span>
-              {crawling
-                ? 'Fetching & Distilling…'
-                : 'Fetch Disclosures, Distill & Push GitHub'}
-            </span>
+            <Database className={`w-3 h-3 ${crawling ? 'animate-spin' : ''}`} />
+            <span>{crawling ? 'SYNCING…' : 'SYNC & PUSH KB'}</span>
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="px-4 py-3 rounded-md border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 text-xs text-rose-700 dark:text-rose-300">
+        <div className="px-2.5 py-1.5 rounded-sm border border-rose-500/40 bg-rose-950/30 text-[10.5px] text-rose-300">
           {error}
         </div>
       )}
 
       {crawlMessage && (
-        <div className="px-4 py-3 rounded-md border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/30 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
+        <div className="px-2.5 py-1.5 rounded-sm border border-emerald-500/40 bg-emerald-950/30 text-[10.5px] text-emerald-300 flex items-center gap-1.5">
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
           <span>{crawlMessage}</span>
         </div>
       )}
 
-      {/* Summary KPI Cards */}
+      {/* Compact Bloomberg KPI Strip */}
       {data && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4 space-y-1">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Nepal Fiscal Year &amp; Poush Cutoff
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-1">
+          <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] uppercase text-slate-500">FY &amp; POUSH</span>
+              <span className="text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums">FY {data.fiscalContext.currentFy}</span>
             </div>
-            <div className="text-lg font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-              FY {data.fiscalContext.currentFy}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-              Poush End ~{data.fiscalContext.poushEndApproxDate} (
-              {data.fiscalContext.daysUntilPoushEnd >= 0
-                ? `${data.fiscalContext.daysUntilPoushEnd}d left`
-                : 'Passed'}
-              )
+            <div className="text-[9.5px] text-slate-500 tabular-nums">
+              ~{data.fiscalContext.poushEndApproxDate} ({data.fiscalContext.daysUntilPoushEnd >= 0 ? `${data.fiscalContext.daysUntilPoushEnd}d left` : 'Passed'})
             </div>
           </div>
-
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4 space-y-1">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Promoter Lock-In Overhangs
+          <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] uppercase text-slate-500">LOCK-IN OVERHANG</span>
+              <span className="text-xs font-bold text-amber-600 dark:text-amber-400 tabular-nums">{data.kbSummary.upcomingLockInsCount}/{data.kbSummary.totalLockInEvents}</span>
             </div>
-            <div className="text-lg font-mono font-bold text-amber-600 dark:text-amber-400 tabular-nums">
-              {data.kbSummary.upcomingLockInsCount}{' '}
-              <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                upcoming / {data.kbSummary.totalLockInEvents} indexed
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              Supply unlock watch inside 180d
-            </div>
+            <div className="text-[9.5px] text-slate-500">Unlock watch &lt;180d</div>
           </div>
-
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4 space-y-1">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Dividends, Rights &amp; AGMs
+          <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] uppercase text-slate-500">DIV / RIGHT / AGM</span>
+              <span className="text-xs font-bold text-sky-600 dark:text-sky-400 tabular-nums">{data.kbSummary.upcomingBookClosuresCount}/{data.kbSummary.totalCorporateActions}</span>
             </div>
-            <div className="text-lg font-mono font-bold text-blue-600 dark:text-blue-400 tabular-nums">
-              {data.kbSummary.upcomingBookClosuresCount}{' '}
-              <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                active / {data.kbSummary.totalCorporateActions} actions
-              </span>
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              Feeds bonus-adjusted chart back-adjustment
-            </div>
+            <div className="text-[9.5px] text-slate-500">Active corporate actions</div>
           </div>
-
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4 space-y-1">
-            <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-              Knowledge Base &amp; Sync
+          <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] uppercase text-slate-500">KB DISCLOSURES</span>
+              <span className="text-xs font-bold text-slate-900 dark:text-slate-100 tabular-nums">{data.kbSummary.totalNotices}</span>
             </div>
-            <div className="text-lg font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-              {data.kbSummary.totalNotices} disclosures
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {data.kbSummary.totalCompaniesIndexed} companies · Search{' '}
-              {data.geminiConfigured ? 'Ready' : 'Standard'} · GitHub{' '}
-              {data.hasGitHubToken ? 'Connected' : 'Local'}
-            </div>
+            <div className="text-[9.5px] text-slate-500 truncate">{data.kbSummary.totalCompaniesIndexed} cos · {data.hasGitHubToken ? 'GH ON' : 'LOCAL'}</div>
           </div>
         </div>
       )}
 
       {/* Search & Filter Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 border border-slate-200 dark:border-slate-800 rounded-md p-1 bg-white dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-0.5 border border-slate-200 dark:border-[#1f293b] rounded-sm p-0.5 bg-white dark:bg-[#000000]">
           {(
             [
-              ['all', 'All Catalysts'],
-              ['lockins', `Lock-Ins (${filteredLockIns.length})`],
-              ['actions', `Dividends & AGM (${filteredActions.length})`],
-              ['deadlines', `Timeline (${filteredDeadlines.length})`],
-              ['triggers', `Buy-Zone & Q4 Beats (${filteredTriggers.length})`],
+              ['all', 'ALL'],
+              ['lockins', `LOCK-INS (${filteredLockIns.length})`],
+              ['actions', `DIV/AGM (${filteredActions.length})`],
+              ['deadlines', `TIMELINE (${filteredDeadlines.length})`],
+              ['triggers', `TRIGGERS (${filteredTriggers.length})`],
             ] as Array<[CatalystFilterTab, string]>
           ).map(([id, label]) => (
             <button
               key={id}
               type="button"
               onClick={() => setActiveTab(id)}
-              className={`px-3 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              className={`px-2 py-0.5 rounded-sm text-[10px] font-bold uppercase transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === id
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-amber-500 text-black'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#0b111c]'
               }`}
             >
               {label}
@@ -348,14 +311,14 @@ export const CatalystCalendarView: React.FC<CatalystCalendarViewProps> = ({
           ))}
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+        <div className="relative w-full sm:w-56">
+          <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter ticker, sector, or event…"
-            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-600"
+            placeholder="Filter ticker, event…"
+            className="w-full pl-6 pr-2 py-1 text-[10px] rounded-sm border border-slate-200 dark:border-[#263349] bg-white dark:bg-[#020408] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-amber-500"
           />
         </div>
       </div>

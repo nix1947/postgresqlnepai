@@ -28,7 +28,9 @@ import {
   Landmark,
   Layers,
   LayoutGrid,
+  Maximize2,
   Menu,
+  Minimize2,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -53,6 +55,7 @@ import { type FundamentalMenuId } from './components/FundamentalMenuBar';
 import { InfoTip } from './components/InfoTip';
 import type { GuideStepTarget } from './components/OnboardingGuideModal';
 import { Stock360Bar, type Stock360Tab } from './components/Stock360Bar';
+import { TerminalQuickSearch } from './components/TerminalQuickSearch';
 import { ViewErrorBoundary } from './components/ViewErrorBoundary';
 import { GlobalSessionModeSwitch } from './context/SessionModeContext';
 import { MarketTrendCommandBar } from './components/common/MarketTrendCommandBar';
@@ -253,6 +256,7 @@ interface NavGroupConfig {
   items: Array<{
     id: NavTab;
     label: string;
+    shortLabel: string;
     icon: React.ComponentType<{ className?: string }>;
   }>;
 }
@@ -262,47 +266,47 @@ const NAV_GROUPS: NavGroupConfig[] = [
     id: 'start',
     label: 'Command & Execution',
     items: [
-      { id: 'today', label: 'Today Briefing', icon: Home },
-      { id: 'watchlist', label: 'Watchlist & Charts', icon: Star },
-      { id: 'stock-terminal', label: 'Stock 360 Terminal', icon: Compass },
-      { id: 'pro-alpha', label: 'Pro Alpha Desk', icon: Crosshair },
-      { id: 'pattern-finder', label: 'Pattern Finder & Paper', icon: CandlestickChart },
-      { id: 'portfolio', label: 'Portfolio & Trade Desk', icon: Briefcase },
-      { id: 'long-trend', label: 'Bull-Run & Trend Catcher', icon: TrendingUp },
-      { id: 'live-market', label: 'Live Market Intel', icon: Radio },
-      { id: 'ai-agents', label: 'AI Trader & Value Agents', icon: Bot },
-      { id: 'pro-command', label: 'Track Record & Alerts', icon: ShieldCheck },
-      { id: 'edge-risk-lab', label: 'Edge & Risk Lab', icon: Gauge },
-      { id: 'learn-academy', label: 'Learn Academy (4-Yr)', icon: GraduationCap },
+      { id: 'live-market', label: 'Live Market Intel', shortLabel: 'Live Market', icon: Radio },
+      { id: 'today', label: 'Today Briefing', shortLabel: 'Briefing', icon: Home },
+      { id: 'stock-terminal', label: 'Stock 360 Terminal', shortLabel: 'Stock 360', icon: Compass },
+      { id: 'watchlist', label: 'Watchlist & Charts', shortLabel: 'Watchlist', icon: Star },
+      { id: 'pro-alpha', label: 'Pro Alpha Desk', shortLabel: 'Pro Alpha', icon: Crosshair },
+      { id: 'pattern-finder', label: 'Pattern Finder & Paper', shortLabel: 'Patterns', icon: CandlestickChart },
+      { id: 'portfolio', label: 'Portfolio & Trade Desk', shortLabel: 'Portfolio', icon: Briefcase },
+      { id: 'long-trend', label: 'Bull-Run & Trend Catcher', shortLabel: 'Bull-Run', icon: TrendingUp },
+      { id: 'ai-agents', label: 'AI Trader & Value Agents', shortLabel: 'AI Agents', icon: Bot },
+      { id: 'pro-command', label: 'Track Record & Alerts', shortLabel: 'Track/Alerts', icon: ShieldCheck },
+      { id: 'edge-risk-lab', label: 'Edge & Risk Lab', shortLabel: 'Risk Lab', icon: Gauge },
+      { id: 'learn-academy', label: 'Learn Academy (4-Yr)', shortLabel: 'Academy', icon: GraduationCap },
     ],
   },
   {
     id: 'discovery',
     label: 'Screeners & Market Flow',
     items: [
-      { id: 'screener-hub', label: 'Unified Screener Hub', icon: SlidersHorizontal },
-      { id: 'margin-trades', label: 'Margin Trades Intel', icon: Activity },
-      { id: 'mutual-funds', label: 'Mutual Fund Holdings', icon: Landmark },
-      { id: 'market-flow-hub', label: 'Market & Sector Flow', icon: BarChart3 },
-      { id: 'floorsheet-hub', label: 'Floor Sheet & Brokers', icon: Layers },
+      { id: 'screener-hub', label: 'Unified Screener Hub', shortLabel: 'Screener', icon: SlidersHorizontal },
+      { id: 'margin-trades', label: 'Margin Trades Intel', shortLabel: 'Margin', icon: Activity },
+      { id: 'mutual-funds', label: 'Mutual Fund Holdings', shortLabel: 'Mutual Funds', icon: Landmark },
+      { id: 'market-flow-hub', label: 'Market & Sector Flow', shortLabel: 'Market Flow', icon: BarChart3 },
+      { id: 'floorsheet-hub', label: 'Floor Sheet & Brokers', shortLabel: 'Floor Sheet', icon: Layers },
     ],
   },
   {
     id: 'research',
     label: 'Fundamentals & Risk',
     items: [
-      { id: 'quarterly-reports', label: 'Quarterly Reports', icon: FileBarChart2 },
-      { id: 'fundamentals-hub', label: 'Fundamentals & Filings', icon: Scale },
-      { id: 'risk-hub', label: 'Risk & Macro Shield', icon: ShieldAlert },
+      { id: 'quarterly-reports', label: 'Quarterly Reports', shortLabel: 'Q-Reports', icon: FileBarChart2 },
+      { id: 'fundamentals-hub', label: 'Fundamentals & Filings', shortLabel: 'Fundamentals', icon: Scale },
+      { id: 'risk-hub', label: 'Risk & Macro Shield', shortLabel: 'Risk Shield', icon: ShieldAlert },
     ],
   },
   {
     id: 'system',
     label: 'Methodology & System',
     items: [
-      { id: 'algorithms', label: 'Algorithms', icon: BookOpen },
-      { id: 'scheduler', label: 'Scheduler & Data', icon: CalendarClock },
-      { id: 'settings', label: 'Settings', icon: Settings },
+      { id: 'algorithms', label: 'Algorithms', shortLabel: 'Algorithms', icon: BookOpen },
+      { id: 'scheduler', label: 'Scheduler & Data', shortLabel: 'Scheduler', icon: CalendarClock },
+      { id: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Settings },
     ],
   },
 ];
@@ -348,7 +352,7 @@ const PALETTE_NAV_ITEMS: PaletteNavTarget[] = [
 ];
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('today');
+  const [activeTab, setActiveTab] = useState<NavTab>('live-market');
   const [screenerSubTab, setScreenerSubTab] = useState<ScreenerHubSubTab>('master-screener');
   const [marketFlowSubTab, setMarketFlowSubTab] = useState<MarketFlowHubSubTab>('overview');
   const [floorSheetSubTab, setFloorSheetSubTab] = useState<FloorSheetHubSubTab>('floor-sheet-dashboard');
@@ -361,9 +365,14 @@ export default function App() {
     system: true,
   });
   const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [appFullScreen, setAppFullScreen] = useState<boolean>(false);
   const [menuSearch, setMenuSearch] = useState<string>('');
   const [proUnreadAlerts, setProUnreadAlerts] = useState<number>(0);
   const [proCommandTab, setProCommandTab] = useState<'track-record' | 'alerts' | 'presets'>('track-record');
+  const [liveWorkspaceTarget, setLiveWorkspaceTarget] = useState<{
+    tab: 'workstation' | 'paper';
+    nonce: number;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -418,7 +427,15 @@ export default function App() {
   const [pulling, setPulling] = useState<boolean>(false);
   const [toast, setToast] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
-  const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [darkMode, setDarkMode] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('nepse_theme_mode_v2');
+      if (saved === 'light') return false;
+      return true; // Default true black Bloomberg Terminal Mode
+    } catch {
+      return true;
+    }
+  });
   const [allSymbols, setAllSymbols] = useState<SymbolInfo[]>(
     () => readInstantCache<SymbolInfo[]>('nepse_symbols_v1', 900_000) ?? []
   );
@@ -451,10 +468,20 @@ export default function App() {
     dismissPausedBanner,
   } = useOnboardingGuide();
 
+  const effectiveDark = appFullScreen || darkMode;
+
   useEffect(() => {
     const root = document.documentElement;
-    if (darkMode) root.classList.add('dark');
+    if (effectiveDark) root.classList.add('dark');
     else root.classList.remove('dark');
+  }, [effectiveDark]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nepse_theme_mode_v2', darkMode ? 'dark' : 'light');
+    } catch {
+      // ignore storage errors
+    }
   }, [darkMode]);
 
   // Auto-expand sidebar group containing activeTab & record explored tab
@@ -558,6 +585,43 @@ export default function App() {
       .catch(() => null);
   }, [dates, equityOnly]);
 
+  const toggleAppFullScreen = useCallback(() => {
+    setAppFullScreen((prev) => {
+      const next = !prev;
+      if (next) {
+        try {
+          if (
+            document.fullscreenEnabled &&
+            !document.fullscreenElement &&
+            document.documentElement?.requestFullscreen
+          ) {
+            void document.documentElement.requestFullscreen().catch(() => null);
+          }
+        } catch {
+          // CSS fixed full-screen shell always handles sandboxed iframes cleanly
+        }
+      } else {
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            void document.exitFullscreen().catch(() => null);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!appFullScreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [appFullScreen]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -579,11 +643,27 @@ export default function App() {
       if (!isEditable && e.shiftKey && !e.metaKey && !e.ctrlKey && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         setFocusMode((v) => !v);
+        return;
+      }
+      if (!isEditable && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        toggleAppFullScreen();
+        return;
+      }
+      if (e.key === 'Escape' && appFullScreen && !paletteOpen && !watchlistOpen && !compareOpen && !mobileMenuOpen) {
+        setAppFullScreen(false);
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            void document.exitFullscreen().catch(() => null);
+          }
+        } catch {
+          // ignore
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [appFullScreen, paletteOpen, watchlistOpen, compareOpen, mobileMenuOpen, toggleAppFullScreen]);
 
   const handleQuickPull = async () => {
     setPulling(true);
@@ -969,19 +1049,22 @@ export default function App() {
     (marketFlowSubTab === 'explorer' || marketFlowSubTab === 'analyzer' ? explorerSymbol : null);
 
   const sidebarContent = (
-    <div className="flex flex-col h-full">
-      <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+    <div className="flex flex-col h-full bg-white dark:bg-[#060912] text-slate-900 dark:text-slate-100">
+      <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
         <button
           type="button"
           onClick={() => {
-            navigateTo('today');
+            navigateTo('live-market');
             setMobileMenuOpen(false);
           }}
-          className="flex items-center gap-2.5 min-w-0 text-left"
+          className="flex items-center gap-2 min-w-0 text-left"
         >
-          <Compass className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-          <span className="font-display font-bold text-base tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
-            NEPSE Workbench
+          <Compass className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
+          <span className="font-mono font-bold text-xs tracking-wider uppercase text-slate-900 dark:text-slate-100 whitespace-nowrap">
+            NEPSE TERM
+          </span>
+          <span className="px-1 py-0.5 text-[8px] font-mono font-bold uppercase border border-emerald-500/40 text-emerald-700 dark:text-emerald-400">
+            PRO
           </span>
         </button>
         <button
@@ -995,9 +1078,9 @@ export default function App() {
       </div>
 
       {/* Inline Quick Search Menu Filter */}
-      <div className="px-3 pt-3 pb-1">
+      <div className="px-2 pt-2 pb-1">
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={menuSearch}
@@ -1005,15 +1088,15 @@ export default function App() {
             onKeyDown={(e) => {
               if (e.key === 'Escape') setMenuSearch('');
             }}
-            placeholder="Find page… (/ or ⌘K)"
-            className="w-full pl-8 pr-7 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+            placeholder="CMD / page…"
+            className="w-full pl-6 pr-6 py-1 text-[11px] font-mono rounded-sm border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-sky-500"
             aria-label="Quick search navigation menu"
           />
           {menuSearch && (
             <button
               type="button"
               onClick={() => setMenuSearch('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               aria-label="Clear menu search"
             >
               <X className="w-3 h-3" />
@@ -1022,7 +1105,7 @@ export default function App() {
         </div>
       </div>
 
-      <nav className="flex-1 px-3 py-2 space-y-2 overflow-y-auto">
+      <nav className="flex-1 px-1.5 py-1.5 space-y-2 overflow-y-auto">
         {menuSearch.trim() ? (
           <div className="space-y-0.5">
             {PALETTE_NAV_ITEMS.filter((t) => {
@@ -1039,14 +1122,14 @@ export default function App() {
                     setMenuSearch('');
                     setMobileMenuOpen(false);
                   }}
-                  className={`w-full text-left px-2.5 py-2 rounded-md text-xs transition-colors ${
+                  className={`w-full text-left px-2 py-1.5 rounded-sm text-[11px] font-mono transition-colors ${
                     active
-                      ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-semibold'
-                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70'
+                      ? 'bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 font-bold border border-sky-200 dark:border-sky-800/80'
+                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-900 border border-transparent'
                   }`}
                 >
-                  <div className="truncate font-medium">{t.label}</div>
-                  <div className="truncate text-[10px] text-slate-400">{t.group}</div>
+                  <div className="truncate">{t.label}</div>
+                  <div className="truncate text-[9px] uppercase text-slate-400">{t.group}</div>
                 </button>
               );
             })}
@@ -1054,8 +1137,8 @@ export default function App() {
               const q = menuSearch.trim().toLowerCase();
               return t.label.toLowerCase().includes(q) || t.group.toLowerCase().includes(q);
             }).length === 0 && (
-              <div className="px-2.5 py-4 text-[11px] text-slate-400 text-center">
-                No pages match &ldquo;{menuSearch}&rdquo;
+              <div className="px-2 py-4 text-[10px] font-mono text-slate-400 text-center">
+                No match: &ldquo;{menuSearch}&rdquo;
               </div>
             )}
           </div>
@@ -1070,20 +1153,20 @@ export default function App() {
                   onClick={() =>
                     setExpandedGroups((prev) => ({ ...prev, [group.id]: !prev[group.id] }))
                   }
-                  className="w-full flex items-center justify-between px-2.5 py-1.5 rounded text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors"
+                  className="w-full flex items-center justify-between px-2 py-1 rounded-sm text-[9px] font-mono font-bold uppercase tracking-wider text-slate-500 dark:text-slate-500 hover:text-slate-900 dark:hover:text-slate-200 transition-colors"
                 >
-                  <span className={hasActive ? 'text-blue-600 dark:text-blue-400' : ''}>
+                  <span className={hasActive ? 'text-sky-600 dark:text-amber-400' : ''}>
                     {group.label}
                   </span>
                   {isOpen ? (
-                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    <ChevronDown className="w-3 h-3 shrink-0" />
                   ) : (
-                    <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+                    <ChevronRight className="w-3 h-3 shrink-0" />
                   )}
                 </button>
 
                 {isOpen && (
-                  <div className="space-y-0.5 pl-1">
+                  <div className="space-y-px">
                     {group.items.map((item) => {
                       const Icon = item.icon;
                       const active =
@@ -1100,16 +1183,16 @@ export default function App() {
                             navigateTo(item.id);
                             setMobileMenuOpen(false);
                           }}
-                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-sm text-[11px] font-mono transition-colors whitespace-nowrap border ${
                             active
-                              ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300'
-                              : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-slate-100'
+                              ? 'bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800/80 font-semibold'
+                              : 'border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-900 hover:text-slate-900 dark:hover:text-slate-100'
                           }`}
                         >
-                          <Icon className="w-4 h-4 shrink-0" />
+                          <Icon className="w-3.5 h-3.5 shrink-0 opacity-85" />
                           <span className="truncate flex-1 text-left">{item.label}</span>
                           {item.id === 'watchlist' && watchlist.length > 0 && (
-                            <span className="font-mono text-[10px] font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+                            <span className="font-mono text-[9px] font-bold tabular-nums text-amber-600 dark:text-amber-400">
                               {watchlist.length}
                             </span>
                           )}
@@ -1124,7 +1207,7 @@ export default function App() {
         )}
       </nav>
 
-      <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-3 text-xs">
+      <div className="p-2.5 border-t border-slate-200 dark:border-slate-800 space-y-2 text-[10px] font-mono">
         <label className="flex items-start gap-2.5 cursor-pointer text-slate-700 dark:text-slate-300">
           <input
             type="checkbox"
@@ -1207,9 +1290,15 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen flex bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {!focusMode && (
-        <aside className="hidden md:block w-56 lg:w-64 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 sticky top-0 h-screen">
+    <div
+      className={`terminal-shell bg-slate-50 dark:bg-[#050810] text-slate-900 dark:text-slate-100 ${
+        appFullScreen
+          ? 'dark fixed inset-0 z-20 h-screen flex overflow-hidden bg-[#050810] text-slate-100'
+          : 'min-h-screen flex'
+      }`}
+    >
+      {!focusMode && !appFullScreen && (
+        <aside className="hidden md:block w-52 lg:w-56 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white dark:bg-[#060912] sticky top-0 h-screen">
           {sidebarContent}
         </aside>
       )}
@@ -1220,83 +1309,115 @@ export default function App() {
             className="fixed inset-0 bg-slate-900/50"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-50 w-64 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 h-full">
+          <aside className="relative z-50 w-60 bg-white dark:bg-[#060912] border-r border-slate-200 dark:border-slate-800 h-full">
             {sidebarContent}
           </aside>
         </div>
       )}
 
-      <div className="flex-1 min-w-0 flex flex-col overflow-x-clip">
-        <div className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200 dark:border-slate-800">
-          <header className="px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
+      <div
+        className={`flex-1 min-w-0 flex flex-col overflow-x-clip ${
+          appFullScreen ? 'h-screen overflow-hidden' : ''
+        }`}
+      >
+        <div className="sticky top-0 z-30 shrink-0 bg-white/95 dark:bg-[#060912]/95 backdrop-blur border-b border-slate-200 dark:border-slate-800">
+          <header
+            className={`flex items-center justify-between gap-2 ${
+              appFullScreen ? 'px-2.5 py-1.5' : 'px-3 sm:px-4 py-1.5'
+            }`}
+          >
+            <div className="flex items-center gap-1.5 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-xs font-semibold text-white shrink-0 whitespace-nowrap shadow-xs"
+                className="md:hidden inline-flex items-center gap-1 px-2 py-1 rounded-sm bg-blue-600 hover:bg-blue-700 text-[11px] font-mono font-bold text-white shrink-0 whitespace-nowrap"
                 aria-label="Open navigation menu"
               >
-                <Menu className="w-4 h-4 shrink-0" />
-                <span>Menu</span>
+                <Menu className="w-3.5 h-3.5 shrink-0" />
+                <span>MENU</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setFocusMode((v) => !v)}
-                title={focusMode ? 'Show sidebar navigation menu (Shift+F)' : 'Hide sidebar menu for full-width view (Shift+F)'}
-                className={`hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border whitespace-nowrap shrink-0 transition-colors ${
-                  focusMode
-                    ? 'border-blue-500 bg-blue-600 text-white hover:bg-blue-700'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {focusMode ? (
-                  <PanelLeftOpen className="w-3.5 h-3.5" />
-                ) : (
-                  <PanelLeftClose className="w-3.5 h-3.5" />
-                )}
-                <span>{focusMode ? 'Show Menu' : 'Hide Menu'}</span>
-              </button>
+              {!appFullScreen && (
+                <button
+                  type="button"
+                  onClick={() => setFocusMode((v) => !v)}
+                  title={focusMode ? 'Show sidebar menu (Shift+F)' : 'Hide sidebar menu (Shift+F)'}
+                  className={`hidden md:inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-semibold rounded-sm border whitespace-nowrap shrink-0 transition-colors ${
+                    focusMode
+                      ? 'border-sky-500 bg-sky-950/70 text-sky-300'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {focusMode ? (
+                    <PanelLeftOpen className="w-3 h-3" />
+                  ) : (
+                    <PanelLeftClose className="w-3 h-3" />
+                  )}
+                  <span>{focusMode ? 'MENU' : 'WIDE'}</span>
+                </button>
+              )}
               {navHistory.length > 0 && (
                 <button
                   type="button"
                   onClick={handleBack}
                   title={previousNavItem ? `Back to ${previousNavItem.label}` : 'Go back'}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-sm border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-[10px] font-mono font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0 whitespace-nowrap"
                 >
-                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <ArrowLeft className="w-3 h-3" />
                   <span className="hidden sm:inline">
-                    {previousNavItem ? `Back · ${previousNavItem.label}` : 'Back'}
+                    {previousNavItem ? previousNavItem.label : 'BACK'}
                   </span>
-                  <span className="sm:hidden">Back</span>
                 </button>
               )}
-              <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-                <span className="text-slate-400 dark:text-slate-500 hidden sm:inline whitespace-nowrap">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono min-w-0">
+                <span className="text-amber-600 dark:text-amber-400 font-bold hidden sm:inline whitespace-nowrap">
                   NEPSE
                 </span>
                 <span className="text-slate-300 dark:text-slate-700 hidden sm:inline">/</span>
-                <h1 className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                <h1 className="font-mono font-bold uppercase tracking-wide text-slate-900 dark:text-slate-100 truncate">
                   {currentNav.label}
                 </h1>
                 {dates.length > 0 && (
-                  <span className="hidden md:inline text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
-                    · EOD {dates[dates.length - 1]}
+                  <span className="hidden xl:inline text-[10px] font-mono text-slate-500 dark:text-slate-500 tabular-nums whitespace-nowrap">
+                    [{dates[dates.length - 1]}]
                   </span>
                 )}
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+              <TerminalQuickSearch
+                navItems={PALETTE_NAV_ITEMS}
+                symbols={allSymbols}
+                onNavigateTab={handleNavigateTabById}
+                onOpenTerminal={inspectInTerminal}
+                onOpenValuation={inspectInValuation}
+                onOpenAnnualReports={inspectInAnnualReports}
+              />
               <GlobalSessionModeSwitch />
               <button
                 type="button"
                 onClick={() => setPaletteOpen(true)}
-                className="inline-flex items-center gap-2 px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                title="Open Command Palette (⌘K)"
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono rounded-sm border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
-                <Search className="w-3.5 h-3.5 text-slate-400" />
-                <span className="hidden sm:inline">Jump ticker or screen…</span>
-                <span className="sm:hidden">Jump</span>
-                <span className="hidden md:inline font-mono text-[10px] text-slate-400">⌘K</span>
+                <span className="text-[9px] text-slate-400">⌘K</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setLiveWorkspaceTarget({ tab: 'paper', nonce: Date.now() });
+                  navigateTo('live-market');
+                }}
+                title="Open Live Paper Trading Desk"
+                className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold rounded-sm border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                  activeTab === 'live-market' && liveWorkspaceTarget?.tab === 'paper'
+                    ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Briefcase className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                <span className="hidden lg:inline">PAPER</span>
               </button>
 
               <button
@@ -1306,16 +1427,16 @@ export default function App() {
                   navigateTo('pro-command');
                 }}
                 title="Track Record, Smart Alerts & Presets"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-semibold rounded-sm border whitespace-nowrap shrink-0 ${
                   proUnreadAlerts > 0
-                    ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300'
-                    : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span className="hidden lg:inline">Alerts</span>
+                <ShieldCheck className="w-3 h-3" />
+                <span className="hidden xl:inline">ALERTS</span>
                 {proUnreadAlerts > 0 && (
-                  <span className="font-mono tabular-nums text-[10px] font-bold">
+                  <span className="font-mono tabular-nums text-[9px] font-bold">
                     {proUnreadAlerts}
                   </span>
                 )}
@@ -1325,13 +1446,12 @@ export default function App() {
                 type="button"
                 onClick={() => setWatchlistOpen(true)}
                 title="Open Watchlist & Smart Alerts"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-semibold rounded-sm border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
-                <Bell className="w-3.5 h-3.5 text-amber-500" />
-                <span className="hidden sm:inline">Watchlist</span>
-                <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                <Bell className="w-3 h-3 text-amber-500" />
+                <span className="font-mono tabular-nums">
                   {watchlist.length}
-                  {watchlistAlertCount > 0 ? ` (${watchlistAlertCount})` : ''}
+                  {watchlistAlertCount > 0 ? `!${watchlistAlertCount}` : ''}
                 </span>
               </button>
 
@@ -1339,43 +1459,64 @@ export default function App() {
                 type="button"
                 onClick={() => setCompareOpen(true)}
                 title="Compare 2 to 4 stocks side by side"
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border whitespace-nowrap shrink-0 ${
+                className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-semibold rounded-sm border whitespace-nowrap shrink-0 ${
                   compareSymbols.length >= 2
-                    ? 'border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300'
-                    : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'border-sky-500 bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                 }`}
               >
-                <GitCompare className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Compare</span>
-                <span className="font-mono tabular-nums text-[11px]">{compareSymbols.length}</span>
+                <GitCompare className="w-3 h-3" />
+                <span className="font-mono tabular-nums">{compareSymbols.length}</span>
               </button>
 
               <button
                 type="button"
-                onClick={() => setDarkMode((v) => !v)}
-                aria-label="Toggle theme"
-                className="p-2 rounded-md border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                onClick={toggleAppFullScreen}
+                title={appFullScreen ? 'Exit Full-Screen Terminal (F or Esc)' : 'Full-Screen App Terminal (F)'}
+                className={`inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold rounded-sm border whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  appFullScreen
+                    ? 'border-sky-500 bg-blue-600 text-white hover:bg-blue-500'
+                    : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-sky-700 dark:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
               >
-                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                {appFullScreen ? (
+                  <Minimize2 className="w-3 h-3" />
+                ) : (
+                  <Maximize2 className="w-3 h-3" />
+                )}
+                <span className="hidden sm:inline">{appFullScreen ? 'EXIT' : 'FULL'}</span>
               </button>
+
+              {!appFullScreen && (
+                <button
+                  type="button"
+                  onClick={() => setDarkMode((v) => !v)}
+                  aria-label="Toggle theme"
+                  title={darkMode ? 'Switch to Light Mode' : 'Switch to Black Terminal Mode'}
+                  className="p-1.5 rounded-sm border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0b1120] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0"
+                >
+                  {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={handleQuickPull}
                 disabled={pulling}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-mono font-bold rounded-sm bg-blue-600 hover:bg-blue-500 text-white transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${pulling ? 'animate-spin' : ''}`} />
-                <span>{pulling ? 'Pulling…' : 'Pull Latest'}</span>
+                <RefreshCw className={`w-3 h-3 ${pulling ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">{pulling ? 'SYNC…' : 'SYNC'}</span>
               </button>
             </div>
           </header>
 
+          {/* Balanced 2-Row Terminal Function Bar — ALL 23 menus visible with zero orphan wrapping */}
           <nav
             aria-label="Primary menu bar"
             className={`${
-              focusMode ? 'flex' : 'flex lg:hidden'
-            } items-center gap-1 px-4 sm:px-6 py-1.5 border-t border-slate-100 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-950/70 overflow-x-auto`}
+              focusMode || appFullScreen ? 'flex' : 'flex md:hidden'
+            } flex-wrap items-center gap-0.5 px-2 py-1 border-t border-slate-200 dark:border-[#1f293b] bg-slate-100/95 dark:bg-[#000000]`}
           >
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
@@ -1389,27 +1530,34 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
+                  title={item.label}
                   onClick={() => navigateTo(item.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border text-[9.5px] font-mono font-bold transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'border-amber-500 bg-amber-500 text-black'
+                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-[#0c121d] hover:text-slate-900 dark:hover:text-amber-300'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
+                  <Icon className="w-2.5 h-2.5 shrink-0 opacity-90" />
+                  <span>{item.shortLabel}</span>
                 </button>
               );
             })}
           </nav>
         </div>
 
-        <MarketTrendCommandBar />
+        {activeTab !== 'live-market' && <MarketTrendCommandBar />}
 
         <main
-          className={`flex-1 min-w-0 p-4 sm:p-6 ${
-            focusMode ? 'lg:p-5 max-w-[1620px]' : 'lg:p-8 max-w-[1440px]'
-          } w-full mx-auto space-y-6`}
+          className={`flex-1 min-w-0 w-full mx-auto ${
+            activeTab === 'live-market'
+              ? appFullScreen
+                ? 'min-h-0 p-1 max-w-none flex flex-col overflow-hidden space-y-0'
+                : 'p-1.5 max-w-none space-y-0'
+              : appFullScreen
+                ? 'min-h-0 overflow-y-auto p-1.5 sm:p-2 max-w-none space-y-1.5'
+                : `p-2 sm:p-2.5 ${focusMode ? 'max-w-none' : 'max-w-[1680px]'} space-y-1.5`
+          }`}
         >
           {toast && (
             <div
@@ -1544,6 +1692,7 @@ export default function App() {
                   onInspectBroker={inspectBroker}
                   onOpenCompareDrawer={handleOpenCompareDrawer}
                   onAskAiAgents={inspectInAiAgents}
+                  onOpenLiveTerminal={() => navigateTo('live-market')}
                 />
               )}
               {activeTab === 'pro-alpha' && (
@@ -1587,6 +1736,12 @@ export default function App() {
                   onInspectInScreener={inspectInScreener}
                   onInspectInAnalyzer={inspectInAnalyzer}
                   onOpenCompareDrawer={handleOpenCompareDrawer}
+                  requestedWorkspaceTab={liveWorkspaceTarget?.tab}
+                  requestedWorkspaceNonce={liveWorkspaceTarget?.nonce}
+                  isFullScreen={appFullScreen}
+                  onToggleFullScreen={toggleAppFullScreen}
+                  forcedThemeMode={effectiveDark ? 'dark' : 'light'}
+                  onToggleTheme={() => setDarkMode((v) => !v)}
                 />
               )}
               {activeTab === 'screener-hub' && (

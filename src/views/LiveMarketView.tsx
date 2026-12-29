@@ -1,17 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Briefcase,
   ChevronDown,
   ChevronRight,
+  Compass,
   GitCompare,
   Info,
   Layers,
+  Maximize2,
+  Minimize2,
+  Moon,
   Plus,
+  RefreshCw,
   Star,
+  Sun,
   X,
 } from 'lucide-react';
 import { LiveAdvancedScanners } from '../components/live/LiveAdvancedScanners';
 import { LiveAiAnalystPanel } from '../components/live/LiveAiAnalystPanel';
 import { LiveAlertsPanel } from '../components/live/LiveAlertsPanel';
+import { LiveBloombergTerminal } from '../components/live/LiveBloombergTerminal';
 import { LiveChartsSuite } from '../components/live/LiveChartsSuite';
 import { LiveCommandCenter } from '../components/live/LiveCommandCenter';
 import { LiveComparisonPanel } from '../components/live/LiveComparisonPanel';
@@ -26,7 +34,6 @@ import {
 } from '../components/live/LiveStrategyAndAccuracy';
 import { LiveStrategyBacktesterPanel } from '../components/live/LiveStrategyBacktesterPanel';
 import { LiveTradeOpportunityDeck } from '../components/live/LiveTradeOpportunityDeck';
-import { ProLiveWorkstation } from '../components/live/ProLiveWorkstation';
 import { QuantumStockRadar } from '../components/live/QuantumStockRadar';
 import { LIVE_THEMES, type LiveThemeMode } from '../components/live/liveTheme';
 import { useCompareList, useWatchlist } from '../hooks/useWatchlist';
@@ -50,6 +57,12 @@ interface LiveMarketViewProps {
   onInspectInScreener: (symbol: string) => void;
   onInspectInAnalyzer: (symbol: string) => void;
   onOpenCompareDrawer: () => void;
+  requestedWorkspaceTab?: 'workstation' | 'paper' | 'overview' | 'setups';
+  requestedWorkspaceNonce?: number;
+  isFullScreen?: boolean;
+  onToggleFullScreen?: () => void;
+  forcedThemeMode?: LiveThemeMode;
+  onToggleTheme?: () => void;
 }
 
 const LIVE_WATCHLISTS_KEY = 'nepse_live_watchlists_v1';
@@ -119,8 +132,22 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
   onInspectInScreener,
   onInspectInAnalyzer,
   onOpenCompareDrawer,
+  requestedWorkspaceTab,
+  requestedWorkspaceNonce,
+  isFullScreen: propFullScreen,
+  onToggleFullScreen,
+  forcedThemeMode,
+  onToggleTheme,
 }) => {
-  const [themeMode, setThemeMode] = useState<LiveThemeMode>(() => readSavedTheme());
+  const [localThemeMode, setLocalThemeMode] = useState<LiveThemeMode>(() => readSavedTheme());
+  const themeMode: LiveThemeMode = forcedThemeMode ?? localThemeMode;
+  const setThemeMode = (val: LiveThemeMode | ((prev: LiveThemeMode) => LiveThemeMode)) => {
+    if (onToggleTheme) {
+      onToggleTheme();
+      return;
+    }
+    setLocalThemeMode(val);
+  };
   const theme = LIVE_THEMES[themeMode];
 
   const [snapshot, setSnapshot] = useState<LiveTerminalSnapshot | null>(null);
@@ -133,6 +160,7 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
   const [selectedSymbol, setSelectedSymbol] = useState('NABIL');
   const [deepDiveSymbol, setDeepDiveSymbol] = useState<string | null>(null);
   const [showLimitations, setShowLimitations] = useState(false);
+  const isFullScreen = Boolean(propFullScreen);
   const [workspaceTab, setWorkspaceTab] = useState<
     | 'workstation'
     | 'overview'
@@ -144,6 +172,12 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
     | 'compare'
     | 'intelligence'
   >('workstation');
+
+  useEffect(() => {
+    if (requestedWorkspaceTab && requestedWorkspaceNonce) {
+      setWorkspaceTab(requestedWorkspaceTab);
+    }
+  }, [requestedWorkspaceTab, requestedWorkspaceNonce]);
 
   const [setupsData, setSetupsData] = useState<LiveSetupsResponse | null>(null);
   const [setupsLoading, setSetupsLoading] = useState(false);
@@ -416,6 +450,19 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
     return m;
   }, [snapshot?.stocks]);
 
+  const terminalTape = useMemo(() => {
+    const rows = snapshot?.stocks ?? [];
+    const traded = rows.filter((r) => r.volume > 0 && Number.isFinite(r.changePct));
+    const gainers = [...traded].sort((a, b) => b.changePct - a.changePct).slice(0, 3);
+    const losers = [...traded].sort((a, b) => a.changePct - b.changePct).slice(0, 3);
+    const leaders = [...traded].sort((a, b) => b.turnover - a.turnover).slice(0, 3);
+    return { gainers, losers, leaders };
+  }, [snapshot?.stocks]);
+
+  const toggleFullScreen = useCallback(() => {
+    onToggleFullScreen?.();
+  }, [onToggleFullScreen]);
+
   const activeGroup = useMemo(
     () => groups.find((g) => g.id === activeGroupId) || groups[0],
     [groups, activeGroupId]
@@ -467,7 +514,7 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
 
   if (loading && !snapshot) {
     return (
-      <div className={`rounded-xl p-6 border space-y-4 ${theme.pageBg}`}>
+      <div className={`rounded-sm p-6 border space-y-4 ${theme.pageBg}`}>
         <div className={`h-24 animate-pulse rounded-lg ${theme.sectionCard}`} />
         <div className={`h-80 animate-pulse rounded-lg ${theme.sectionCard}`} />
       </div>
@@ -476,7 +523,7 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
 
   if (!snapshot) {
     return (
-      <div className={`rounded-xl p-8 border space-y-3 ${theme.pageBg}`}>
+      <div className={`rounded-sm p-8 border space-y-3 ${theme.pageBg}`}>
         <h2 className={`text-lg font-bold ${theme.headingText}`}>Live Market Engine Unavailable</h2>
         <p className={`text-xs ${theme.mutedText}`}>
           {loadError || 'No live snapshot or historical session has been loaded yet.'}
@@ -492,74 +539,369 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
     );
   }
 
-  return (
-    <div className={`rounded-2xl p-3 sm:p-5 border space-y-5 transition-colors ${theme.pageBg}`}>
-      {/* 1. Real-Time Market Command Center (includes Dark/Light theme switch) */}
-      <LiveCommandCenter
-        summary={snapshot.summary}
-        streamConnected={streamConnected}
-        pollingNow={pollingNow}
-        soundEnabled={soundEnabled}
-        themeMode={themeMode}
-        theme={theme}
-        compactSectors={workspaceTab === 'workstation'}
-        onChangeTheme={setThemeMode}
-        onToggleSound={() => setSoundEnabled((v) => !v)}
-        onForcePoll={() => void handleForcePoll()}
-        onChangeBaseline={(h) => void handleChangeBaseline(h)}
-        onChangePollInterval={(ms) => void handleChangePollInterval(ms)}
-        onFilterSector={(sec) => setSelectedSector(sec)}
-        selectedSector={selectedSector}
-      />
+  const isPackedTerminal = workspaceTab === 'workstation';
 
-      {/* Workspace Mode Switcher */}
-      <nav
-        aria-label="Live Terminal Workspace"
-        className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border ${theme.segmentedBg}`}
-      >
-        {(
-          [
-            ['workstation', 'Pro Workstation'],
-            ['overview', 'Macro Radar & Heatmaps'],
-            ['setups', `Trade Setups (${setupsData?.counts.confirmed ?? 0} Confirmed)`],
-            ['paper', `Paper Desk (${paperState?.openPositions.length ?? 0})`],
-            ['backtest', 'Backtest & Edge'],
-            ['scanners', 'Scanners & Patterns'],
-            ['rotation', 'Rotation & Replay'],
-            ['compare', 'Compare & Rules'],
-            ['intelligence', 'AI Copilot & Alerts'],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setWorkspaceTab(id)}
-            className={`px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
-              workspaceTab === id ? theme.activeTab : theme.inactiveTab
-            }`}
+  const workspaceTabs = [
+    ['workstation', 'Terminal'],
+    ['overview', 'Macro'],
+    ['setups', `Setups (${setupsData?.counts.confirmed ?? 0})`],
+    ['paper', `Paper (${paperState?.openPositions.length ?? 0})`],
+    ['backtest', 'Backtest'],
+    ['scanners', 'Scanners'],
+    ['rotation', 'Rotation'],
+    ['compare', 'Compare'],
+    ['intelligence', 'AI & Alerts'],
+  ] as const;
+
+  return (
+    <div
+      className={
+        isFullScreen
+          ? isPackedTerminal
+            ? `flex-1 min-h-0 border flex flex-col overflow-hidden transition-colors ${theme.pageBg}`
+            : `rounded-sm p-2.5 sm:p-3 border space-y-3 transition-colors ${theme.pageBg}`
+          : isPackedTerminal
+            ? `rounded-sm border flex flex-col overflow-hidden lg:h-[calc(100vh-58px)] min-h-[700px] lg:min-h-0 transition-colors ${theme.pageBg}`
+            : `rounded-sm p-3 sm:p-4 border space-y-4 transition-colors ${theme.pageBg}`
+      }
+    >
+      {/* COMPACT BLOOMBERG TERMINAL TOP RIBBON (shown in Terminal tab) */}
+      {isPackedTerminal ? (
+        <div
+          className={`shrink-0 border-b ${theme.border} ${
+            theme.isDark ? 'bg-black' : 'bg-slate-100'
+          }`}
+        >
+          {/* Row 1: Live NEPSE Tape + Status + Actions */}
+          <div className="px-2.5 py-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] font-mono tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+              <span
+                className={`px-1.5 py-0.5 text-[9px] font-bold tracking-wider border whitespace-nowrap ${
+                  snapshot.summary.marketStatus === 'OPEN'
+                    ? theme.badgeLive
+                    : theme.badgeClosed
+                }`}
+              >
+                {snapshot.summary.marketStatus} · {streamConnected ? 'SSE' : 'POLL'}
+              </span>
+
+              {snapshot.summary.nepseIndex && (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span className={theme.mutedText}>NEPSE</span>
+                  <span className={`font-bold ${theme.headingText}`}>
+                    {formatNum(snapshot.summary.nepseIndex.currentValue, 2)}
+                  </span>
+                  <span
+                    className={`font-semibold ${
+                      snapshot.summary.nepseIndex.perChange >= 0
+                        ? theme.positiveText
+                        : theme.negativeText
+                    }`}
+                  >
+                    {snapshot.summary.nepseIndex.change >= 0 ? '+' : ''}
+                    {formatNum(snapshot.summary.nepseIndex.change, 2)} (
+                    {formatPct(snapshot.summary.nepseIndex.perChange, true)})
+                  </span>
+                </span>
+              )}
+
+              {snapshot.summary.sensitiveIndex && (
+                <span className="hidden xl:inline-flex items-center gap-1 whitespace-nowrap text-[10px]">
+                  <span className={theme.mutedText}>SENS</span>
+                  <span className={theme.bodyText}>
+                    {formatNum(snapshot.summary.sensitiveIndex.currentValue, 2)}
+                  </span>
+                  <span
+                    className={
+                      snapshot.summary.sensitiveIndex.perChange >= 0
+                        ? theme.positiveText
+                        : theme.negativeText
+                    }
+                  >
+                    {formatPct(snapshot.summary.sensitiveIndex.perChange, true)}
+                  </span>
+                </span>
+              )}
+
+              <span className="whitespace-nowrap text-[10px]">
+                <span className={theme.mutedText}>TURN </span>
+                <span className={`font-bold ${theme.headingText}`}>
+                  {formatCrore(snapshot.summary.totalTurnover)} Cr
+                </span>
+              </span>
+
+              <span className="hidden md:inline whitespace-nowrap text-[10px]">
+                <span className={theme.mutedText}>VOL </span>
+                <span className={theme.bodyText}>
+                  {(snapshot.summary.totalVolume / 1_000_000).toFixed(2)}M
+                </span>
+              </span>
+
+              <span className="whitespace-nowrap text-[10px]">
+                <span className={theme.positiveText}>▲{snapshot.summary.advancers}</span>{' '}
+                <span className={theme.negativeText}>▼{snapshot.summary.decliners}</span>{' '}
+                <span className={theme.mutedText}>={snapshot.summary.unchanged}</span>
+              </span>
+
+              <span
+                className={`hidden 2xl:inline text-[10px] font-semibold whitespace-nowrap ${
+                  snapshot.summary.sentimentScore >= 55
+                    ? theme.positiveText
+                    : snapshot.summary.sentimentScore <= 45
+                      ? theme.negativeText
+                      : theme.warningText
+                }`}
+              >
+                {snapshot.summary.sentimentLabel} ({snapshot.summary.sentimentScore})
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleForcePoll()}
+                disabled={pollingNow}
+                className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] border cursor-pointer disabled:opacity-50 ${theme.subSurface} ${theme.bodyText} ${theme.subSurfaceHover}`}
+                title="Poll latest NEPSE snapshot now"
+              >
+                <RefreshCw className={`w-3 h-3 ${pollingNow ? 'animate-spin' : ''}`} />
+              </button>
+              {!isFullScreen && (
+                <button
+                  type="button"
+                  onClick={() => setThemeMode((m) => (m === 'dark' ? 'light' : 'dark'))}
+                  className={`inline-flex items-center px-1.5 py-0.5 text-[10px] border cursor-pointer ${theme.subSurface} ${theme.bodyText} ${theme.subSurfaceHover}`}
+                  title={`Switch to ${themeMode === 'dark' ? 'Light' : 'Dark'} mode`}
+                >
+                  {themeMode === 'dark' ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setWorkspaceTab('paper')}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold border cursor-pointer ${theme.subSurface} ${theme.positiveText} ${theme.subSurfaceHover}`}
+              >
+                <Briefcase className="w-3 h-3" />
+                <span>Paper ({paperState?.openPositions.length ?? 0})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onInspectSymbol(selectedSymbol)}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold border cursor-pointer ${theme.subSurface} ${theme.accentText} ${theme.subSurfaceHover}`}
+              >
+                <Compass className="w-3 h-3" />
+                <span>360</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleFullScreen}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold cursor-pointer ${theme.accentButton}`}
+                title="Toggle Full-Screen Terminal (F / Esc)"
+              >
+                {isFullScreen ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+                <span className="hidden sm:inline">{isFullScreen ? 'Exit' : 'Full'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Row 2: Ultra-compact single-line Workspace Tabs */}
+          <nav
+            aria-label="Live Terminal Workspace"
+            className={`px-2 py-0.5 border-t flex items-center gap-1 overflow-x-auto no-scrollbar ${theme.border}`}
           >
-            {label}
-          </button>
-        ))}
-      </nav>
+            {workspaceTabs.map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setWorkspaceTab(id)}
+                className={`px-2 py-0.5 text-[10px] font-mono font-semibold whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+                  workspaceTab === id
+                    ? theme.activeChip
+                    : `border-transparent ${theme.mutedText} hover:text-amber-300`
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        </div>
+      ) : (
+        <>
+          {/* Full-Screen Pro Terminal Live Tape Strip (for non-packed tabs) */}
+          {isFullScreen && (
+            <div
+              className={`sticky top-0 z-20 -mx-3 sm:-mx-4 -mt-3 sm:-mt-4 px-3 sm:px-4 py-2 border-b flex flex-wrap items-center justify-between gap-2 text-[11px] backdrop-blur-md ${theme.sectionCard}`}
+            >
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums min-w-0">
+                <span className={`font-display font-bold text-xs tracking-tight whitespace-nowrap ${theme.headingText}`}>
+                  NEPSE Live Terminal
+                </span>
+                {snapshot.summary.nepseIndex && (
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className={`font-bold ${theme.headingText}`}>
+                      {formatNum(snapshot.summary.nepseIndex.currentValue, 2)}
+                    </span>
+                    <span
+                      className={
+                        snapshot.summary.nepseIndex.perChange >= 0
+                          ? theme.positiveText
+                          : theme.negativeText
+                      }
+                    >
+                      {snapshot.summary.nepseIndex.change >= 0 ? '+' : ''}
+                      {formatNum(snapshot.summary.nepseIndex.change, 2)} (
+                      {formatPct(snapshot.summary.nepseIndex.perChange)})
+                    </span>
+                  </span>
+                )}
+                <span className={theme.mutedText}>
+                  Turn <strong className={theme.headingText}>{formatCrore(snapshot.summary.totalTurnover)} Cr</strong>
+                </span>
+                <span className="whitespace-nowrap">
+                  <span className={theme.positiveText}>▲{snapshot.summary.advancers}</span>{' '}
+                  <span className={theme.negativeText}>▼{snapshot.summary.decliners}</span>{' '}
+                  <span className={theme.mutedText}>={snapshot.summary.unchanged}</span>
+                </span>
+                {terminalTape.gainers.length > 0 && (
+                  <span className="hidden xl:inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className={theme.mutedText}>Gainers:</span>
+                    {terminalTape.gainers.map((g) => (
+                      <button
+                        key={`g-${g.symbol}`}
+                        type="button"
+                        onClick={() => setDeepDiveSymbol(g.symbol)}
+                        className={`hover:underline cursor-pointer ${theme.positiveText}`}
+                      >
+                        {g.symbol} {formatPct(g.changePct)}
+                      </button>
+                    ))}
+                  </span>
+                )}
+                {terminalTape.losers.length > 0 && (
+                  <span className="hidden 2xl:inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className={theme.mutedText}>Losers:</span>
+                    {terminalTape.losers.map((l) => (
+                      <button
+                        key={`l-${l.symbol}`}
+                        type="button"
+                        onClick={() => setDeepDiveSymbol(l.symbol)}
+                        className={`hover:underline cursor-pointer ${theme.negativeText}`}
+                      >
+                        {l.symbol} {formatPct(l.changePct)}
+                      </button>
+                    ))}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceTab('workstation')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-semibold whitespace-nowrap cursor-pointer ${theme.subSurface} ${theme.accentText}`}
+                >
+                  <span>Split Terminal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWorkspaceTab('paper')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                    workspaceTab === 'paper'
+                      ? 'border-emerald-500 bg-emerald-600 text-white'
+                      : `${theme.subSurface} ${theme.positiveText}`
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5" />
+                  <span>Paper Desk ({paperState?.openPositions.length ?? 0})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleFullScreen}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold whitespace-nowrap cursor-pointer ${theme.accentButton}`}
+                >
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span>Exit Full Screen</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Real-Time Market Command Center */}
+          <LiveCommandCenter
+            summary={snapshot.summary}
+            streamConnected={streamConnected}
+            pollingNow={pollingNow}
+            soundEnabled={soundEnabled}
+            themeMode={themeMode}
+            theme={theme}
+            compactSectors={isFullScreen}
+            onChangeTheme={setThemeMode}
+            onToggleSound={() => setSoundEnabled((v) => !v)}
+            onForcePoll={() => void handleForcePoll()}
+            onChangeBaseline={(h) => void handleChangeBaseline(h)}
+            onChangePollInterval={(ms) => void handleChangePollInterval(ms)}
+            onFilterSector={(sec) => setSelectedSector(sec)}
+            selectedSector={selectedSector}
+          />
+
+          {/* Workspace Mode Switcher + Full Screen Terminal Trigger */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <nav
+              aria-label="Live Terminal Workspace"
+              className={`flex flex-wrap items-center gap-1.5 p-1.5 rounded-sm border flex-1 min-w-0 ${theme.segmentedBg}`}
+            >
+              {workspaceTabs.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setWorkspaceTab(id)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    workspaceTab === id ? theme.activeTab : theme.inactiveTab
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onInspectSymbol(selectedSymbol)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-sm border transition-colors whitespace-nowrap cursor-pointer ${theme.subSurface} ${theme.bodyText} ${theme.subSurfaceHover}`}
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span>Stock 360</span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleFullScreen}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-sm transition-colors whitespace-nowrap cursor-pointer ${theme.accentButton}`}
+              >
+                {isFullScreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span>{isFullScreen ? 'Exit Full Screen' : 'Full Screen'}</span>
+              </button>
+            </div>
+          </div>
+        </>
+      )}
 
       {workspaceTab === 'workstation' && (
-        <ProLiveWorkstation
+        <LiveBloombergTerminal
           snapshot={snapshot}
           selectedSymbol={selectedSymbol}
-          onSelectSymbol={(sym) => setSelectedSymbol(sym)}
           selectedSector={selectedSector}
-          onFilterSector={(sec) => setSelectedSector(sec)}
           setupsData={setupsData}
           paperState={paperState}
           proAlpha={proAlpha}
           theme={theme}
+          onSelectSymbol={(sym) => setSelectedSymbol(sym)}
+          onFilterSector={(sec) => setSelectedSector(sec)}
           onRefreshPaper={() => void refreshPaper()}
           onAcknowledgeAlerts={() => void handleAcknowledgeAll()}
           onOpenDeepDive={(sym) => setDeepDiveSymbol(sym)}
-          onOpenValuation={(sym) => onOpenValuation(sym)}
           onInspectSymbol={(sym) => onInspectSymbol(sym)}
-          onInspectInAnalyzer={(sym) => onInspectInAnalyzer(sym)}
+          onOpenPaperDesk={() => setWorkspaceTab('paper')}
         />
       )}
 
@@ -567,7 +909,7 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
         <>
           {/* Decision Intelligence Quick Banner */}
           {setupsData && (
-            <section className={`border rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 ${theme.sectionCard}`}>
+            <section className={`border rounded-sm p-3.5 flex flex-wrap items-center justify-between gap-3 ${theme.sectionCard}`}>
               <div className="flex flex-wrap items-center gap-3 text-xs">
                 <span className={`font-display font-bold ${theme.headingText}`}>
                   Intraday Decision Pulse
@@ -622,7 +964,7 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
           />
 
           {/* 3. Multi-Watchlist & Live Pinned Monitor Strip */}
-          <section className={`border rounded-xl p-4 space-y-3 ${theme.sectionCard}`}>
+          <section className={`border rounded-sm p-4 space-y-3 ${theme.sectionCard}`}>
             <div className={`flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b ${theme.border}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <Layers className={`w-4 h-4 shrink-0 ${theme.warningText}`} />
@@ -653,7 +995,7 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
                     onChange={(e) => setPinSymbolInput(e.target.value.toUpperCase())}
                     placeholder="Pin ticker…"
                     aria-label="Pin ticker to active watchlist"
-                    className={`w-24 px-2 py-1 text-xs font-mono rounded border focus:outline-none focus:border-blue-500 ${theme.inputBg}`}
+                    className={`w-24 px-2 py-1 text-xs font-mono rounded border focus:outline-none focus:border-amber-500 ${theme.inputBg}`}
                   />
                   <button
                     type="submit"
@@ -671,7 +1013,7 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
                     onChange={(e) => setNewListName(e.target.value)}
                     placeholder="New watchlist…"
                     aria-label="Create custom watchlist group"
-                    className={`w-28 px-2 py-1 text-xs rounded border focus:outline-none focus:border-blue-500 ${theme.inputBg}`}
+                    className={`w-28 px-2 py-1 text-xs rounded border focus:outline-none focus:border-amber-500 ${theme.inputBg}`}
                   />
                   <button
                     type="submit"
@@ -905,44 +1247,46 @@ export const LiveMarketView: React.FC<LiveMarketViewProps> = ({
         </>
       )}
 
-      {/* 8. Honest Source Capabilities & Data Transparency Footer */}
-      <section className={`border rounded-xl px-4 py-3 text-xs ${theme.sectionCard}`}>
-        <button
-          type="button"
-          onClick={() => setShowLimitations((v) => !v)}
-          className={`w-full flex items-center justify-between gap-2 text-left ${theme.bodyText}`}
-        >
-          <span className="inline-flex items-center gap-2 font-medium">
-            <Info className={`w-4 h-4 shrink-0 ${theme.accentText}`} />
-            <span>
-              NEPSE Live Engine Data Policy &amp; Endpoint Boundaries ({snapshot.summary.sourceName})
+      {/* 8. Honest Source Capabilities & Data Transparency Footer (hidden in packed Bloomberg mode) */}
+      {!isPackedTerminal && (
+        <section className={`border rounded-sm px-4 py-3 text-xs ${theme.sectionCard}`}>
+          <button
+            type="button"
+            onClick={() => setShowLimitations((v) => !v)}
+            className={`w-full flex items-center justify-between gap-2 text-left ${theme.bodyText}`}
+          >
+            <span className="inline-flex items-center gap-2 font-medium">
+              <Info className={`w-4 h-4 shrink-0 ${theme.accentText}`} />
+              <span>
+                NEPSE Live Engine Data Policy &amp; Endpoint Boundaries ({snapshot.summary.sourceName})
+              </span>
             </span>
-          </span>
-          {showLimitations ? (
-            <ChevronDown className="w-4 h-4 shrink-0" />
-          ) : (
-            <ChevronRight className="w-4 h-4 shrink-0" />
-          )}
-        </button>
+            {showLimitations ? (
+              <ChevronDown className="w-4 h-4 shrink-0" />
+            ) : (
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            )}
+          </button>
 
-        {showLimitations && (
-          <div className={`mt-3 pt-3 border-t space-y-1.5 text-[11px] leading-relaxed ${theme.border} ${theme.mutedText}`}>
-            <div>
-              • Official NEPSE endpoints supply real LTP, OHLC, percentage change, cumulative
-              volume, turnover, transaction counts, VWAP, NEPSE/Sensitive/Float indices, and sector
-              sub-indices.
+          {showLimitations && (
+            <div className={`mt-3 pt-3 border-t space-y-1.5 text-[11px] leading-relaxed ${theme.border} ${theme.mutedText}`}>
+              <div>
+                • Official NEPSE endpoints supply real LTP, OHLC, percentage change, cumulative
+                volume, turnover, transaction counts, VWAP, NEPSE/Sensitive/Float indices, and sector
+                sub-indices.
+              </div>
+              <div>
+                • Partial-session RVOL and RTO are normalized by elapsed trading minutes (
+                {snapshot.summary.sessionProgressPct.toFixed(0)}% of the 4h session) against{' '}
+                {snapshot.summary.baselineWindowLabel} historical sessions.
+              </div>
+              {snapshot.summary.unavailableLimitations.map((item, i) => (
+                <div key={i}>• {item}</div>
+              ))}
             </div>
-            <div>
-              • Partial-session RVOL and RTO are normalized by elapsed trading minutes (
-              {snapshot.summary.sessionProgressPct.toFixed(0)}% of the 4h session) against{' '}
-              {snapshot.summary.baselineWindowLabel} historical sessions.
-            </div>
-            {snapshot.summary.unavailableLimitations.map((item, i) => (
-              <div key={i}>• {item}</div>
-            ))}
-          </div>
-        )}
-      </section>
+          )}
+        </section>
+      )}
 
       {/* 9. Live Stock Deep Dive Modal (with NEPSE Break-Even & Position Sizing Calculator) */}
       <LiveStockDeepDiveModal

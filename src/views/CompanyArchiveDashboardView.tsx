@@ -184,142 +184,136 @@ export const CompanyArchiveDashboardView: React.FC<CompanyArchiveDashboardViewPr
   if (!data) return null;
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span className="font-medium text-blue-700 dark:text-blue-400">
-              NepseAlpha · ShareSansar · MeroLagani
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>{data.monitoringSchedule.nextRunsDescription}</span>
-          </div>
-          <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100">
-            Company Intelligence Archive &amp; Monitoring Console
+    <div className="space-y-2 font-mono">
+      {/* Bloomberg ARC <GO> Header */}
+      <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="bbg-fn-tag">ARC &lt;GO&gt;</span>
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-amber-400 truncate">
+            Company Intelligence Archive
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 font-mono">
-            Store: {data.sqliteDbPath}
-          </p>
+          <span className="hidden xl:inline text-[10px] text-slate-500 truncate">
+            SS · ML · NA · {data.monitoringSchedule.nextRunsDescription}
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={() => void triggerHarvest('incremental')}
             disabled={runningHarvest}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[10px] font-bold uppercase rounded-sm bg-amber-500 hover:bg-amber-400 text-black disabled:opacity-50 whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${runningHarvest ? 'animate-spin' : ''}`} />
-            <span>{runningHarvest ? 'Collecting…' : 'Run Incremental Sync'}</span>
+            <RefreshCw className={`w-3 h-3 ${runningHarvest ? 'animate-spin' : ''}`} />
+            <span>{runningHarvest ? 'SYNCING…' : 'INCREMENTAL'}</span>
           </button>
           <button
             type="button"
             onClick={() => void triggerHarvest('backfill')}
             disabled={runningHarvest}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 disabled:opacity-50 whitespace-nowrap"
           >
-            <Play className="w-3.5 h-3.5" />
-            <span>Resume Historical Backfill</span>
+            <Play className="w-3 h-3" />
+            <span>BACKFILL</span>
           </button>
           <button
             type="button"
             onClick={() => void loadDashboard()}
-            className="px-3 py-2 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] text-slate-600 dark:text-slate-300 hover:border-amber-500/60 whitespace-nowrap"
           >
-            Refresh View
+            REFRESH
           </button>
         </div>
       </div>
 
       {actionMessage && (
-        <div className="rounded-md border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/30 px-4 py-2.5 text-xs text-blue-800 dark:text-blue-200 flex items-center justify-between gap-4">
+        <div className="rounded-sm border border-sky-500/40 bg-sky-950/30 px-2.5 py-1 text-[10.5px] text-sky-200 flex items-center justify-between gap-3">
           <span>{actionMessage}</span>
           <button
             type="button"
             onClick={() => setActionMessage(null)}
-            className="text-current opacity-70 hover:opacity-100 whitespace-nowrap"
+            className="text-current opacity-70 hover:opacity-100 uppercase text-[9.5px] font-bold whitespace-nowrap"
           >
-            Dismiss
+            DISMISS
           </button>
         </div>
       )}
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+      {/* Compact KPI Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1">
         {[
-          { label: 'Companies Tracked', value: data.totals.companiesTracked },
-          { label: 'Docs Archived', value: data.totals.totalSourceDocuments },
-          { label: 'Immutable Versions', value: data.totals.totalDocumentVersions },
-          { label: 'Financial Filings', value: data.totals.totalFinancialStatements },
-          { label: 'News & Actions', value: data.totals.totalNewsItems + data.totals.totalCorporateActions },
-          { label: 'Pending Review', value: data.totals.pendingUnmatchedCount },
+          { label: 'COMPANIES', value: data.totals.companiesTracked },
+          { label: 'DOCS ARCHIVED', value: data.totals.totalSourceDocuments },
+          { label: 'VERSIONS', value: data.totals.totalDocumentVersions },
+          { label: 'STATEMENTS', value: data.totals.totalFinancialStatements },
+          { label: 'NEWS / ACTIONS', value: data.totals.totalNewsItems + data.totals.totalCorporateActions },
+          { label: 'PENDING REV', value: data.totals.pendingUnmatchedCount },
         ].map((kpi) => (
           <div
             key={kpi.label}
-            className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4"
+            className="rounded-sm border border-slate-200 dark:border-[#1f293b] bg-white dark:bg-[#06090f] px-2.5 py-1.5 flex items-center justify-between gap-2"
           >
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">{kpi.label}</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+            <span className="text-[9.5px] uppercase text-slate-500 truncate">{kpi.label}</span>
+            <span className="text-xs font-bold tabular-nums text-slate-900 dark:text-slate-100">
               {kpi.value.toLocaleString()}
-            </div>
+            </span>
           </div>
         ))}
       </div>
 
       {/* Portal Selection + Targeted Controls */}
-      <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <span className="font-semibold text-slate-700 dark:text-slate-300">Active Portals:</span>
+      <div className="rounded-sm border border-slate-200 dark:border-[#1f293b] bg-white dark:bg-[#06090f] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3 text-[10px]">
+          <span className="font-bold uppercase text-amber-500">PORTALS:</span>
           {(['sharesansar', 'merolagani', 'nepsealpha'] as Phase5SourcePortal[]).map((portal) => (
-            <label key={portal} className="inline-flex items-center gap-1.5 cursor-pointer">
+            <label key={portal} className="inline-flex items-center gap-1 cursor-pointer uppercase">
               <input
                 type="checkbox"
                 checked={selectedPortals.includes(portal)}
                 onChange={() => togglePortal(portal)}
-                className="rounded border-slate-300 text-blue-600"
+                className="rounded-sm border-slate-500 text-amber-500"
               />
-              <span className="capitalize text-slate-700 dark:text-slate-300">{portal}</span>
+              <span className="text-slate-700 dark:text-slate-300">{portal}</span>
             </label>
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1">
           <input
             type="text"
             value={targetSymbolInput}
             onChange={(e) => setTargetSymbolInput(e.target.value)}
-            placeholder="Optional symbols (e.g. NABIL,SHPC)"
-            className="px-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 w-60"
+            placeholder="Symbols (NABIL,SHPC)"
+            className="px-2 py-0.5 text-[10px] rounded-sm border border-slate-200 dark:border-[#263349] bg-slate-50 dark:bg-[#020408] text-slate-900 dark:text-slate-100 w-44"
           />
           <button
             type="button"
             onClick={() => void triggerHarvest('targeted')}
             disabled={runningHarvest}
-            className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+            className="px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 disabled:opacity-50 whitespace-nowrap"
           >
-            Run Targeted
+            TARGETED
           </button>
           <button
             type="button"
             onClick={() => void triggerHarvest('retry_failed')}
             disabled={runningHarvest}
-            className="px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+            className="px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 disabled:opacity-50 whitespace-nowrap"
           >
-            Retry Failed
+            RETRY FAIL
           </button>
         </div>
       </div>
 
       {/* Section Switcher */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg w-fit">
+      <div className="flex flex-wrap items-center gap-0.5 p-0.5 bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1f293b] rounded-sm w-fit">
         {(
           [
-            { id: 'overview', label: 'Source Health & Monitoring', icon: Server },
-            { id: 'radar', label: `Change Radar (${data.radarHighlights.length})`, icon: Radar },
-            { id: 'coverage', label: `Company Coverage (${data.companiesCoverage.length})`, icon: Database },
-            { id: 'unmatched', label: `Unmatched Queue (${data.unmatchedQueue.length})`, icon: AlertTriangle },
-            { id: 'runs', label: `Collection Runs (${data.recentRuns.length})`, icon: Archive },
+            { id: 'overview', label: 'HEALTH', icon: Server },
+            { id: 'radar', label: `RADAR (${data.radarHighlights.length})`, icon: Radar },
+            { id: 'coverage', label: `COVERAGE (${data.companiesCoverage.length})`, icon: Database },
+            { id: 'unmatched', label: `UNMATCHED (${data.unmatchedQueue.length})`, icon: AlertTriangle },
+            { id: 'runs', label: `RUNS (${data.recentRuns.length})`, icon: Archive },
           ] as Array<{ id: ActiveSection; label: string; icon: React.ComponentType<{ className?: string }> }>
         ).map((tab) => {
           const Icon = tab.icon;
@@ -328,13 +322,13 @@ export const CompanyArchiveDashboardView: React.FC<CompanyArchiveDashboardViewPr
               key={tab.id}
               type="button"
               onClick={() => setSection(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm transition-colors whitespace-nowrap shrink-0 ${
                 section === tab.id
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-amber-500 text-black'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#0b111c]'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3 h-3" />
               <span>{tab.label}</span>
             </button>
           );

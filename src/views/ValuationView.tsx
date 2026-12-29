@@ -361,7 +361,7 @@ export const ValuationView: React.FC<ValuationViewProps> = ({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-2.5 font-mono">
       {onSelectFundamentalMenu && (
         <FundamentalMenuBar
           active="valuation"
@@ -370,34 +370,74 @@ export const ValuationView: React.FC<ValuationViewProps> = ({
         />
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-3 py-2">
-        <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setLabMode('dossier')}
-            className={`px-3 py-1.5 rounded font-medium whitespace-nowrap transition-colors ${
-              labMode === 'dossier'
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            Pricing &amp; Annual Dossier
-          </button>
-          <button
-            type="button"
-            onClick={() => setLabMode('kb_lab')}
-            className={`px-3 py-1.5 rounded font-medium whitespace-nowrap transition-colors ${
-              labMode === 'kb_lab'
-                ? 'bg-blue-600 text-white'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            Multi-Agency Gems &amp; FY KB Lab
-          </button>
+      {/* Bloomberg VAL <GO> command bar */}
+      <div className="border border-slate-200 dark:border-[#243044] rounded-sm bg-white dark:bg-[#000000] px-2.5 py-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="bbg-fn-tag">VAL &lt;GO&gt;</span>
+          <div className="inline-flex rounded-sm border border-slate-200 dark:border-[#1f293b] bg-slate-50 dark:bg-[#06090f] p-0.5 text-[10px]">
+            <button
+              type="button"
+              onClick={() => setLabMode('dossier')}
+              className={`px-2 py-0.5 rounded-sm font-bold whitespace-nowrap transition-colors ${
+                labMode === 'dossier'
+                  ? 'bg-amber-500 text-black'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#0b111c]'
+              }`}
+            >
+              PRICING &amp; DOSSIER
+            </button>
+            <button
+              type="button"
+              onClick={() => setLabMode('kb_lab')}
+              className={`px-2 py-0.5 rounded-sm font-bold whitespace-nowrap transition-colors ${
+                labMode === 'kb_lab'
+                  ? 'bg-amber-500 text-black'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#0b111c]'
+              }`}
+            >
+              GEMS &amp; FY KB LAB
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 min-w-0 pl-1.5 border-l border-slate-200 dark:border-[#1f293b]">
+            <Scale className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-amber-400 truncate">
+              Valuation Lab
+            </h2>
+            <span className="hidden xl:inline text-[10px] text-slate-500 dark:text-slate-500 truncate uppercase">
+              DCF · RIM · EPV · 5Y Worth · SWOT
+            </span>
+          </div>
         </div>
-        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-          Switch between live Pricing Dossier and Multi-Agency ICRA/CARE/NRB/NIA/SEBON/NEPSE/CDSC Screener &amp; FY KB Workspace
-        </span>
+
+        {labMode === 'dossier' && (
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <span className="text-[9.5px] font-bold uppercase text-slate-500 dark:text-slate-500">
+              WGT:
+            </span>
+            <div className="inline-flex rounded-sm border border-slate-200 dark:border-[#1f293b] bg-slate-50 dark:bg-[#06090f] p-0.5 text-[10px]">
+              {[
+                { pct: 70, label: '70A/30Q' },
+                { pct: 100, label: '100A' },
+                { pct: 50, label: '50/50' },
+                { pct: 0, label: 'QTR' },
+              ].map((w) => (
+                <button
+                  key={w.pct}
+                  type="button"
+                  onClick={() => setAnnualWeightPct(w.pct)}
+                  className={`px-2 py-0.5 rounded-sm font-bold whitespace-nowrap transition-colors ${
+                    annualWeightPct === w.pct
+                      ? 'bg-amber-500 text-black'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#0b111c]'
+                  }`}
+                >
+                  {w.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {labMode === 'kb_lab' ? (
@@ -416,107 +456,59 @@ export const ValuationView: React.FC<ValuationViewProps> = ({
       ) : (
         <>
 
-      {/* Header & Weighting Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Scale className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              Company Pricing &amp; Annual Report Valuation Lab
-            </h2>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Multi-model intrinsic pricing · 70% Annual / 30% Quarterly forensics · 5Y Future Worth · Company SWOT &amp; Allocation Verdict
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            Report Weight:
-          </span>
-          <div className="inline-flex rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-0.5 text-[11px]">
-            {[
-              { pct: 70, label: '70% Annual / 30% Qtr' },
-              { pct: 100, label: '100% Annual' },
-              { pct: 50, label: '50 / 50' },
-              { pct: 0, label: 'Latest Qtr' },
-            ].map((w) => (
-              <button
-                key={w.pct}
-                type="button"
-                onClick={() => setAnnualWeightPct(w.pct)}
-                className={`px-2.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
-                  annualWeightPct === w.pct
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                }`}
-              >
-                {w.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
       {error && (
-        <div className="border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 rounded-lg p-4 text-xs text-red-700 dark:text-red-300">
+        <div className="border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 rounded-sm p-2.5 text-[11px] text-red-700 dark:text-red-300">
           {error}
         </div>
       )}
 
-      {/* Universe Strip + Company Picker */}
+      {/* Compact Universe KPI Strip + Company Picker */}
       {universe && (
-        <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4 space-y-3">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <div className="border border-slate-100 dark:border-slate-800 rounded p-2.5">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">Valued Companies</div>
-              <div className="text-base font-mono font-bold text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+        <div className="border border-slate-200 dark:border-[#1c2638] rounded-sm bg-white dark:bg-[#070b14] p-2.5 space-y-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
+            <div className="border border-slate-100 dark:border-[#1c2638] bg-slate-50/50 dark:bg-[#050810] rounded-sm px-2.5 py-1.5 flex items-center justify-between gap-2">
+              <span className="uppercase tracking-wider text-slate-500 dark:text-slate-400">Valued</span>
+              <span className="text-sm font-bold text-slate-900 dark:text-slate-100 tabular-nums">
                 {universe.totalEvaluated}
-              </div>
+              </span>
             </div>
-            <div className="border border-slate-100 dark:border-slate-800 rounded p-2.5">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Annual / Q4 Verified
-              </div>
-              <div className="text-base font-mono font-bold text-blue-600 dark:text-blue-400 tabular-nums mt-0.5">
+            <div className="border border-slate-100 dark:border-[#1c2638] bg-slate-50/50 dark:bg-[#050810] rounded-sm px-2.5 py-1.5 flex items-center justify-between gap-2">
+              <span className="uppercase tracking-wider text-slate-500 dark:text-slate-400">Annual/Q4</span>
+              <span className="text-sm font-bold text-sky-600 dark:text-sky-400 tabular-nums">
                 {universe.withAnnualReports}
-              </div>
+              </span>
             </div>
-            <div className="border border-slate-100 dark:border-slate-800 rounded p-2.5">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Undervalued (MoS ≥ 8%)
-              </div>
-              <div className="text-base font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+            <div className="border border-slate-100 dark:border-[#1c2638] bg-slate-50/50 dark:bg-[#050810] rounded-sm px-2.5 py-1.5 flex items-center justify-between gap-2">
+              <span className="uppercase tracking-wider text-slate-500 dark:text-slate-400">MoS ≥ 8%</span>
+              <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                 {universe.undervaluedCount}
-              </div>
+              </span>
             </div>
-            <div className="border border-slate-100 dark:border-slate-800 rounded p-2.5">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                Core Long-Term Worth
-              </div>
-              <div className="text-base font-mono font-bold text-emerald-600 dark:text-emerald-400 tabular-nums mt-0.5">
+            <div className="border border-slate-100 dark:border-[#1c2638] bg-slate-50/50 dark:bg-[#050810] rounded-sm px-2.5 py-1.5 flex items-center justify-between gap-2">
+              <span className="uppercase tracking-wider text-slate-500 dark:text-slate-400">Core Worth</span>
+              <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
                 {universe.coreAllocationCount}
-              </div>
+              </span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-            <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
-              <div className="relative flex-1 max-w-xs">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[240px]">
+              <div className="relative flex-1 max-w-[220px]">
+                <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filter symbol, company, sector…"
-                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  placeholder="Filter symbol, sector…"
+                  className="w-full pl-6 pr-2 py-1 text-[10px] rounded-sm border border-slate-200 dark:border-[#1c2638] bg-slate-50 dark:bg-[#04070e] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
                 />
               </div>
 
               <select
                 value={selectedSymbol}
                 onChange={(e) => setSelectedSymbol(e.target.value)}
-                className="px-2.5 py-1.5 text-xs font-mono rounded border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 max-w-sm"
+                className="px-2 py-1 text-[10px] font-mono rounded-sm border border-slate-200 dark:border-[#1c2638] bg-slate-50 dark:bg-[#04070e] text-slate-900 dark:text-slate-100 max-w-sm focus:outline-none focus:border-sky-500"
               >
                 {filteredCandidates.map((c: ValuationUniverseCandidate) => (
                   <option key={c.symbol} value={c.symbol}>
@@ -525,18 +517,18 @@ export const ValuationView: React.FC<ValuationViewProps> = ({
                     {c.marginOfSafetyPct !== null
                       ? `${c.marginOfSafetyPct >= 0 ? '+' : ''}${c.marginOfSafetyPct.toFixed(0)}%`
                       : '—'}
-                    ) · Health {c.valuationHealthScore.toFixed(0)}
+                    ) · H {c.valuationHealthScore.toFixed(0)}
                   </option>
                 ))}
               </select>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center gap-1 text-[10px]">
               {[
-                { id: 'all', label: 'All Ranked' },
-                { id: 'annual_only', label: `Annual / Q4 Verified (${universe.withAnnualReports})` },
-                { id: 'undervalued', label: `Undervalued (${universe.undervaluedCount})` },
-                { id: 'core', label: 'Worth Investing' },
+                { id: 'all', label: 'ALL' },
+                { id: 'annual_only', label: `ANNUAL (${universe.withAnnualReports})` },
+                { id: 'undervalued', label: `UNDERVALUED (${universe.undervaluedCount})` },
+                { id: 'core', label: 'CORE WORTH' },
               ].map((f) => (
                 <button
                   key={f.id}
@@ -544,10 +536,10 @@ export const ValuationView: React.FC<ValuationViewProps> = ({
                   onClick={() =>
                     setCandidateFilter(f.id as 'all' | 'annual_only' | 'undervalued' | 'core')
                   }
-                  className={`px-2.5 py-1 rounded border font-medium whitespace-nowrap ${
+                  className={`px-2 py-0.5 rounded-sm border font-bold whitespace-nowrap ${
                     candidateFilter === f.id
-                      ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                      : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      ? 'border-sky-500 bg-sky-950/90 text-sky-300'
+                      : 'border-slate-200 dark:border-[#1c2638] text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-900'
                   }`}
                 >
                   {f.label}

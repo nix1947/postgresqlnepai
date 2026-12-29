@@ -497,7 +497,7 @@ export const StrategicOutlookView: React.FC<StrategicOutlookViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-2 font-mono">
       {onSelectFundamentalMenu && (
         <FundamentalMenuBar
           active="strategic-outlook"
@@ -506,51 +506,47 @@ export const StrategicOutlookView: React.FC<StrategicOutlookViewProps> = ({
         />
       )}
 
-      {/* Header */}
-      <section className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1.5">
-          <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
+      {/* Bloomberg HEAT <GO> Command Header */}
+      <section className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="bbg-fn-tag">HEAT &lt;GO&gt;</span>
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-amber-400 truncate">
             Strategic Outlook Heat Map
           </h2>
-          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 max-w-3xl leading-relaxed">
-            Categorizes NEPSE companies by Management Quality and Growth Potential extracted from annual reports, highlighting which businesses are outperforming their historical averages.
-          </p>
           {data?.fiscalContext && (
-            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-              FY {data.fiscalContext.currentFy} · Closed FY {data.fiscalContext.latestCompletedFy} ·{' '}
-              {data.totalCompanies} Companies · {data.multiFyCompanies} Multi-FY Self Histories ·{' '}
-              {data.aiDistilledCompanies} AI Distilled
-            </p>
+            <span className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums truncate uppercase">
+              FY {data.fiscalContext.currentFy} · {data.totalCompanies} COS · {data.multiFyCompanies} MULTI-FY · {data.aiDistilledCompanies} AI
+            </span>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={handleExportCsv}
             disabled={filteredRows.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
+            <FileSpreadsheet className="w-3 h-3" />
+            <span>CSV</span>
           </button>
           <button
             type="button"
             onClick={handleExportPng}
             disabled={filteredRows.length === 0}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export PNG</span>
+            <Download className="w-3 h-3" />
+            <span>PNG</span>
           </button>
           <button
             type="button"
             onClick={() => void loadHeatmap()}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[10px] font-bold uppercase rounded-sm bg-amber-500 hover:bg-amber-400 text-black disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+            <span>REFRESH</span>
           </button>
         </div>
       </section>

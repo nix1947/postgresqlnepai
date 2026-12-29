@@ -67,3 +67,230 @@
   background-color: #64748b;
 }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Global Bloomberg Terminal design system applied across ALL pages & fundamental reports */
+.terminal-shell {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.012em;
+  scrollbar-width: thin;
+  scrollbar-color: #94a3b8 transparent;
+}
+.dark .terminal-shell {
+  background-color: #000000;
+  color: #e2e8f0;
+  scrollbar-color: #334155 #000000;
+}
+.terminal-shell ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.terminal-shell ::-webkit-scrollbar-track {
+  background: transparent;
+}
+.dark .terminal-shell ::-webkit-scrollbar-track {
+  background: #000000;
+}
+.terminal-shell ::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.55);
+  border-radius: 0px;
+}
+.dark .terminal-shell ::-webkit-scrollbar-thumb {
+  background-color: #2f3c52;
+  border-radius: 0px;
+}
+.dark .terminal-shell ::-webkit-scrollbar-thumb:hover {
+  background-color: #f59e0b;
+}
+
+/* Unified monospace typography inside all pages, reports, modals, and drawers */
+.terminal-shell main,
+.terminal-shell main h1,
+.terminal-shell main h2,
+.terminal-shell main h3,
+.terminal-shell main h4,
+.terminal-shell main .font-display,
+.terminal-shell main .font-sans,
+.terminal-shell main button,
+.terminal-shell main input,
+.terminal-shell main select,
+.terminal-shell main textarea,
+.terminal-shell main table,
+.terminal-shell main th,
+.terminal-shell main td,
+.terminal-shell main p,
+.terminal-shell main span,
+.terminal-shell main div {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Razor-sharp Bloomberg terminal corners & flat hairline panels (zero drop shadows) */
+.terminal-shell main .rounded-2xl,
+.terminal-shell main .rounded-xl,
+.terminal-shell main .rounded-lg,
+.terminal-shell main .rounded-md {
+  border-radius: 2px;
+}
+.terminal-shell main .shadow-xl,
+.terminal-shell main .shadow-lg,
+.terminal-shell main .shadow-md,
+.terminal-shell main .shadow-sm {
+  box-shadow: none;
+}
+
+/* True pitch-black Bloomberg Terminal surface hierarchy */
+.dark .terminal-shell main .bg-white,
+.dark .terminal-shell main .bg-slate-900 {
+  background-color: #06090f;
+}
+.dark .terminal-shell main .bg-slate-950,
+.dark .terminal-shell main .bg-slate-950\/50,
+.dark .terminal-shell main .bg-slate-950\/60,
+.dark .terminal-shell main .bg-slate-950\/70 {
+  background-color: #020408;
+}
+.dark .terminal-shell main .bg-slate-800\/80,
+.dark .terminal-shell main .bg-slate-800\/70 {
+  background-color: #0c121d;
+}
+.dark .terminal-shell main .border-slate-800,
+.dark .terminal-shell main .border-slate-700 {
+  border-color: #1f293b;
+}
+.dark .terminal-shell main .border-slate-100,
+.dark .terminal-shell main .divide-slate-800 > :not(:first-child),
+.dark .terminal-shell main .divide-slate-800\/80 > :not(:first-child),
+.dark .terminal-shell main .divide-slate-200 > :not(:first-child) {
+  border-color: #141c2b;
+}
+
+/* Bloomberg Amber section headers & crisp uppercase hierarchy */
+.terminal-shell main h2 {
+  font-size: 0.78rem;
+  line-height: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.dark .terminal-shell main h2 {
+  color: #fbbf24;
+}
+.terminal-shell main h3 {
+  font-size: 0.72rem;
+  line-height: 1.1rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.dark .terminal-shell main h3 {
+  color: #f8fafc;
+}
+.terminal-shell main h4 {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Compact Bloomberg data grid density across ALL report tables */
+.terminal-shell main table {
+  border-collapse: collapse;
+}
+.terminal-shell main table thead tr {
+  background-color: #f1f5f9;
+}
+.dark .terminal-shell main table thead tr {
+  background-color: #0b111c;
+  border-bottom: 1px solid #2b384e;
+}
+.terminal-shell main table th {
+  padding: 0.3rem 0.45rem !important;
+  font-size: 9.5px !important;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.dark .terminal-shell main table th {
+  color: #fbbf24;
+}
+.terminal-shell main table td {
+  padding: 0.28rem 0.45rem !important;
+  font-size: 10.5px !important;
+  line-height: 1.25;
+}
+.dark .terminal-shell main table tbody tr:hover {
+  background-color: #0e1624 !important;
+}
+
+/* Bloomberg dark inputs, dropdowns & focus rings */
+.dark .terminal-shell main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+.dark .terminal-shell main select,
+.dark .terminal-shell main textarea {
+  background-color: #020408;
+  border-color: #263349;
+  color: #f8fafc;
+  border-radius: 2px;
+  font-size: 10.5px;
+}
+.dark .terminal-shell main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
+.dark .terminal-shell main select:focus,
+.dark .terminal-shell main textarea:focus {
+  outline: none;
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
+}
+
+/* Terminal-tight spacing & KPI stat compression for all Fundamental & Report desks */
+.terminal-shell main .hub-embed .space-y-6 > :not(:first-child),
+.terminal-shell main .hub-embed .space-y-5 > :not(:first-child) {
+  margin-top: 0.5rem;
+}
+.terminal-shell main .hub-embed .p-6,
+.terminal-shell main .hub-embed .p-5,
+.terminal-shell main .hub-embed .sm\:p-5 {
+  padding: 0.625rem 0.75rem;
+}
+.terminal-shell main .hub-embed .p-4 {
+  padding: 0.5rem 0.625rem;
+}
+.terminal-shell main .hub-embed .text-2xl,
+.terminal-shell main .hub-embed .text-xl {
+  font-size: 0.95rem;
+  line-height: 1.25rem;
+}
+.terminal-shell main .hub-embed .text-lg {
+  font-size: 0.85rem;
+  line-height: 1.15rem;
+}
+
+/* Authentic Bloomberg function-key styling for active tab buttons inside hubs */
+.bbg-fn-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.08rem 0.32rem;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-radius: 2px;
+  background-color: #f59e0b;
+  color: #000000;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+/* Suppress redundant nested FundamentalMenuBar when already inside a Hub tab bar */
+.hub-embed .dup-subnav-hide {
+  display: none !important;
+}
+
+

@@ -57,39 +57,39 @@ export const Stock360Bar: React.FC<Stock360BarProps> = ({
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'valuation', label: 'Pricing & Valuation', icon: Scale },
-    { id: 'screener', label: '9-Investor Dossier', icon: Award },
-    { id: 'annual-reports', label: 'Annual Reports', icon: FileText },
-    { id: 'financials-vault', label: 'Quarterly Vault', icon: Database },
-    { id: 'explorer', label: 'Technical Chart', icon: CandlestickChart },
-    { id: 'analyzer', label: 'ICT/SMC Analyzer', icon: Crosshair },
+    { id: 'valuation', label: 'Valuation', icon: Scale },
+    { id: 'screener', label: '9-Investor', icon: Award },
+    { id: 'annual-reports', label: 'Annual', icon: FileText },
+    { id: 'financials-vault', label: 'Vault', icon: Database },
+    { id: 'explorer', label: 'Chart', icon: CandlestickChart },
+    { id: 'analyzer', label: 'ICT/SMC', icon: Crosshair },
   ];
 
   return (
-    <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-4 py-3 space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
-          <span className="font-mono font-bold text-sm text-slate-900 dark:text-slate-100">
+    <div className="border border-slate-200 dark:border-[#243044] rounded-sm bg-white dark:bg-[#000000] px-2.5 py-1 space-y-1 font-mono">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 text-[11px]">
+          <span className="font-bold text-amber-600 dark:text-amber-400 tracking-wide">
             {symbol}
           </span>
           {row && (
             <>
-              <span className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-[200px]">
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate max-w-[170px]">
                 {row.companyName}
               </span>
               <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                ·
+                |
               </span>
-              <span className="font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+              <span className="font-bold tabular-nums text-slate-900 dark:text-slate-100">
                 {row.ltp !== null ? `Rs ${row.ltp.toFixed(0)}` : '—'}
               </span>
               {row.changePct !== null && (
                 <span
-                  className={`font-mono text-xs tabular-nums ${
+                  className={`text-[10px] font-semibold tabular-nums ${
                     row.changePct > 0
                       ? 'text-emerald-600 dark:text-emerald-400'
                       : row.changePct < 0
-                        ? 'text-red-600 dark:text-red-400'
+                        ? 'text-rose-600 dark:text-rose-400'
                         : 'text-slate-400'
                   }`}
                 >
@@ -97,42 +97,39 @@ export const Stock360Bar: React.FC<Stock360BarProps> = ({
                   {row.changePct.toFixed(1)}%
                 </span>
               )}
-              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                ·
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700 hidden sm:inline">
+                |
               </span>
-              <span className="text-xs text-slate-500 dark:text-slate-400">{row.sector}</span>
+              <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase hidden sm:inline">
+                {row.sector}
+              </span>
               {row.mutualFund && row.mutualFund.fundsHoldingCount > 0 && (
-                <>
-                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">
-                    ·
-                  </span>
-                  <span
-                    title={`Held by ${row.mutualFund.fundsHoldingCount}/${row.mutualFund.totalSchemesInMonth} Mutual Funds (${row.mutualFund.latestMonthLabel ?? ''})`}
-                    className={`font-mono text-[11px] font-semibold whitespace-nowrap ${
-                      row.mutualFund.isTopHolding
-                        ? 'text-indigo-600 dark:text-indigo-400'
-                        : 'text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {row.mutualFund.topHoldingLabel ?? `MF Held (${row.mutualFund.fundsHoldingCount})`}
-                  </span>
-                </>
+                <span
+                  title={`Held by ${row.mutualFund.fundsHoldingCount}/${row.mutualFund.totalSchemesInMonth} Mutual Funds (${row.mutualFund.latestMonthLabel ?? ''})`}
+                  className={`text-[10px] font-semibold whitespace-nowrap ${
+                    row.mutualFund.isTopHolding
+                      ? 'text-indigo-600 dark:text-indigo-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  · {row.mutualFund.topHoldingLabel ?? `MF ${row.mutualFund.fundsHoldingCount}`}
+                </span>
               )}
             </>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1 shrink-0">
           {onOpenTerminal && (
             <button
               type="button"
               onClick={() => onOpenTerminal(symbol)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm bg-amber-500 hover:bg-amber-400 text-black transition-colors whitespace-nowrap shrink-0"
             >
-              <span>All-in-One Terminal</span>
+              <span>360 &lt;GO&gt;</span>
             </button>
           )}
-          <div className="inline-flex flex-wrap items-center gap-1 p-0.5 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
+          <div className="inline-flex flex-wrap items-center gap-0.5 p-0.5 rounded-sm border border-slate-200 dark:border-[#1f293b] bg-slate-50 dark:bg-[#06090f]">
             {views.map((v) => {
               const Icon = v.icon;
               const isActive = activeView === v.id;
@@ -141,13 +138,13 @@ export const Stock360Bar: React.FC<Stock360BarProps> = ({
                   key={v.id}
                   type="button"
                   onClick={() => onSwitchView(v.id, symbol)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-bold uppercase rounded-sm transition-colors whitespace-nowrap shrink-0 border ${
                     isActive
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                      ? 'border-amber-500 bg-amber-500 text-black'
+                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:bg-white dark:hover:bg-[#0c121d] hover:text-slate-900 dark:hover:text-amber-300'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-2.5 h-2.5" />
                   <span>{v.label}</span>
                 </button>
               );
@@ -158,58 +155,66 @@ export const Stock360Bar: React.FC<Stock360BarProps> = ({
             type="button"
             onClick={() => toggleSymbol(symbol)}
             title={starred ? 'Remove from Watchlist' : 'Add to Watchlist'}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded-sm border transition-colors whitespace-nowrap shrink-0 ${
               starred
-                ? 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300'
-                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                ? 'border-amber-500/50 bg-amber-950/40 text-amber-300'
+                : 'border-slate-200 dark:border-[#1c2638] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
             }`}
           >
-            <Star className={`w-3.5 h-3.5 ${starred ? 'fill-amber-500 text-amber-500' : ''}`} />
-            <span>{starred ? 'Watchlisted' : 'Watchlist'}</span>
+            <Star className={`w-3 h-3 ${starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+            <span>{starred ? 'WATCHED' : 'WATCH'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => toggleCompare(symbol)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-semibold rounded-sm border transition-colors whitespace-nowrap shrink-0 ${
               compared
-                ? 'border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300'
-                : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                ? 'border-sky-500/60 bg-sky-950/50 text-sky-300'
+                : 'border-slate-200 dark:border-[#1c2638] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-900'
             }`}
           >
-            <GitCompare className="w-3.5 h-3.5" />
-            <span>{compared ? 'In Compare' : '+ Compare'}</span>
+            <GitCompare className="w-3 h-3" />
+            <span>{compared ? 'CMP' : '+CMP'}</span>
           </button>
 
           {compareSymbols.length >= 2 && (
             <button
               type="button"
               onClick={onOpenCompareDrawer}
-              className="px-2.5 py-1.5 text-xs font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap shrink-0"
+              className="px-1.5 py-0.5 text-[10px] font-bold rounded-sm bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 whitespace-nowrap shrink-0"
             >
-              Compare ({compareSymbols.length})
+              CMP({compareSymbols.length})
             </button>
           )}
         </div>
       </div>
 
       {verdict && row && (
-        <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span className={`font-semibold shrink-0 ${TONE_TEXT[verdict.tone]}`}>
+        <div className="pt-1 border-t border-slate-100 dark:border-[#151e2e] flex flex-wrap items-center justify-between gap-2 text-[10px]">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className={`font-bold uppercase shrink-0 ${TONE_TEXT[verdict.tone]}`}>
               {verdict.actionCue}:
             </span>
-            <span className="text-slate-700 dark:text-slate-300">{verdict.summary}</span>
+            <span className="text-slate-600 dark:text-slate-300 truncate">{verdict.summary}</span>
           </div>
-          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-            Master {row.masterScore.toFixed(0)} · Health{' '}
-            {row.valuation.valuationHealthScore?.toFixed(0) ?? '—'} · MoS{' '}
-            {row.valuation.marginOfSafetyPct !== null
-              ? `${row.valuation.marginOfSafetyPct >= 0 ? '+' : ''}${row.valuation.marginOfSafetyPct.toFixed(1)}%`
-              : '—'}{' '}
-            · 10x {row.tenX.tenXScore.toFixed(0)}
+          <div className="text-[10px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+            MSTR <span className="text-slate-200">{row.masterScore.toFixed(0)}</span> · HLTH{' '}
+            <span className="text-slate-200">{row.valuation.valuationHealthScore?.toFixed(0) ?? '—'}</span> · MOS{' '}
+            <span
+              className={
+                (row.valuation.marginOfSafetyPct ?? 0) >= 0
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }
+            >
+              {row.valuation.marginOfSafetyPct !== null
+                ? `${row.valuation.marginOfSafetyPct >= 0 ? '+' : ''}${row.valuation.marginOfSafetyPct.toFixed(1)}%`
+                : '—'}
+            </span>{' '}
+            · 10X <span className="text-slate-200">{row.tenX.tenXScore.toFixed(0)}</span>
             {row.mutualFund && row.mutualFund.fundsHoldingCount > 0
-              ? ` · ${row.mutualFund.isTopHolding ? 'MF Top Holding' : 'MF'} ${row.mutualFund.fundsHoldingCount}/${row.mutualFund.totalSchemesInMonth}`
+              ? ` · MF ${row.mutualFund.fundsHoldingCount}/${row.mutualFund.totalSchemesInMonth}`
               : ''}
           </div>
         </div>

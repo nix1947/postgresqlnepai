@@ -3662,6 +3662,7 @@ async function startServer() {
         symbol?: string;
         equityOnly?: boolean;
         sessionMode?: string;
+        useWebSearch?: boolean;
       };
       const modeRes = await resolveNepseSessionMode(req, body.sessionMode, false);
       const result = await verifyScriptWithWebSearch(store, fundamentalVault, {
@@ -3671,6 +3672,7 @@ async function startServer() {
         liveTradingDate: modeRes.liveSnapshot?.summary.tradingDate ?? null,
         liveLtpBySymbol: buildLiveLtpMap(modeRes.liveSnapshot),
         dataDir: DATA_DIR,
+        useWebSearch: body.useWebSearch === true,
       });
       res.json(result);
     } catch (err) {

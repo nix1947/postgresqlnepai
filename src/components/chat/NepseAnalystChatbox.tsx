@@ -79,19 +79,18 @@ function loadSavedMessages(): ChatMessage[] {
 function loadSavedModel(): ChatModelId {
   try {
     const raw = localStorage.getItem(MODEL_STORAGE_KEY);
-    return raw === 'gemini-3.5-flash-lite' ? 'gemini-3.5-flash-lite' : 'gemini-helium';
+    return raw === 'gemini-helium' ? 'gemini-helium' : 'gemini-3.5-flash-lite';
   } catch {
-    return 'gemini-helium';
+    return 'gemini-3.5-flash-lite';
   }
 }
 
 function loadSavedWebSearch(): boolean {
   try {
     const raw = localStorage.getItem(SEARCH_STORAGE_KEY);
-    if (raw === 'false') return false;
-    return true;
+    return raw === 'true';
   } catch {
-    return true;
+    return false;
   }
 }
 
@@ -209,7 +208,7 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
   const checkFreeQuota = useCallback(async (force = false) => {
     setProbingQuota(true);
     try {
-      const qs = force ? '?probe=1&force=1' : '?probe=1';
+      const qs = force ? '?probe=1&force=1' : '';
       const r = await fetch(`/api/chat/nepse/status${qs}`);
       if (!r.ok) return;
       const body = (await r.json()) as {
@@ -219,10 +218,6 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
       if (typeof body.configured === 'boolean') setConfigured(body.configured);
       if (body.freeQuota) {
         setFreeQuota(body.freeQuota);
-        if (body.freeQuota.searchAvailable) {
-          setUseWebSearch(true);
-          setModel('gemini-helium');
-        }
       }
     } catch {
       // ignore transient network check error
@@ -231,20 +226,11 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
     }
   }, []);
 
-  // Auto-check free Google Search quota when chatbox opens
+  // Only read server configured flag on open — zero automatic Google Search API calls
   useEffect(() => {
     if (!open) return;
     void checkFreeQuota(false);
   }, [open, checkFreeQuota]);
-
-  // Periodically re-check every 5 min while open and free quota is paused
-  useEffect(() => {
-    if (!open || freeQuota?.searchAvailable !== false) return;
-    const timer = window.setInterval(() => {
-      void checkFreeQuota(false);
-    }, 5 * 60 * 1000);
-    return () => window.clearInterval(timer);
-  }, [open, freeQuota?.searchAvailable, checkFreeQuota]);
 
   useEffect(() => {
     if (!open) return;
@@ -277,6 +263,7 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
             symbol: sym,
             equityOnly,
             sessionMode,
+            useWebSearch: model === 'gemini-helium' && useWebSearch,
           }),
         });
         const body = (await res.json().catch(() => ({}))) as {
@@ -460,12 +447,12 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Open NEPSE Analyst Chatbox"
-        className="fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-slate-900 dark:bg-emerald-600 text-white shadow-lg hover:bg-slate-800 dark:hover:bg-emerald-500 transition-colors cursor-pointer text-xs font-semibold border border-slate-700/60 dark:border-emerald-400/30"
+        className="fixed bottom-3 right-3 z-50 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-sm bg-slate-900 dark:bg-[#0b1120] text-slate-100 hover:bg-slate-800 dark:hover:bg-slate-800 transition-colors cursor-pointer text-[11px] font-mono font-semibold border border-slate-700 dark:border-sky-800/80 shadow-md"
       >
-        <MessageSquare className="w-4 h-4" />
-        <span>Ask Analyst</span>
+        <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+        <span>ANALYST</span>
         {activeSymbol && (
-          <span className="px-1.5 py-0.5 rounded-full bg-white/15 text-[10px] font-mono">
+          <span className="px-1 py-0.5 bg-slate-800 dark:bg-sky-950 text-sky-300 text-[9px] font-mono">
             {activeSymbol.toUpperCase()}
           </span>
         )}
@@ -478,7 +465,7 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
 
   return (
     <div
-      className="fixed bottom-4 right-4 z-50 w-[calc(100vw-2rem)] sm:w-[440px] h-[600px] max-h-[84vh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden"
+      className="fixed bottom-3 right-3 z-50 w-[calc(100vw-1.5rem)] sm:w-[420px] h-[560px] max-h-[84vh] flex flex-col rounded-sm border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0b1120] shadow-2xl overflow-hidden"
       role="dialog"
       aria-label="NEPSE Fundamental & Trading Analyst Chat"
     >

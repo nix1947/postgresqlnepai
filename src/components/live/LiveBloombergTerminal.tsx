@@ -1,0 +1,2139 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AreaSeries,
+  CandlestickSeries,
+  ColorType,
+  CrosshairMode,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  createChart,
+  type CandlestickData,
+  type HistogramData,
+  type IChartApi,
+  type LineData,
+  type Time,
+} from 'lightweight-charts';
+import {
+  Briefcase,
+  Compass,
+  ExternalLink,
+  Globe,
+  Maximize2,
+  RefreshCw,
+  Search,
+  Star,
+  X,
+} from 'lucide-react';
+import { useWatchlist } from '../../hooks/useWatchlist';
+import type { CatalystCalendarResponse } from '../../types/fundamental';
+import type {
+  LiveSetupsResponse,
+  LiveStockDeepDive,
+  LiveStockQuantum,
+  LiveTerminalSnapshot,
+  OrderBookDepthSnapshot,
+  PaperTradingState,
+} from '../../types/liveMarket';
+import type { StockMutualFundSignal } from '../../types/mutualFund';
+import type { ProAlphaOverviewResponse } from '../../types/proAlpha';
+import { formatCrore, formatNum, formatPct } from '../../utils/format';
+import {
+  calcNepseBuyCost,
+  calcNepseSellProceeds,
+  solvePriceForNetProceeds,
+} from '../../utils/nepseFees';
+import type { LiveThemeTokens } from './liveTheme';
+
+interface LiveBloombergTerminalProps {
+  snapshot: LiveTerminalSnapshot;
+  selectedSymbol: string;
+  selectedSector: string;
+  setupsData: LiveSetupsResponse | null;
+  paperState: PaperTradingState | null;
+  proAlpha?: ProAlphaOverviewResponse | null;
+  theme: LiveThemeTokens;
+  onSelectSymbol: (sym: string) => void;
+  onFilterSector: (sec: string) => void;
+  onRefreshPaper: () => void;
+  onAcknowledgeAlerts: () => void;
+  onOpenDeepDive: (sym: string) => void;
+  onInspectSymbol: (sym: string) => void;
+  onOpenPaperDesk: () => void;
+}
+
+type MoverTab =
+  | 'alpha'
+  | 'buy_ready'
+  | 'rvol'
+  | 'vwap'
+  | 'circuit'
+  | 'watchlist'
+  | 'gainers'
+  | 'losers'
+  | 'turnover'
+  | 'volume'
+  | 'transactions'
+  | 'trending';
+
+type BreakoutHorizon = 'all' | '60d' | '20d' | 'coil';
+
+interface BreakoutTrendRead {
+  horizon: '60d' | '20d' | 'coil' | 'trend' | null;
+  horizonDays: number | null;
+  buyable: boolean;
+  label: string;
+  rankTier: number;
+}
+
+type DockTab = 'intel' | 'setups' | 'paper' | 'alerts' | 'tape';
+type ChartMode = 'intraday' | 'daily' | 'nepse';
+
+interface RegulatoryDocLite {
+  id: string;
+  agency?: string;
+  title?: string;
+  publishedDate?: string | null;
+  url?: string | null;
+  symbols?: string[];
+}
+
+function shortSectorName(sector: string): string {
+  const map: Record<string, string> = {
+    'Commercial Banks': 'Banks',
+    'Development Banks': 'DevBank',
+    Hydropower: 'Hydro',
+    'Life Insurance': 'LifeIns',
+    'Non Life Insurance': 'NonLife',
+    'Non-Life Insurance': 'NonLife',
+    Microfinance: 'Micro',
+    Finance: 'Finance',
+    'Hotels And Tourism': 'Hotels',
+    'Hotels and Tourism': 'Hotels',
+    Investment: 'Invest',
+    'Manufacturing And Processing': 'Mfg',
+    'Manufacturing and Processing': 'Mfg',
+    Trading: 'Trading',
+    Others: 'Others',
+    'Mutual Fund': 'MutFund',
+    'Corporate Debenture': 'Debent',
+    Promotor: 'Promoter',
+    'Promoter Share': 'Promoter',
+  };
+  return map[sector] || (sector.length > 10 ? sector.slice(0, 10) : sector);
+}
+
+function fmtCompactQty(n: number): string {
+  if (!Number.isFinite(n)) return '—';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return Math.round(n).toLocaleString();
+}
+
+function pressureCue(stock: LiveStockQuantum): { label: string; tone: 'pos' | 'neg' | 'warn' | 'muted' } {
+  if (stock.changePct >= 8.5) return { label: 'UpperBand', tone: 'pos' };
+  if (stock.changePct <= -8.5) return { label: 'LowerBand', tone: 'neg' };
+  if (stock.breakoutWatch.stage === 'Breaking Out') return { label: 'Breakout', tone: 'pos' };
+  if (stock.directionalPressure === 'Buying Pressure') return { label: 'Accum', tone: 'pos' };
+  if (stock.directionalPressure === 'Selling Pressure') return { label: 'Distrib', tone: 'neg' };
+  if (stock.directionalPressure === 'Absorption / Flat Volume') return { label: 'Absorb', tone: 'warn' };
+  return { label: stock.activityState, tone: 'muted' };
+}
+
+function classifyBreakoutAndTrend(
+  stock: LiveStockQuantum,
+  liveSetup?: { direction: string; confirmationTier: string; indicators: { ema20: number | null; ema50: number | null } } | null,
+  proSetup?: { aboveSma20: boolean; aboveSma50: boolean; upDownVol20: number; volumeGatePassed: boolean } | null,
+  severeWash?: boolean
+): BreakoutTrendRead {
+  const high60 = stock.breakoutWatch.high60d;
+  const high20 = stock.breakoutWatch.high20d;
+  const dist20 = stock.breakoutWatch.distTo20dHighPct;
+  const volStrong = stock.rvol >= 1.35 || stock.rto >= 1.35;
+  const volBuilding = stock.rvol >= 1.2 || stock.rto >= 1.2;
+
+  const is60dBrk = high60 !== null && high60 > 0 && stock.ltp >= high60 * 0.995 && volStrong;
+  const is20dBrk =
+    (high20 !== null && high20 > 0 && stock.ltp >= high20 * 0.995 && volStrong) ||
+    (stock.breakoutWatch.stage === 'Breaking Out' && stock.breakoutWatch.volumeConfirmed);
+  const isCoil20 =
+    dist20 !== null && dist20 >= -2.2 && dist20 < -0.3 && (volBuilding || stock.closePosPct >= 65);
+
+  const aboveVwap = stock.vwap === null || stock.vwap <= 0 || stock.ltp >= stock.vwap * 0.997;
+  const trendConfirmed =
+    Boolean(proSetup?.aboveSma20 && proSetup?.aboveSma50) ||
+    Boolean(
+      liveSetup &&
+        liveSetup.direction === 'Long Setup' &&
+        liveSetup.confirmationTier !== 'Speculative' &&
+        (liveSetup.indicators.ema20 === null || stock.ltp >= liveSetup.indicators.ema20 * 0.995)
+    );
+
+  const tradableNow =
+    !severeWash &&
+    stock.turnover >= 1_500_000 &&
+    stock.changePct > 0.2 &&
+    stock.changePct < 8.5 &&
+    aboveVwap &&
+    stock.closePosPct >= 55;
+
+  if (is60dBrk && tradableNow) {
+    return {
+      horizon: '60d',
+      horizonDays: 60,
+      buyable: true,
+      label: trendConfirmed ? '60D Brk · Trend Buy' : '60D Brk · Vol Buy',
+      rankTier: trendConfirmed ? 5 : 4,
+    };
+  }
+  if (is20dBrk && tradableNow) {
+    return {
+      horizon: '20d',
+      horizonDays: 20,
+      buyable: true,
+      label: trendConfirmed ? '20D Brk · Trend Buy' : '20D Brk · Vol Buy',
+      rankTier: trendConfirmed ? 4 : 3,
+    };
+  }
+  if (isCoil20 && trendConfirmed && tradableNow) {
+    return {
+      horizon: 'coil',
+      horizonDays: 20,
+      buyable: true,
+      label: '20D Coil · Trend',
+      rankTier: 2,
+    };
+  }
+  if (trendConfirmed && volStrong && tradableNow) {
+    return {
+      horizon: 'trend',
+      horizonDays: 20,
+      buyable: true,
+      label: 'Trend · Vol Cont.',
+      rankTier: 1,
+    };
+  }
+  if (is60dBrk) {
+    return { horizon: '60d', horizonDays: 60, buyable: false, label: '60D Brk (Watch)', rankTier: 0 };
+  }
+  if (is20dBrk) {
+    return { horizon: '20d', horizonDays: 20, buyable: false, label: '20D Brk (Watch)', rankTier: 0 };
+  }
+  return { horizon: null, horizonDays: null, buyable: false, label: '', rankTier: 0 };
+}
+
+function parseTimeLabelToSec(label: string, fallbackIdx: number): Time {
+  const parts = String(label || '').split(':').map((x) => Number(x));
+  if (parts.length >= 2 && parts.every((n) => Number.isFinite(n))) {
+    const [hh, mm, ss = 0] = parts;
+    // Construct deterministic UTC seconds for intraday axis display
+    const base = Date.UTC(2025, 0, 1, hh, mm, ss) / 1000;
+    return Math.floor(base) as Time;
+  }
+  return Math.floor(Date.UTC(2025, 0, 1, 11, 0, fallbackIdx * 15) / 1000) as Time;
+}
+
+function computeEmaSeries(candles: CandlestickData[], period: number): LineData[] {
+  if (candles.length < period) return [];
+  const k = 2 / (period + 1);
+  let sum = 0;
+  for (let i = 0; i < period; i += 1) sum += candles[i].close;
+  let ema = sum / period;
+  const out: LineData[] = [{ time: candles[period - 1].time, value: +ema.toFixed(2) }];
+  for (let i = period; i < candles.length; i += 1) {
+    ema = candles[i].close * k + ema * (1 - k);
+    out.push({ time: candles[i].time, value: +ema.toFixed(2) });
+  }
+  return out;
+}
+
+export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
+  snapshot,
+  selectedSymbol,
+  selectedSector,
+  setupsData,
+  paperState,
+  proAlpha,
+  theme,
+  onSelectSymbol,
+  onFilterSector,
+  onRefreshPaper,
+  onAcknowledgeAlerts,
+  onOpenDeepDive,
+  onInspectSymbol,
+  onOpenPaperDesk,
+}) => {
+  const { watchlist, toggleSymbol } = useWatchlist();
+  const watchlistSet = useMemo(() => new Set(watchlist), [watchlist]);
+
+  // Left pane state (merged Classic Desk scanner + Movers)
+  const [moverTab, setMoverTab] = useState<MoverTab>('alpha');
+  const [breakoutHorizon, setBreakoutHorizon] = useState<BreakoutHorizon>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [mfSignals, setMfSignals] = useState<Record<string, StockMutualFundSignal>>({});
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Center pane state
+  const [chartMode, setChartMode] = useState<ChartMode>('intraday');
+  const [showEmaOverlay, setShowEmaOverlay] = useState(true);
+  const [showSetupOverlay, setShowSetupOverlay] = useState(true);
+  const [dockTab, setDockTab] = useState<DockTab>('intel');
+  const [stockDetail, setStockDetail] = useState<LiveStockDeepDive | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [hoverText, setHoverText] = useState<string | null>(null);
+  const chartModeRef = useRef<ChartMode>(chartMode);
+  chartModeRef.current = chartMode;
+  const selectedRowRef = useRef<HTMLTableRowElement | null>(null);
+
+  // Intel feed state (catalysts + regulatory)
+  const [catalysts, setCatalysts] = useState<CatalystCalendarResponse | null>(null);
+  const [regDocs, setRegDocs] = useState<RegulatoryDocLite[]>([]);
+  const [intelLoading, setIntelLoading] = useState(false);
+
+  // Right pane — L2 depth
+  const [depth, setDepth] = useState<OrderBookDepthSnapshot | null>(null);
+  const [depthLoading, setDepthLoading] = useState(false);
+
+  // Right pane — quick paper order ticket
+  const [orderQty, setOrderQty] = useState('100');
+  const [orderEntry, setOrderEntry] = useState('');
+  const [orderStop, setOrderStop] = useState('');
+  const [orderTarget, setOrderTarget] = useState('');
+  const [submittingBuy, setSubmittingBuy] = useState(false);
+  const [closingPosId, setClosingPosId] = useState<string | null>(null);
+  const [ticketMsg, setTicketMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Chart refs
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
+  const chartApiRef = useRef<IChartApi | null>(null);
+
+  const activeStock = useMemo(
+    () => snapshot.stocks.find((s) => s.symbol === selectedSymbol) || snapshot.stocks[0] || null,
+    [snapshot.stocks, selectedSymbol]
+  );
+
+  const matchedSetup = useMemo(
+    () => setupsData?.setups.find((s) => s.symbol === activeStock?.symbol) || null,
+    [setupsData?.setups, activeStock?.symbol]
+  );
+
+  // Sync quick ticket defaults whenever active symbol changes
+  useEffect(() => {
+    if (!activeStock) return;
+    const entry = matchedSetup?.entryZone?.ideal ?? activeStock.ltp;
+    const stop = matchedSetup?.stopLoss ?? Math.max(1, +(entry * 0.96).toFixed(1));
+    const target = matchedSetup?.targets?.[0] ?? +(entry * 1.08).toFixed(1);
+    setOrderEntry(entry.toFixed(1));
+    setOrderStop(stop.toFixed(1));
+    setOrderTarget(target.toFixed(1));
+    setTicketMsg(null);
+  }, [activeStock?.symbol, matchedSetup?.id]);
+
+  // Fetch live intraday + daily stock detail (decoupled from chartMode to avoid redundant refetches)
+  const loadStockDetail = useCallback(async (sym: string, allowAutoFallback = false) => {
+    if (!sym) return;
+    setDetailLoading(true);
+    try {
+      const res = await fetch(`/api/live/stock/${encodeURIComponent(sym)}`);
+      if (res.ok) {
+        const data = (await res.json()) as LiveStockDeepDive;
+        setStockDetail(data);
+        if (
+          allowAutoFallback &&
+          chartModeRef.current === 'intraday' &&
+          (!data.intradaySeries || data.intradaySeries.length < 2) &&
+          data.dailyBars &&
+          data.dailyBars.length >= 2
+        ) {
+          setChartMode('daily');
+        }
+      }
+    } catch {
+      // preserve prior chart data on transient error
+    } finally {
+      setDetailLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStockDetail(selectedSymbol, true);
+    const timer = window.setInterval(() => void loadStockDetail(selectedSymbol, false), 30_000);
+    return () => window.clearInterval(timer);
+  }, [selectedSymbol, loadStockDetail]);
+
+  // Fetch live official NEPSE L2 5-level Order Book Depth
+  const loadDepth = useCallback(async (sym: string) => {
+    if (!sym) return;
+    setDepthLoading(true);
+    try {
+      const res = await fetch(`/api/live/depth/${encodeURIComponent(sym)}`);
+      if (res.ok) {
+        setDepth((await res.json()) as OrderBookDepthSnapshot);
+      }
+    } catch {
+      // keep prior book on hiccup
+    } finally {
+      setDepthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDepth(selectedSymbol);
+    const timer = window.setInterval(() => void loadDepth(selectedSymbol), 15_000);
+    return () => window.clearInterval(timer);
+  }, [selectedSymbol, loadDepth]);
+
+  // Fetch catalysts + regulatory news
+  useEffect(() => {
+    let active = true;
+    const loadIntel = async () => {
+      setIntelLoading(true);
+      try {
+        const [catRes, regRes] = await Promise.allSettled([
+          fetch('/api/intelligence/catalysts'),
+          fetch('/api/regulatory/documents?limit=10'),
+        ]);
+        if (active && catRes.status === 'fulfilled' && catRes.value.ok) {
+          setCatalysts((await catRes.value.json()) as CatalystCalendarResponse);
+        }
+        if (active && regRes.status === 'fulfilled' && regRes.value.ok) {
+          const body = (await regRes.value.json()) as { documents?: RegulatoryDocLite[] };
+          setRegDocs(Array.isArray(body.documents) ? body.documents : []);
+        }
+      } finally {
+        if (active) setIntelLoading(false);
+      }
+    };
+    void loadIntel();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Build sorted sectors for strip & heat matrix
+  const allSectors = useMemo(() => {
+    return [...snapshot.sectorRotations].sort((a, b) => b.turnover - a.turnover);
+  }, [snapshot.sectorRotations]);
+
+  const sectorIndexMap = useMemo(() => {
+    const m = new Map<string, LiveTerminalSnapshot['summary']['sectorIndices'][number]>();
+    for (const si of snapshot.summary.sectorIndices ?? []) m.set(si.sector, si);
+    return m;
+  }, [snapshot.summary.sectorIndices]);
+
+  // Fetch mutual fund top holding signals for inline MF badges
+  useEffect(() => {
+    fetch('/api/mutual-funds/signals')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => {
+        if (body?.signals) setMfSignals(body.signals as Record<string, StockMutualFundSignal>);
+      })
+      .catch(() => null);
+  }, []);
+
+  const liveSetupMap = useMemo(() => {
+    const m = new Map<string, NonNullable<LiveSetupsResponse['setups']>[number]>();
+    for (const s of setupsData?.setups ?? []) {
+      if (!m.has(s.symbol)) m.set(s.symbol, s);
+    }
+    return m;
+  }, [setupsData?.setups]);
+
+  const proSetupMap = useMemo(() => {
+    const m = new Map<string, NonNullable<ProAlphaOverviewResponse['setups']>[number]>();
+    for (const s of proAlpha?.setups ?? []) m.set(s.symbol, s);
+    return m;
+  }, [proAlpha?.setups]);
+
+  const washAlertMap = useMemo(() => {
+    const m = new Map<string, NonNullable<ProAlphaOverviewResponse['washAlerts']>[number]>();
+    for (const w of proAlpha?.washAlerts ?? []) m.set(w.symbol, w);
+    return m;
+  }, [proAlpha?.washAlerts]);
+
+  const breakoutClassificationMap = useMemo(() => {
+    const m = new Map<string, BreakoutTrendRead>();
+    for (const s of snapshot.stocks) {
+      const wash = washAlertMap.get(s.symbol);
+      m.set(
+        s.symbol,
+        classifyBreakoutAndTrend(
+          s,
+          liveSetupMap.get(s.symbol),
+          proSetupMap.get(s.symbol),
+          wash?.riskVerdict === 'Severe Artificial Churn'
+        )
+      );
+    }
+    return m;
+  }, [snapshot.stocks, liveSetupMap, proSetupMap, washAlertMap]);
+
+  const buyReadyCount = useMemo(() => {
+    let cnt = 0;
+    for (const s of snapshot.stocks) {
+      if (selectedSector !== 'ALL' && s.sector !== selectedSector) continue;
+      if (breakoutClassificationMap.get(s.symbol)?.buyable) cnt += 1;
+    }
+    return cnt;
+  }, [snapshot.stocks, selectedSector, breakoutClassificationMap]);
+
+  // Scoped stocks for left SYMBOL · SETUP scanner & movers table
+  const moverRows = useMemo(() => {
+    const q = searchQuery.trim().toUpperCase();
+    let list = snapshot.stocks.filter((s) => s.ltp > 0);
+    if (selectedSector && selectedSector !== 'ALL') {
+      const filtered = list.filter((s) => s.sector === selectedSector);
+      if (filtered.length > 0) list = filtered;
+    }
+    if (q) {
+      list = list.filter(
+        (s) => s.symbol.includes(q) || s.companyName.toUpperCase().includes(q)
+      );
+    }
+    if (moverTab === 'watchlist') {
+      return [...list]
+        .filter((s) => watchlistSet.has(s.symbol))
+        .sort((a, b) => b.turnover - a.turnover)
+        .slice(0, 80);
+    }
+
+    list = list.filter((s) => s.volume > 0 && s.turnover >= 200_000);
+
+    switch (moverTab) {
+      case 'alpha':
+      case 'trending':
+        return [...list]
+          .sort(
+            (a, b) =>
+              b.compositeOpportunityScore - a.compositeOpportunityScore ||
+              b.turnover - a.turnover
+          )
+          .slice(0, 80);
+      case 'buy_ready':
+        return [...list]
+          .filter((s) => {
+            const cls = breakoutClassificationMap.get(s.symbol);
+            if (!cls?.buyable) return false;
+            if (breakoutHorizon === '60d') return cls.horizon === '60d';
+            if (breakoutHorizon === '20d') return cls.horizon === '20d' || cls.horizon === '60d';
+            if (breakoutHorizon === 'coil') return cls.horizon === 'coil';
+            return true;
+          })
+          .sort((a, b) => {
+            const ca = breakoutClassificationMap.get(a.symbol)?.rankTier ?? 0;
+            const cb = breakoutClassificationMap.get(b.symbol)?.rankTier ?? 0;
+            if (cb !== ca) return cb - ca;
+            return b.rvol - a.rvol || b.turnover - a.turnover;
+          })
+          .slice(0, 80);
+      case 'rvol':
+        return [...list]
+          .filter((s) => s.rvol >= 1.3)
+          .sort((a, b) => b.rvol - a.rvol || b.turnover - a.turnover)
+          .slice(0, 80);
+      case 'vwap':
+        return [...list]
+          .filter((s) => s.vwap !== null && s.ltp >= s.vwap && s.changePct > 0)
+          .sort(
+            (a, b) =>
+              b.directionalPressureScore - a.directionalPressureScore || b.rvol - a.rvol
+          )
+          .slice(0, 80);
+      case 'circuit':
+        return [...list]
+          .filter((s) => Math.abs(s.changePct) >= 5.0)
+          .sort((a, b) => Math.abs(b.changePct) - Math.abs(a.changePct) || b.turnover - a.turnover)
+          .slice(0, 80);
+      case 'gainers':
+        return [...list].sort((a, b) => b.changePct - a.changePct).slice(0, 80);
+      case 'losers':
+        return [...list].sort((a, b) => a.changePct - b.changePct).slice(0, 80);
+      case 'turnover':
+        return [...list].sort((a, b) => b.turnover - a.turnover).slice(0, 80);
+      case 'volume':
+        return [...list].sort((a, b) => b.volume - a.volume).slice(0, 80);
+      case 'transactions':
+        return [...list].sort((a, b) => b.transactions - a.transactions).slice(0, 80);
+    }
+  }, [
+    snapshot.stocks,
+    selectedSector,
+    searchQuery,
+    moverTab,
+    breakoutHorizon,
+    watchlistSet,
+    breakoutClassificationMap,
+  ]);
+
+  // Terminal keyboard navigation: '/' focuses scanner search, ArrowUp/Down steps symbols
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (e.key === '/' && !inInput) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !inInput && moverRows.length > 0) {
+        e.preventDefault();
+        const idx = Math.max(0, moverRows.findIndex((r) => r.symbol === activeStock?.symbol));
+        const nextIdx =
+          e.key === 'ArrowDown'
+            ? (idx + 1) % moverRows.length
+            : (idx - 1 + moverRows.length) % moverRows.length;
+        onSelectSymbol(moverRows[nextIdx].symbol);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [moverRows, activeStock?.symbol, onSelectSymbol]);
+
+  useEffect(() => {
+    selectedRowRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [activeStock?.symbol]);
+
+  // Render interactive lightweight-charts inside Center Pane
+  useEffect(() => {
+    const el = chartContainerRef.current;
+    if (!el) return;
+
+    const cleanup = () => {
+      if (chartApiRef.current) {
+        chartApiRef.current.remove();
+        chartApiRef.current = null;
+      }
+    };
+
+    cleanup();
+
+    const width = Math.max(220, el.clientWidth);
+    const height = Math.max(160, el.clientHeight);
+    const chart = createChart(el, {
+      width,
+      height,
+      layout: {
+        background: { type: ColorType.Solid, color: theme.chartBg },
+        textColor: theme.chartText,
+        fontFamily: 'JetBrains Mono, ui-monospace, monospace',
+        fontSize: 10,
+      },
+      grid: {
+        vertLines: { color: theme.chartGrid },
+        horzLines: { color: theme.chartGrid },
+      },
+      crosshair: {
+        mode: CrosshairMode.Normal,
+      },
+      rightPriceScale: {
+        borderColor: theme.chartBorder,
+        scaleMargins: { top: 0.08, bottom: 0.24 },
+      },
+      timeScale: {
+        borderColor: theme.chartBorder,
+        timeVisible: chartMode !== 'daily',
+        secondsVisible: false,
+      },
+      handleScroll: true,
+      handleScale: true,
+    });
+    chartApiRef.current = chart;
+
+    const upColor = theme.isDark ? '#10b981' : '#059669';
+    const downColor = theme.isDark ? '#f43f5e' : '#e11d48';
+
+    if (chartMode === 'nepse') {
+      const pts = snapshot.pulses.filter((p) => p.nepseIndex !== null && p.nepseIndex > 0);
+      const lineData: LineData[] = [];
+      const volData: HistogramData[] = [];
+      const seen = new Set<number>();
+      pts.forEach((p, idx) => {
+        const t = parseTimeLabelToSec(p.timeLabel, idx) as number;
+        if (seen.has(t)) return;
+        seen.add(t);
+        lineData.push({ time: t as Time, value: p.nepseIndex as number });
+        volData.push({
+          time: t as Time,
+          value: Math.max(0, p.turnoverDelta),
+          color: theme.isDark ? 'rgba(56,189,248,0.35)' : 'rgba(2,132,199,0.3)',
+        });
+      });
+      const isPos = (snapshot.summary.nepseIndex?.perChange ?? 0) >= 0;
+      const area = chart.addSeries(AreaSeries, {
+        lineColor: isPos ? upColor : downColor,
+        topColor: isPos ? 'rgba(16,185,129,0.25)' : 'rgba(244,63,94,0.25)',
+        bottomColor: isPos ? 'rgba(16,185,129,0.01)' : 'rgba(244,63,94,0.01)',
+        lineWidth: 2,
+      });
+      area.setData(lineData);
+      const vol = chart.addSeries(HistogramSeries, {
+        priceScaleId: '',
+        priceFormat: { type: 'volume' },
+      });
+      vol.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+      vol.setData(volData);
+
+      chart.subscribeCrosshairMove((param) => {
+        if (!param.time || !param.seriesData) {
+          setHoverText(null);
+          return;
+        }
+        const point = param.seriesData.get(area) as { value?: number } | undefined;
+        if (point?.value !== undefined) {
+          setHoverText(`NEPSE ${formatNum(point.value, 2)}`);
+        }
+      });
+    } else if (
+      chartMode === 'daily' &&
+      stockDetail?.dailyBars &&
+      stockDetail.dailyBars.length > 0
+    ) {
+      const candles: CandlestickData[] = [];
+      const volData: HistogramData[] = [];
+      const seenDates = new Set<string>();
+      for (const bar of stockDetail.dailyBars) {
+        if (!bar.date || seenDates.has(bar.date)) continue;
+        seenDates.add(bar.date);
+        candles.push({
+          time: bar.date as Time,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+        });
+        volData.push({
+          time: bar.date as Time,
+          value: bar.volume,
+          color:
+            bar.close >= bar.open
+              ? theme.isDark
+                ? 'rgba(16,185,129,0.35)'
+                : 'rgba(5,150,105,0.3)'
+              : theme.isDark
+                ? 'rgba(244,63,94,0.35)'
+                : 'rgba(225,29,72,0.3)',
+        });
+      }
+      const series = chart.addSeries(CandlestickSeries, {
+        upColor,
+        downColor,
+        wickUpColor: upColor,
+        wickDownColor: downColor,
+        borderVisible: false,
+      });
+      series.setData(candles);
+
+      if (showEmaOverlay) {
+        const ema20 = computeEmaSeries(candles, 20);
+        if (ema20.length > 0) {
+          const s20 = chart.addSeries(LineSeries, {
+            color: '#f59e0b',
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            title: 'E20',
+          });
+          s20.setData(ema20);
+        }
+        const ema50 = computeEmaSeries(candles, 50);
+        if (ema50.length > 0) {
+          const s50 = chart.addSeries(LineSeries, {
+            color: '#38bdf8',
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            title: 'E50',
+          });
+          s50.setData(ema50);
+        }
+      }
+
+      if (showSetupOverlay && matchedSetup) {
+        if (matchedSetup.stopLoss > 0) {
+          series.createPriceLine({
+            price: matchedSetup.stopLoss,
+            color: '#f43f5e',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: 'SL',
+          });
+        }
+        if (matchedSetup.targets?.[0] && matchedSetup.targets[0] > 0) {
+          series.createPriceLine({
+            price: matchedSetup.targets[0],
+            color: '#10b981',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: 'T1',
+          });
+        }
+      }
+
+      const vol = chart.addSeries(HistogramSeries, {
+        priceScaleId: '',
+        priceFormat: { type: 'volume' },
+      });
+      vol.priceScale().applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
+      vol.setData(volData);
+
+      chart.subscribeCrosshairMove((param) => {
+        if (!param.time || !param.seriesData) {
+          setHoverText(null);
+          return;
+        }
+        const bar = param.seriesData.get(series) as CandlestickData | undefined;
+        if (bar) {
+          setHoverText(
+            `${String(param.time)}  O ${formatNum(bar.open, 1)}  H ${formatNum(bar.high, 1)}  L ${formatNum(bar.low, 1)}  C ${formatNum(bar.close, 1)}`
+          );
+        }
+      });
+    } else {
+      // Live Intraday tick series
+      const raw = stockDetail?.intradaySeries ?? [];
+      const lineData: LineData[] = [];
+      const volData: HistogramData[] = [];
+      const seen = new Set<number>();
+      raw.forEach((pt, idx) => {
+        const t = parseTimeLabelToSec(pt.timeLabel, idx) as number;
+        if (seen.has(t)) return;
+        seen.add(t);
+        lineData.push({ time: t as Time, value: pt.ltp });
+        volData.push({
+          time: t as Time,
+          value: Math.max(0, pt.volumeDelta),
+          color: theme.isDark ? 'rgba(56,189,248,0.35)' : 'rgba(2,132,199,0.28)',
+        });
+      });
+
+      const isUp = (activeStock?.changePct ?? 0) >= 0;
+      const area = chart.addSeries(AreaSeries, {
+        lineColor: isUp ? upColor : downColor,
+        topColor: isUp ? 'rgba(16,185,129,0.24)' : 'rgba(244,63,94,0.24)',
+        bottomColor: isUp ? 'rgba(16,185,129,0.01)' : 'rgba(244,63,94,0.01)',
+        lineWidth: 2,
+      });
+      area.setData(lineData);
+
+      if (activeStock?.prevClose && activeStock.prevClose > 0) {
+        area.createPriceLine({
+          price: activeStock.prevClose,
+          color: theme.isDark ? '#64748b' : '#94a3b8',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: 'Prev',
+        });
+      }
+      if (activeStock?.vwap && activeStock.vwap > 0) {
+        area.createPriceLine({
+          price: activeStock.vwap,
+          color: '#f59e0b',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: true,
+          title: 'VWAP',
+        });
+      }
+
+      const vol = chart.addSeries(HistogramSeries, {
+        priceScaleId: '',
+        priceFormat: { type: 'volume' },
+      });
+      vol.priceScale().applyOptions({ scaleMargins: { top: 0.78, bottom: 0 } });
+      vol.setData(volData);
+
+      chart.subscribeCrosshairMove((param) => {
+        if (!param.time || !param.seriesData) {
+          setHoverText(null);
+          return;
+        }
+        const pt = param.seriesData.get(area) as { value?: number } | undefined;
+        if (pt?.value !== undefined) {
+          setHoverText(`${activeStock?.symbol ?? ''} LTP Rs ${formatNum(pt.value, 1)}`);
+        }
+      });
+    }
+
+    chart.timeScale().fitContent();
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(180, Math.floor(entry.contentRect.width));
+        const h = Math.max(140, Math.floor(entry.contentRect.height));
+        chart.applyOptions({ width: w, height: h });
+      }
+    });
+    ro.observe(el);
+
+    return () => {
+      ro.disconnect();
+      cleanup();
+    };
+  }, [
+    chartMode,
+    stockDetail,
+    snapshot.pulses,
+    snapshot.summary.nepseIndex?.perChange,
+    activeStock?.symbol,
+    activeStock?.prevClose,
+    activeStock?.vwap,
+    activeStock?.changePct,
+    showEmaOverlay,
+    showSetupOverlay,
+    matchedSetup,
+    theme,
+  ]);
+
+  // Live L2 max depth quantity for horizontal bars
+  const maxDepthQty = useMemo(() => {
+    if (!depth) return 1;
+    return Math.max(
+      1,
+      ...depth.bids.map((b) => b.quantity),
+      ...depth.asks.map((a) => a.quantity)
+    );
+  }, [depth]);
+
+  // Intel feed items (strictly real DB catalysts + notices + regulatory docs + fiscal deadlines)
+  const intelItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      tag: string;
+      symbol?: string;
+      title: string;
+      meta: string;
+      url?: string | null;
+    }> = [];
+    for (const ca of catalysts?.corporateActions ?? []) {
+      const bits: string[] = [];
+      if (ca.bonusPct) bits.push(`${ca.bonusPct}% Bonus`);
+      if (ca.cashPct) bits.push(`${ca.cashPct}% Cash`);
+      if (ca.rightRatioPct) bits.push(`${ca.rightRatioPct}% Right`);
+      if (ca.bookClosureDate) bits.push(`BC ${ca.bookClosureDate}`);
+      items.push({
+        id: `ca-${ca.id}`,
+        tag: String(ca.actionType || 'Action').toUpperCase().slice(0, 8),
+        symbol: ca.symbol,
+        title: ca.headline || `${ca.symbol} ${ca.actionType}`,
+        meta: bits.join(' · ') || ca.status || ca.sourceLabel,
+        url: ca.sourceUrl,
+      });
+    }
+    for (const n of catalysts?.recentNotices ?? []) {
+      items.push({
+        id: `nt-${n.id}`,
+        tag: (n.agency || 'NOTICE').slice(0, 8),
+        symbol: n.symbols?.[0],
+        title: n.title,
+        meta: n.publishedDate || n.impact,
+        url: n.url,
+      });
+    }
+    for (const doc of regDocs) {
+      if (!doc.title) continue;
+      items.push({
+        id: `reg-${doc.id}`,
+        tag: (doc.agency || 'REG').slice(0, 8),
+        symbol: doc.symbols?.[0],
+        title: doc.title,
+        meta: doc.publishedDate || 'Regulatory',
+        url: doc.url,
+      });
+    }
+    for (const fd of catalysts?.fiscalDeadlines ?? []) {
+      items.push({
+        id: `fd-${fd.id}`,
+        tag: 'FISCAL',
+        title: fd.title,
+        meta: fd.date ? `Due ${fd.date}` : `${fd.daysRemaining}d left`,
+      });
+    }
+    return items.slice(0, 24);
+  }, [catalysts, regDocs]);
+
+  // SEBON fee-aware quick paper ticket preview
+  const ticketCalc = useMemo(() => {
+    const qty = Math.max(0, Math.floor(Number(orderQty) || 0));
+    const entry = Number(orderEntry) || 0;
+    const stop = Number(orderStop) || 0;
+    const target = Number(orderTarget) || 0;
+    if (qty <= 0 || entry <= 0) {
+      return null;
+    }
+    const buy = calcNepseBuyCost(qty, entry, 0);
+    const be = solvePriceForNetProceeds(qty, buy.total, 0.075, buy.total);
+    const tp = target > 0 ? calcNepseSellProceeds(qty, target, buy.total, 0, 0.075) : null;
+    const sl = stop > 0 ? calcNepseSellProceeds(qty, stop, buy.total, 0, 0.075) : null;
+    const risk = sl ? Math.max(0, buy.total - sl.netReceivable) : 0;
+    const reward = tp ? tp.netProfit : 0;
+    const netRr = risk > 0 && reward > 0 ? reward / risk : null;
+    return { qty, entry, stop, target, buy, be, tp, sl, netRr };
+  }, [orderQty, orderEntry, orderStop, orderTarget]);
+
+  const handleQuickBuy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeStock || !ticketCalc || ticketCalc.qty <= 0) return;
+    setSubmittingBuy(true);
+    setTicketMsg(null);
+    try {
+      const res = await fetch('/api/live/paper/buy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: activeStock.symbol,
+          companyName: activeStock.companyName,
+          sector: activeStock.sector,
+          shares: ticketCalc.qty,
+          entryPrice: ticketCalc.entry,
+          stopLoss: ticketCalc.stop > 0 ? ticketCalc.stop : +(ticketCalc.entry * 0.96).toFixed(1),
+          targets: ticketCalc.target > 0 ? [ticketCalc.target] : [+(ticketCalc.entry * 1.08).toFixed(1)],
+          setupType: matchedSetup?.signalType ?? 'Manual',
+          confirmationTier: matchedSetup?.confirmationTier ?? 'Manual',
+          notes: `Bloomberg Terminal Ticket (${activeStock.symbol})`,
+          tags: ['Terminal', activeStock.sector],
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
+      setTicketMsg({
+        ok: true,
+        text: `Bought ${ticketCalc.qty} ${activeStock.symbol} @ ${ticketCalc.entry.toFixed(1)}`,
+      });
+      onRefreshPaper();
+      setDockTab('paper');
+    } catch (err) {
+      setTicketMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Order failed',
+      });
+    } finally {
+      setSubmittingBuy(false);
+    }
+  };
+
+  const handleClosePos = async (posId: string, sym: string) => {
+    setClosingPosId(posId);
+    try {
+      const res = await fetch(`/api/live/paper/close/${encodeURIComponent(posId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ exitReason: 'Manual Exit' }),
+      });
+      if (res.ok) {
+        setTicketMsg({ ok: true, text: `Closed ${sym} at market LTP` });
+        onRefreshPaper();
+      }
+    } finally {
+      setClosingPosId(null);
+    }
+  };
+
+  const triggerVerifyWeb = (sym: string) => {
+    window.dispatchEvent(new CustomEvent('nepse-verify-symbol', { detail: { symbol: sym } }));
+  };
+
+  const panelBg = theme.isDark ? 'bg-[#06090f]' : 'bg-white';
+  const gridLineBg = theme.isDark ? 'bg-[#1f293b]' : 'bg-slate-300/80';
+  const headerStripBg = theme.isDark ? 'bg-black' : 'bg-slate-100';
+
+  const buyPct = useMemo(() => {
+    if (!depth) return 50;
+    const total = depth.totalBuyQty + depth.totalSellQty;
+    return total > 0 ? (depth.totalBuyQty / total) * 100 : 50;
+  }, [depth]);
+
+  const unackedAlerts = useMemo(
+    () => snapshot.alerts.filter((a) => !a.acknowledged).length,
+    [snapshot.alerts]
+  );
+
+  return (
+    <div className={`flex-1 min-h-0 flex flex-col gap-px ${gridLineBg} border-t ${theme.border}`}>
+      {/* SECTOR TICKER RIBBON — All sectors cleanly visible in 1 tight strip */}
+      <div
+        className={`shrink-0 flex items-center gap-1 px-2 py-1 overflow-x-auto no-scrollbar ${headerStripBg}`}
+        role="toolbar"
+        aria-label="NEPSE Sector Filters"
+      >
+        <button
+          type="button"
+          onClick={() => onFilterSector('ALL')}
+          className={`px-1.5 py-0.5 text-[10px] font-mono font-bold whitespace-nowrap shrink-0 border cursor-pointer transition-colors ${
+            selectedSector === 'ALL'
+              ? theme.activeChip
+              : `${theme.subSurface} ${theme.mutedText} hover:text-amber-300`
+          }`}
+        >
+          ALL ({snapshot.stocks.filter((s) => s.volume > 0).length})
+        </button>
+        {allSectors.map((sec) => {
+          const pct = sec.indexChangePct ?? sec.avgChangePct;
+          const active = selectedSector === sec.sector;
+          return (
+            <button
+              key={sec.sector}
+              type="button"
+              onClick={() => onFilterSector(active ? 'ALL' : sec.sector)}
+              title={`${sec.sector}: ${formatPct(pct, true)} | Turn ${formatCrore(sec.turnover)} Cr (${sec.currentSharePct.toFixed(1)}%)`}
+              className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono tabular-nums whitespace-nowrap shrink-0 border cursor-pointer transition-colors ${
+                active
+                  ? theme.activeChip
+                  : theme.isDark
+                    ? 'border-[#1f293b] bg-[#020408] hover:bg-[#0e1624] hover:border-amber-500/40'
+                    : 'border-slate-200 bg-white hover:bg-slate-50'
+              }`}
+            >
+              <span className={active ? 'text-black font-bold' : theme.bodyText}>
+                {shortSectorName(sec.sector)}
+              </span>
+              <span className={active ? 'text-black font-bold' : pct >= 0 ? theme.positiveText : theme.negativeText}>
+                {formatPct(pct, true)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* MAIN 3-COLUMN BLOOMBERG HAIRLINE SPLIT GRID */}
+      <div className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-px ${gridLineBg} overflow-y-auto lg:overflow-hidden`}>
+        {/* ═══════════════ LEFT PANE: MOVERS + SECTOR MATRIX ═══════════════ */}
+        <section className={`lg:col-span-4 min-h-[520px] lg:min-h-0 flex flex-col gap-px ${gridLineBg}`}>
+          {/* Top 64%: Unified Classic Desk Setup Scanner + Market Movers */}
+          <div className={`flex-[64] min-h-0 flex flex-col ${panelBg}`}>
+            <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between gap-1.5`}>
+              <div className="relative flex-1 flex items-center min-w-0">
+                <Search className={`w-3 h-3 absolute left-1.5 pointer-events-none ${theme.subtleText}`} />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value.toUpperCase())}
+                  placeholder="Ticker or company (/)..."
+                  aria-label="Filter terminal scanner symbols"
+                  className={`w-full pl-5 pr-1.5 py-0.5 text-[10px] font-mono border focus:outline-none focus:border-amber-500 ${theme.inputBg}`}
+                />
+              </div>
+              {selectedSector !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => onFilterSector('ALL')}
+                  className={`inline-flex items-center gap-0.5 px-1 py-0.5 text-[9px] font-mono border cursor-pointer shrink-0 ${theme.activeChip}`}
+                  title="Clear sector filter"
+                >
+                  <span>{shortSectorName(selectedSector)}</span>
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              )}
+              <span className={`hidden xl:inline text-[9px] font-mono shrink-0 ${theme.subtleText}`} title="Keyboard shortcuts">
+                [↑/↓]
+              </span>
+            </div>
+
+            {/* Row 1: Setup Presets (from Classic Desk) */}
+            <div className={`shrink-0 flex items-center border-b ${theme.border} ${headerStripBg} overflow-x-auto no-scrollbar`}>
+              {(
+                [
+                  ['alpha', 'Alpha'],
+                  ['buy_ready', `Buy Ready (${buyReadyCount})`],
+                  ['rvol', 'RVOL'],
+                  ['vwap', 'VWAP+'],
+                  ['circuit', '±5%'],
+                  ['watchlist', `Watch (${watchlist.length})`],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setMoverTab(id)}
+                  className={`flex-1 py-1 px-1.5 text-[9px] font-mono font-bold tracking-tight whitespace-nowrap cursor-pointer transition-colors border-r last:border-r-0 ${theme.border} ${
+                    moverTab === id
+                      ? theme.isDark
+                        ? 'bg-amber-500 text-black'
+                        : 'bg-blue-600 text-white'
+                      : `${theme.mutedText} hover:text-amber-300`
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* Row 2: Rank Movers */}
+            <div className={`shrink-0 grid grid-cols-5 border-b ${theme.border} ${headerStripBg}`}>
+              {(
+                [
+                  ['gainers', 'GAINERS'],
+                  ['losers', 'LOSERS'],
+                  ['turnover', 'TURN'],
+                  ['volume', 'VOL'],
+                  ['transactions', 'TXN'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setMoverTab(id)}
+                  className={`py-0.5 text-[8.5px] font-mono font-bold tracking-wider cursor-pointer transition-colors border-r last:border-r-0 ${theme.border} ${
+                    moverTab === id
+                      ? theme.isDark
+                        ? 'bg-amber-500/20 text-amber-300'
+                        : 'bg-blue-100 text-blue-700'
+                      : `${theme.subtleText} hover:text-amber-300`
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* Buy Ready Sub-Filters (20D/60D Breakout & Coil) */}
+            {moverTab === 'buy_ready' && (
+              <div className={`shrink-0 px-1.5 py-1 border-b ${theme.border} ${theme.isDark ? 'bg-[#020408]' : 'bg-slate-50'} flex items-center gap-1 overflow-x-auto no-scrollbar`}>
+                {(
+                  [
+                    ['all', 'All (20D/60D)'],
+                    ['60d', '60D Brk'],
+                    ['20d', '20D Brk'],
+                    ['coil', '20D Coil'],
+                  ] as const
+                ).map(([h, label]) => (
+                  <button
+                    key={h}
+                    type="button"
+                    onClick={() => setBreakoutHorizon(h)}
+                    className={`px-1.5 py-0.5 text-[9px] font-mono whitespace-nowrap shrink-0 border cursor-pointer ${
+                      breakoutHorizon === h ? theme.activeChip : theme.inactiveChip
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Scrollable Dense SYMBOL · SETUP Data Grid */}
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <table className="w-full text-[11px] font-mono tabular-nums border-collapse">
+                <thead className={`sticky top-0 z-10 text-[9px] uppercase border-b ${theme.tableHeader}`}>
+                  <tr>
+                    <th className="py-1 px-1.5 text-left font-semibold">
+                      SYMBOL · <span className={theme.isDark ? 'text-emerald-400' : 'text-emerald-700'}>SETUP</span>
+                    </th>
+                    <th className="py-1 px-1 text-right font-semibold">LTP</th>
+                    <th className="py-1 px-1 text-right font-semibold">%CHG</th>
+                    <th className="py-1 px-1.5 text-right font-semibold">
+                      RVOL · {moverTab === 'volume' ? 'VOL' : moverTab === 'transactions' ? 'TXN' : 'TO'}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className={`divide-y ${theme.divider}`}>
+                  {moverRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className={`py-6 px-3 text-center text-[10px] ${theme.mutedText}`}>
+                        {moverTab === 'buy_ready'
+                          ? 'No stocks pass all 20D/60D breakout + trend + non-circuit gates right now.'
+                          : 'No tickers match this filter.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    moverRows.map((row) => {
+                      const isSel = row.symbol === activeStock?.symbol;
+                      const brk = breakoutClassificationMap.get(row.symbol);
+                      const cue = pressureCue(row);
+                      const cueText = brk?.label
+                        ? brk.label
+                        : `${cue.label} · ${shortSectorName(row.sector)}`;
+                      const cueClass = brk?.buyable
+                        ? theme.positiveText
+                        : cue.tone === 'pos'
+                          ? theme.positiveText
+                          : cue.tone === 'neg'
+                            ? theme.negativeText
+                            : cue.tone === 'warn'
+                              ? theme.warningText
+                              : theme.subtleText;
+                      const isStar = watchlistSet.has(row.symbol);
+                      const isMfTop = Boolean(mfSignals[row.symbol]?.isTopHolding);
+                      return (
+                        <tr
+                          key={row.symbol}
+                          ref={isSel ? selectedRowRef : undefined}
+                          onClick={() => onSelectSymbol(row.symbol)}
+                          className={`cursor-pointer transition-colors ${
+                            isSel
+                              ? theme.isDark
+                                ? 'bg-amber-500/15 text-white border-l-2 border-l-amber-500'
+                                : 'bg-blue-50 text-slate-900 border-l-2 border-l-blue-600'
+                              : theme.tableRowHover
+                          }`}
+                        >
+                          <td className="px-1.5 py-1 max-w-[145px]">
+                            <div className="flex items-center gap-1 leading-tight">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleSymbol(row.symbol);
+                                }}
+                                aria-label={`Star ${row.symbol}`}
+                                className="cursor-pointer opacity-70 hover:opacity-100 shrink-0"
+                              >
+                                <Star
+                                  className={`w-2.5 h-2.5 ${
+                                    isStar ? 'fill-amber-400 text-amber-400' : theme.subtleText
+                                  }`}
+                                />
+                              </button>
+                              <span className={`font-bold ${isSel ? theme.accentText : theme.headingText}`}>
+                                {row.symbol}
+                              </span>
+                              {isMfTop && (
+                                <span className={`text-[8px] font-bold px-0.5 border ${theme.isDark ? 'border-amber-500/40 text-amber-400' : 'border-blue-300 text-blue-700'}`}>
+                                  MF
+                                </span>
+                              )}
+                            </div>
+                            <div className={`text-[9px] leading-tight truncate pl-3.5 ${cueClass}`}>
+                              {cueText}
+                            </div>
+                          </td>
+                          <td className="px-1 py-1 text-right font-semibold whitespace-nowrap align-middle">
+                            {formatNum(row.ltp, 1)}
+                          </td>
+                          <td
+                            className={`px-1 py-1 text-right font-semibold whitespace-nowrap align-middle ${
+                              row.changePct >= 0 ? theme.positiveText : theme.negativeText
+                            }`}
+                          >
+                            {formatPct(row.changePct, true)}
+                          </td>
+                          <td className="px-1.5 py-1 text-right whitespace-nowrap align-middle leading-tight text-[9.5px]">
+                            <div className={row.rvol >= 1.5 ? theme.warningText : theme.mutedText}>
+                              {row.rvol.toFixed(1)}x
+                            </div>
+                            <div className={theme.subtleText}>
+                              {moverTab === 'volume'
+                                ? fmtCompactQty(row.volume)
+                                : moverTab === 'transactions'
+                                  ? row.transactions.toLocaleString()
+                                  : `${formatCrore(row.turnover)}Cr`}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Bottom 36%: All Sectors Heat & Rotation Matrix */}
+          <div className={`flex-[36] min-h-0 flex flex-col ${panelBg}`}>
+            <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between`}>
+              <span className={`text-[10px] font-mono font-bold tracking-wider uppercase ${theme.warningText}`}>
+                SECTORS HEAT &amp; LEADERS ({allSectors.length})
+              </span>
+              {selectedSector !== 'ALL' && (
+                <button
+                  type="button"
+                  onClick={() => onFilterSector('ALL')}
+                  className={`text-[9px] font-mono hover:underline cursor-pointer ${theme.accentText}`}
+                >
+                  Show All
+                </button>
+              )}
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto p-1">
+              <div className="grid grid-cols-2 gap-1">
+                {allSectors.map((sec) => {
+                  const pct = sec.indexChangePct ?? sec.avgChangePct;
+                  const si = sectorIndexMap.get(sec.sector);
+                  const active = selectedSector === sec.sector;
+                  const leader = sec.topLeaders?.[0];
+                  const tileTone =
+                    pct >= 1.2
+                      ? theme.isDark
+                        ? 'bg-emerald-950/75 border-emerald-700/70'
+                        : 'bg-emerald-100 border-emerald-300'
+                      : pct >= 0
+                        ? theme.isDark
+                          ? 'bg-emerald-950/35 border-emerald-900/60'
+                          : 'bg-emerald-50 border-emerald-200'
+                        : pct <= -1.2
+                          ? theme.isDark
+                            ? 'bg-rose-950/75 border-rose-700/70'
+                            : 'bg-rose-100 border-rose-300'
+                          : theme.isDark
+                            ? 'bg-rose-950/35 border-rose-900/60'
+                            : 'bg-rose-50 border-rose-200';
+                  return (
+                    <div
+                      key={sec.sector}
+                      onClick={() => onFilterSector(active ? 'ALL' : sec.sector)}
+                      className={`px-1.5 py-1 border cursor-pointer font-mono tabular-nums transition-all ${tileTone} ${
+                        active ? 'ring-1 ring-amber-400' : ''
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1 text-[10px] leading-tight">
+                        <span className={`font-bold truncate ${theme.headingText}`} title={sec.sector}>
+                          {shortSectorName(sec.sector)}
+                        </span>
+                        <span className={`font-bold shrink-0 ${pct >= 0 ? theme.positiveText : theme.negativeText}`}>
+                          {formatPct(pct, true)}
+                        </span>
+                      </div>
+                      <div className={`flex items-center justify-between gap-1 text-[9px] mt-0.5 ${theme.mutedText}`}>
+                        <span>{sec.currentSharePct.toFixed(1)}% sh</span>
+                        {si && (
+                          <span>
+                            <span className={theme.positiveText}>{si.advancers}</span>/
+                            <span className={theme.negativeText}>{si.decliners}</span>
+                          </span>
+                        )}
+                        {leader && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectSymbol(leader.symbol);
+                            }}
+                            className={`hover:underline cursor-pointer ${theme.accentText}`}
+                          >
+                            {leader.symbol}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* ═══════════════ CENTER PANE: QUOTE + CHART + DOCK ═══════════════ */}
+        <section className={`lg:col-span-5 min-h-[540px] lg:min-h-0 flex flex-col gap-px ${gridLineBg}`}>
+          {/* Top Quote Strip */}
+          {activeStock && (
+            <div className={`shrink-0 px-2.5 py-1.5 ${panelBg} flex flex-wrap items-center justify-between gap-x-2 gap-y-1`}>
+              <div className="flex items-baseline gap-2 min-w-0 font-mono tabular-nums">
+                <span className={`text-sm font-bold tracking-tight ${theme.headingText}`}>
+                  {activeStock.symbol}
+                </span>
+                <span className={`text-[10px] truncate max-w-[110px] ${theme.mutedText}`}>
+                  {shortSectorName(activeStock.sector)}
+                </span>
+                <span className={`text-sm font-bold ${theme.headingText}`}>
+                  {formatNum(activeStock.ltp, 1)}
+                </span>
+                <span
+                  className={`text-[11px] font-bold ${
+                    activeStock.changePct >= 0 ? theme.positiveText : theme.negativeText
+                  }`}
+                >
+                  {activeStock.absChange >= 0 ? '+' : ''}
+                  {formatNum(activeStock.absChange, 1)} ({formatPct(activeStock.changePct, true)})
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onInspectSymbol(activeStock.symbol)}
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono border cursor-pointer ${theme.subSurface} ${theme.accentText} ${theme.subSurfaceHover}`}
+                  title={`Open ${activeStock.symbol} in Stock 360`}
+                >
+                  <Compass className="w-2.5 h-2.5" />
+                  <span>360</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => triggerVerifyWeb(activeStock.symbol)}
+                  className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono border cursor-pointer ${theme.subSurface} ${theme.warningText} ${theme.subSurfaceHover}`}
+                  title={`Verify ${activeStock.symbol} latest info vs web`}
+                >
+                  <Globe className="w-2.5 h-2.5" />
+                  <span>Verify</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenDeepDive(activeStock.symbol)}
+                  className={`inline-flex items-center px-1 py-0.5 text-[10px] font-mono border cursor-pointer ${theme.subSurface} ${theme.mutedText} ${theme.subSurfaceHover}`}
+                  title="Open full stock deep-dive modal"
+                >
+                  <Maximize2 className="w-2.5 h-2.5" />
+                </button>
+              </div>
+
+              {/* Compact OHLC / VWAP / RVOL + Day Range Bar */}
+              <div className={`w-full flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono tabular-nums ${theme.mutedText}`}>
+                <span>O <b className={theme.bodyText}>{formatNum(activeStock.open, 1)}</b></span>
+                <span>H <b className={theme.positiveText}>{formatNum(activeStock.high, 1)}</b></span>
+                <span>L <b className={theme.negativeText}>{formatNum(activeStock.low, 1)}</b></span>
+                <span>
+                  VWAP{' '}
+                  <b className={theme.warningText}>{activeStock.vwap ? formatNum(activeStock.vwap, 1) : '—'}</b>
+                  {activeStock.vwap && activeStock.vwap > 0 && (() => {
+                    const diffPct = ((activeStock.ltp - activeStock.vwap) / activeStock.vwap) * 100;
+                    return (
+                      <span className={`ml-0.5 text-[9px] ${diffPct >= 0 ? theme.positiveText : theme.negativeText}`}>
+                        ({diffPct >= 0 ? '+' : ''}{diffPct.toFixed(1)}%)
+                      </span>
+                    );
+                  })()}
+                </span>
+                <span>RVOL <b className={activeStock.rvol >= 1.5 ? theme.warningText : theme.bodyText}>{activeStock.rvol.toFixed(1)}x</b></span>
+                <span>Turn <b className={theme.bodyText}>{formatCrore(activeStock.turnover)}Cr</b></span>
+                {activeStock.breakoutWatch.distTo20dHighPct !== null && (
+                  <span>
+                    20D{' '}
+                    <b className={activeStock.breakoutWatch.distTo20dHighPct >= -0.5 ? theme.positiveText : theme.bodyText}>
+                      {activeStock.breakoutWatch.distTo20dHighPct >= 0 ? '+' : ''}
+                      {activeStock.breakoutWatch.distTo20dHighPct.toFixed(1)}%
+                    </b>
+                  </span>
+                )}
+              </div>
+              {activeStock.high > activeStock.low && (() => {
+                const posPct = Math.max(
+                  0,
+                  Math.min(100, ((activeStock.ltp - activeStock.low) / (activeStock.high - activeStock.low)) * 100)
+                );
+                return (
+                  <div className="w-full flex items-center gap-1.5 text-[8.5px] font-mono tabular-nums">
+                    <span className={theme.negativeText}>{formatNum(activeStock.low, 1)}</span>
+                    <div className={`relative flex-1 h-1 ${theme.barTrack}`}>
+                      <div
+                        className="absolute inset-y-0 left-0 bg-gradient-to-r from-rose-500/70 via-amber-400/70 to-emerald-500/80"
+                        style={{ width: `${posPct}%` }}
+                      />
+                      <div
+                        className="absolute top-1/2 -translate-y-1/2 w-1.5 h-2.5 bg-amber-400 border border-black"
+                        style={{ left: `calc(${posPct}% - 3px)` }}
+                      />
+                    </div>
+                    <span className={theme.positiveText}>{formatNum(activeStock.high, 1)}</span>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Middle 58%: Live Chart Canvas */}
+          <div className={`flex-[58] min-h-[210px] lg:min-h-0 flex flex-col ${panelBg}`}>
+            <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between gap-2`}>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    ['intraday', 'LIVE'],
+                    ['daily', '1D'],
+                    ['nepse', 'NEPSE'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setChartMode(id)}
+                    className={`px-2 py-0.5 text-[9px] font-mono font-bold border cursor-pointer ${
+                      chartMode === id
+                        ? theme.activeChip
+                        : `${theme.subSurface} ${theme.mutedText} hover:text-amber-300`
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                {chartMode === 'daily' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowEmaOverlay((v) => !v)}
+                      title="Toggle EMA 20 (amber) & EMA 50 (cyan)"
+                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                        showEmaOverlay
+                          ? theme.isDark
+                            ? 'border-amber-500/70 bg-amber-500/15 text-amber-300 font-bold'
+                            : 'border-amber-500 bg-amber-50 text-amber-800 font-bold'
+                          : `${theme.subSurface} ${theme.subtleText}`
+                      }`}
+                    >
+                      EMA
+                    </button>
+                    {matchedSetup && (
+                      <button
+                        type="button"
+                        onClick={() => setShowSetupOverlay((v) => !v)}
+                        title="Toggle Setup SL & Target lines"
+                        className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                          showSetupOverlay
+                            ? theme.isDark
+                              ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300 font-bold'
+                              : 'border-emerald-500 bg-emerald-50 text-emerald-800 font-bold'
+                            : `${theme.subSurface} ${theme.subtleText}`
+                        }`}
+                      >
+                        SL/T1
+                      </button>
+                    )}
+                  </>
+                )}
+                {detailLoading && (
+                  <RefreshCw className={`w-2.5 h-2.5 animate-spin ml-1 ${theme.subtleText}`} />
+                )}
+              </div>
+              <div className={`text-[10px] font-mono tabular-nums truncate ${theme.mutedText}`}>
+                {hoverText ||
+                  (chartMode === 'nepse'
+                    ? `${snapshot.pulses.length} pulses today`
+                    : chartMode === 'daily'
+                      ? `${stockDetail?.dailyBars?.length ?? 0} daily bars`
+                      : `${stockDetail?.intradaySeries?.length ?? 0} live ticks`)}
+              </div>
+            </div>
+            <div ref={chartContainerRef} className="flex-1 min-h-0 w-full relative">
+              {chartMode === 'daily' && (!stockDetail?.dailyBars || stockDetail.dailyBars.length === 0) && (
+                <div className={`absolute inset-0 flex items-center justify-center text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
+                  No local daily bars — switch to LIVE intraday or NEPSE tape.
+                </div>
+              )}
+              {chartMode === 'intraday' && (!stockDetail?.intradaySeries || stockDetail.intradaySeries.length < 2) && (
+                <div className={`absolute inset-0 flex items-center justify-center text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
+                  Collecting intraday ticks for {selectedSymbol}…
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom 42%: Switchable Dock (News/Bonus/Right, Setups, Paper, Alerts, Tape) */}
+          <div className={`flex-[42] min-h-[160px] lg:min-h-0 flex flex-col ${panelBg}`}>
+            <div className={`shrink-0 flex items-center justify-between border-b ${theme.border} ${headerStripBg}`}>
+              <div className="flex items-center overflow-x-auto no-scrollbar">
+                {(
+                  [
+                    ['intel', `NEWS/DIV (${intelItems.length})`],
+                    ['setups', `SETUPS (${setupsData?.setups.length ?? 0})`],
+                    ['paper', `PAPER (${paperState?.openPositions.length ?? 0})`],
+                    ['alerts', `ALERTS (${unackedAlerts || snapshot.alerts.length})`],
+                    ['tape', `TAPE (${snapshot.pulses.length})`],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setDockTab(id)}
+                    className={`px-2 py-1 text-[9px] font-mono font-bold whitespace-nowrap cursor-pointer border-r ${theme.border} ${
+                      dockTab === id
+                        ? theme.isDark
+                          ? 'bg-amber-500 text-black'
+                          : 'bg-blue-600 text-white'
+                        : `${theme.mutedText} hover:text-amber-300`
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {dockTab === 'alerts' && unackedAlerts > 0 && (
+                <button
+                  type="button"
+                  onClick={onAcknowledgeAlerts}
+                  className={`px-2 py-1 text-[9px] font-mono hover:underline cursor-pointer shrink-0 ${theme.accentText}`}
+                >
+                  Ack All
+                </button>
+              )}
+              {dockTab === 'intel' && activeStock && (
+                <button
+                  type="button"
+                  onClick={() => triggerVerifyWeb(activeStock.symbol)}
+                  className={`px-2 py-1 text-[9px] font-mono hover:underline cursor-pointer shrink-0 ${theme.warningText}`}
+                >
+                  Check {activeStock.symbol}
+                </button>
+              )}
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y text-[11px] font-mono tabular-nums leading-snug">
+              {dockTab === 'intel' && (
+                <>
+                  {intelLoading && intelItems.length === 0 && (
+                    <div className={`p-3 text-[10px] ${theme.mutedText}`}>Loading filings &amp; catalysts…</div>
+                  )}
+                  {intelItems.map((it) => (
+                    <div
+                      key={it.id}
+                      className={`px-2 py-1.5 flex items-start justify-between gap-2 ${theme.border} ${theme.tableRowHover}`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className={`text-[9px] px-1 border shrink-0 ${theme.subSurface} ${theme.warningText}`}>
+                            {it.tag}
+                          </span>
+                          {it.symbol && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectSymbol(it.symbol!)}
+                              className={`text-[10px] font-bold hover:underline cursor-pointer shrink-0 ${theme.accentText}`}
+                            >
+                              {it.symbol}
+                            </button>
+                          )}
+                          <span className={`truncate ${theme.bodyText}`}>{it.title}</span>
+                        </div>
+                        <div className={`text-[9px] mt-0.5 ${theme.mutedText}`}>{it.meta}</div>
+                      </div>
+                      {it.url && (
+                        <a
+                          href={it.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className={`shrink-0 mt-0.5 ${theme.accentText}`}
+                          title="Open source notice"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </div>
+                  ))}
+                  {!intelLoading && (catalysts?.corporateActions?.length ?? 0) === 0 && regDocs.length === 0 && (
+                    <div className={`px-2 py-2 text-[10px] ${theme.mutedText}`}>
+                      Local corporate-action/news DB has 0 bonus/right notices yet. Click{' '}
+                      <button
+                        type="button"
+                        onClick={() => activeStock && triggerVerifyWeb(activeStock.symbol)}
+                        className={`underline cursor-pointer ${theme.warningText}`}
+                      >
+                        Check {activeStock?.symbol ?? 'ticker'}
+                      </button>{' '}
+                      to pull live web filings.
+                    </div>
+                  )}
+                </>
+              )}
+
+              {dockTab === 'setups' && (
+                <>
+                  {(!setupsData || setupsData.setups.length === 0) ? (
+                    <div className={`p-3 text-[10px] ${theme.mutedText}`}>
+                      No active intraday trade setups right now.
+                    </div>
+                  ) : (
+                    setupsData.setups.map((s) => (
+                      <div
+                        key={s.id}
+                        onClick={() => onSelectSymbol(s.symbol)}
+                        className={`px-2 py-1.5 flex items-center justify-between gap-2 cursor-pointer ${theme.border} ${theme.tableRowHover}`}
+                      >
+                        <div className="min-w-0">
+                          <span className={`font-bold ${theme.accentText}`}>{s.symbol}</span>{' '}
+                          <span className={`text-[10px] ${theme.bodyText}`}>{s.signalType}</span>{' '}
+                          <span className={`text-[9px] ${theme.mutedText}`}>({s.confirmationTier})</span>
+                          <div className={`text-[9px] ${theme.mutedText}`}>
+                            E {formatNum(s.ltp, 1)} · SL {formatNum(s.stopLoss, 1)} · T1{' '}
+                            {formatNum(s.targets[0] ?? s.ltp, 1)}
+                          </div>
+                        </div>
+                        <span className={`text-[10px] font-bold shrink-0 ${theme.positiveText}`}>
+                          {s.confidenceScore}/100
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </>
+              )}
+
+              {dockTab === 'paper' && (
+                <>
+                  {(!paperState || paperState.openPositions.length === 0) ? (
+                    <div className={`p-3 text-[10px] ${theme.mutedText}`}>
+                      No open paper positions. Use the right-side ticket to place a trade.
+                    </div>
+                  ) : (
+                    paperState.openPositions.map((p) => {
+                      const pnl = p.unrealizedNetPnlNpr ?? 0;
+                      const pnlPct = p.unrealizedNetPnlPct ?? 0;
+                      const isPos = pnl >= 0;
+                      return (
+                        <div
+                          key={p.id}
+                          className={`px-2 py-1.5 flex items-center justify-between gap-2 ${theme.border} ${theme.tableRowHover}`}
+                        >
+                          <div
+                            className="min-w-0 cursor-pointer"
+                            onClick={() => onSelectSymbol(p.symbol)}
+                          >
+                            <span className={`font-bold ${theme.accentText}`}>{p.symbol}</span>{' '}
+                            <span className={`text-[10px] ${theme.mutedText}`}>
+                              {p.shares}sh @ {formatNum(p.entryPrice, 1)} → {formatNum(p.liveLtp ?? p.entryPrice, 1)}
+                            </span>
+                            <div className={`text-[9px] ${theme.mutedText}`}>
+                              SL {formatNum(p.stopLoss, 1)} · T1 {formatNum(p.targets?.[0] ?? p.entryPrice, 1)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className={`text-[10px] font-bold ${isPos ? theme.positiveText : theme.negativeText}`}>
+                              {isPos ? '+' : ''}{formatNum(pnl, 0)} ({formatPct(pnlPct, true)})
+                            </span>
+                            <button
+                              type="button"
+                              disabled={closingPosId === p.id}
+                              onClick={() => void handleClosePos(p.id, p.symbol)}
+                              className={`px-1.5 py-0.5 text-[9px] border cursor-pointer disabled:opacity-50 ${theme.subSurface} ${theme.negativeText}`}
+                            >
+                              {closingPosId === p.id ? '…' : 'CLOSE'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </>
+              )}
+
+              {dockTab === 'alerts' && (
+                <>
+                  {snapshot.alerts.length === 0 ? (
+                    <div className={`p-3 text-[10px] ${theme.mutedText}`}>No live alerts yet.</div>
+                  ) : (
+                    snapshot.alerts.slice(0, 30).map((a) => (
+                      <div
+                        key={a.id}
+                        onClick={() => onSelectSymbol(a.symbol)}
+                        className={`px-2 py-1.5 cursor-pointer ${theme.border} ${theme.tableRowHover}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`font-bold text-[10px] ${theme.warningText}`}>{a.title}</span>
+                          <span className={`text-[9px] shrink-0 ${theme.mutedText}`}>{a.severity}</span>
+                        </div>
+                        <div className={`text-[9px] truncate ${theme.mutedText}`}>{a.message}</div>
+                      </div>
+                    ))
+                  )}
+                </>
+              )}
+
+              {dockTab === 'tape' && (
+                <>
+                  {[...snapshot.pulses].reverse().slice(0, 30).map((p) => (
+                    <div
+                      key={p.timestamp}
+                      className={`px-2 py-1 flex items-center justify-between gap-2 text-[10px] ${theme.border}`}
+                    >
+                      <span className={theme.mutedText}>{p.timeLabel}</span>
+                      <span className={`font-bold ${theme.headingText}`}>
+                        {p.nepseIndex ? formatNum(p.nepseIndex, 2) : '—'}
+                      </span>
+                      <span className={theme.bodyText}>{formatCrore(p.totalTurnover)} Cr</span>
+                      <span>
+                        <span className={theme.positiveText}>▲{p.advancers}</span>{' '}
+                        <span className={theme.negativeText}>▼{p.decliners}</span>
+                      </span>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* ═══════════════ RIGHT PANE: L2 ORDER BOOK + QUICK TICKET ═══════════════ */}
+        <section className={`lg:col-span-3 min-h-[480px] lg:min-h-0 flex flex-col gap-px ${gridLineBg}`}>
+          {/* Top 56%: Official NEPSE L2 5-Level Order Book Depth */}
+          <div className={`flex-[56] min-h-0 flex flex-col ${panelBg}`}>
+            <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between`}>
+              <span className={`text-[10px] font-mono font-bold tracking-wider uppercase ${theme.warningText}`}>
+                L2 DEPTH · {selectedSymbol}
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadDepth(selectedSymbol)}
+                className={`inline-flex items-center gap-1 text-[9px] font-mono cursor-pointer ${theme.mutedText} hover:${theme.headingText}`}
+                title="Refresh official NEPSE depth"
+              >
+                <RefreshCw className={`w-2.5 h-2.5 ${depthLoading ? 'animate-spin' : ''}`} />
+                <span>15s</span>
+              </button>
+            </div>
+
+            {!depth || !depth.available ? (
+              <div className={`flex-1 flex items-center justify-center p-3 text-center text-[10px] font-mono ${theme.mutedText}`}>
+                {depthLoading ? 'Loading official NEPSE depth…' : (depth?.reason || 'Order book unavailable for this ticker.')}
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 overflow-y-auto px-2 py-1.5 space-y-1.5 font-mono tabular-nums">
+                {/* Summary stats */}
+                <div className="grid grid-cols-3 gap-1 text-[9px]">
+                  <div className={`px-1.5 py-1 border ${theme.subSurface}`}>
+                    <div className={theme.mutedText}>BID/ASK</div>
+                    <div
+                      className={`font-bold ${
+                        depth.bidAskRatio === null
+                          ? theme.mutedText
+                          : depth.bidAskRatio >= 1
+                            ? theme.positiveText
+                            : theme.negativeText
+                      }`}
+                    >
+                      {depth.bidAskRatio !== null ? `${depth.bidAskRatio.toFixed(2)}x` : '—'}
+                    </div>
+                  </div>
+                  <div className={`px-1.5 py-1 border ${theme.subSurface}`}>
+                    <div className={theme.mutedText}>SPREAD</div>
+                    <div className={`font-bold ${theme.headingText}`}>
+                      {depth.spreadPct !== null ? `${depth.spreadPct.toFixed(2)}%` : '—'}
+                    </div>
+                  </div>
+                  <div className={`px-1.5 py-1 border ${theme.subSurface}`}>
+                    <div className={theme.mutedText}>BIAS</div>
+                    <div
+                      className={`font-bold truncate ${
+                        depth.imbalancePct !== null && depth.imbalancePct >= 10
+                          ? theme.positiveText
+                          : depth.imbalancePct !== null && depth.imbalancePct <= -10
+                            ? theme.negativeText
+                            : theme.warningText
+                      }`}
+                    >
+                      {depth.pressureLabel}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Pressure Bar */}
+                <div>
+                  <div className="flex justify-between text-[9px] mb-0.5">
+                    <span className={theme.positiveText}>Buy {fmtCompactQty(depth.totalBuyQty)} ({buyPct.toFixed(0)}%)</span>
+                    <span className={theme.negativeText}>Sell {fmtCompactQty(depth.totalSellQty)} ({(100 - buyPct).toFixed(0)}%)</span>
+                  </div>
+                  <div className={`w-full h-1.5 flex overflow-hidden ${theme.barTrack}`}>
+                    <div className="h-full bg-emerald-500 transition-all" style={{ width: `${buyPct}%` }} />
+                    <div className="h-full bg-rose-500 transition-all" style={{ width: `${100 - buyPct}%` }} />
+                  </div>
+                </div>
+
+                {/* Dual-column 5-level Bids & Asks */}
+                <div className="grid grid-cols-2 gap-1 text-[10px]">
+                  {/* Bids */}
+                  <div className="space-y-0.5">
+                    <div className={`flex justify-between text-[9px] pb-0.5 border-b ${theme.border} ${theme.mutedText}`}>
+                      <span>QTY</span>
+                      <span>BID</span>
+                    </div>
+                    {depth.bids.slice(0, 5).map((b, i) => (
+                      <button
+                        key={`b-${i}`}
+                        type="button"
+                        onClick={() => {
+                          setOrderEntry(b.price.toFixed(1));
+                          setTicketMsg({ ok: true, text: `Entry set from Bid: Rs ${b.price.toFixed(1)}` });
+                        }}
+                        title={`Click to set Entry price to Bid Rs ${b.price.toFixed(1)}`}
+                        className="w-full relative h-[20px] flex items-center justify-between px-1 overflow-hidden cursor-pointer hover:ring-1 hover:ring-emerald-500/60"
+                      >
+                        <div
+                          className={`absolute inset-y-0 right-0 ${theme.isDark ? 'bg-emerald-500/20' : 'bg-emerald-200/70'}`}
+                          style={{ width: `${Math.max(4, (b.quantity / maxDepthQty) * 100)}%` }}
+                        />
+                        <span className={`relative z-10 text-[9px] ${theme.bodyText}`}>
+                          {fmtCompactQty(b.quantity)} <span className={theme.subtleText}>({b.orders})</span>
+                        </span>
+                        <span className={`relative z-10 font-bold ${theme.positiveText}`}>
+                          {formatNum(b.price, 1)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  {/* Asks */}
+                  <div className="space-y-0.5">
+                    <div className={`flex justify-between text-[9px] pb-0.5 border-b ${theme.border} ${theme.mutedText}`}>
+                      <span>ASK</span>
+                      <span>QTY</span>
+                    </div>
+                    {depth.asks.slice(0, 5).map((a, i) => (
+                      <button
+                        key={`a-${i}`}
+                        type="button"
+                        onClick={() => {
+                          setOrderEntry(a.price.toFixed(1));
+                          setTicketMsg({ ok: true, text: `Entry set from Ask: Rs ${a.price.toFixed(1)}` });
+                        }}
+                        title={`Click to set Entry price to Ask Rs ${a.price.toFixed(1)}`}
+                        className="w-full relative h-[20px] flex items-center justify-between px-1 overflow-hidden cursor-pointer hover:ring-1 hover:ring-rose-500/60"
+                      >
+                        <div
+                          className={`absolute inset-y-0 left-0 ${theme.isDark ? 'bg-rose-500/20' : 'bg-rose-200/70'}`}
+                          style={{ width: `${Math.max(4, (a.quantity / maxDepthQty) * 100)}%` }}
+                        />
+                        <span className={`relative z-10 font-bold ${theme.negativeText}`}>
+                          {formatNum(a.price, 1)}
+                        </span>
+                        <span className={`relative z-10 text-[9px] ${theme.bodyText}`}>
+                          {fmtCompactQty(a.quantity)} <span className={theme.subtleText}>({a.orders})</span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className={`text-[8.5px] text-center ${theme.subtleText}`}>
+                  Click any bid/ask row to fill ticket Entry
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Bottom 44%: Quick Paper Order Ticket */}
+          <div className={`flex-[44] min-h-0 flex flex-col ${panelBg}`}>
+            <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between`}>
+              <span className={`text-[10px] font-mono font-bold tracking-wider uppercase ${theme.warningText}`}>
+                PAPER TICKET
+              </span>
+              <button
+                type="button"
+                onClick={onOpenPaperDesk}
+                className={`inline-flex items-center gap-0.5 text-[9px] font-mono hover:underline cursor-pointer ${theme.accentText}`}
+              >
+                <Briefcase className="w-2.5 h-2.5" />
+                <span>Full Desk</span>
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleQuickBuy(e)} className="flex-1 min-h-0 overflow-y-auto p-2 flex flex-col justify-between gap-1.5 font-mono tabular-nums text-[10px]">
+              <div className="space-y-1.5">
+                {paperState && (
+                  <div className="space-y-1">
+                    <div className={`flex justify-between text-[9px] ${theme.mutedText}`}>
+                      <span>Cash: <b className={theme.headingText}>Rs {formatNum(paperState.cashBalanceNpr, 0)}</b></span>
+                      <span>Open: <b className={theme.headingText}>{paperState.openPositions.length}</b></span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {([0.1, 0.25, 0.5] as const).map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => {
+                            const entry = Number(orderEntry) || activeStock?.ltp || 0;
+                            if (entry <= 0) return;
+                            const qty = Math.max(10, Math.floor((paperState.cashBalanceNpr * pct) / (entry * 1.005)));
+                            setOrderQty(String(qty));
+                          }}
+                          className={`py-0.5 text-[8.5px] font-bold border cursor-pointer ${theme.subSurface} ${theme.mutedText} hover:text-amber-300 hover:border-amber-500/60`}
+                        >
+                          {Math.round(pct * 100)}%
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const entry = Number(orderEntry) || activeStock?.ltp || 0;
+                          const stop = Number(orderStop) || 0;
+                          if (entry <= 0 || stop <= 0 || entry <= stop) {
+                            setTicketMsg({ ok: false, text: 'Set Stop below Entry for 2% Risk sizing.' });
+                            return;
+                          }
+                          const riskBudget = paperState.cashBalanceNpr * 0.02;
+                          const riskPerShare = entry - stop;
+                          const qtyByRisk = Math.floor(riskBudget / riskPerShare);
+                          const maxByCash = Math.floor(paperState.cashBalanceNpr / (entry * 1.005));
+                          setOrderQty(String(Math.max(1, Math.min(qtyByRisk, maxByCash))));
+                          setTicketMsg({ ok: true, text: `2% Risk sized (max loss ~Rs ${formatNum(riskBudget, 0)})` });
+                        }}
+                        title="Size shares so Stop Loss = 2% of available cash"
+                        className={`py-0.5 text-[8.5px] font-bold border cursor-pointer ${theme.isDark ? 'border-amber-500/50 bg-amber-500/15 text-amber-300 hover:bg-amber-500 hover:text-black' : 'border-amber-400 bg-amber-50 text-amber-800'}`}
+                      >
+                        2% R
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-1">
+                  <label className="block">
+                    <span className={`text-[9px] ${theme.mutedText}`}>QTY</span>
+                    <input
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={orderQty}
+                      onChange={(e) => setOrderQty(e.target.value)}
+                      className={`w-full px-1.5 py-0.5 text-[11px] border focus:outline-none focus:border-amber-500 ${theme.inputBg}`}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className={`text-[9px] ${theme.mutedText}`}>ENTRY (Rs)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={orderEntry}
+                      onChange={(e) => setOrderEntry(e.target.value)}
+                      className={`w-full px-1.5 py-0.5 text-[11px] border focus:outline-none focus:border-amber-500 ${theme.inputBg}`}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className={`text-[9px] ${theme.mutedText}`}>STOP (Rs)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={orderStop}
+                      onChange={(e) => setOrderStop(e.target.value)}
+                      className={`w-full px-1.5 py-0.5 text-[11px] border focus:outline-none focus:border-amber-500 ${theme.inputBg}`}
+                    />
+                  </label>
+                  <label className="block">
+                    <span className={`text-[9px] ${theme.mutedText}`}>TARGET (Rs)</span>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={orderTarget}
+                      onChange={(e) => setOrderTarget(e.target.value)}
+                      className={`w-full px-1.5 py-0.5 text-[11px] border focus:outline-none focus:border-amber-500 ${theme.inputBg}`}
+                    />
+                  </label>
+                </div>
+
+                {ticketCalc && (
+                  <div className={`grid grid-cols-2 gap-x-2 gap-y-0.5 px-1.5 py-1 border text-[9px] ${theme.subSurface}`}>
+                    <span className={theme.mutedText}>Cost: <b className={theme.headingText}>Rs {formatNum(ticketCalc.buy.total, 0)}</b></span>
+                    <span className={theme.mutedText}>Fee: <b className={theme.bodyText}>Rs {formatNum(ticketCalc.buy.fee, 0)}</b></span>
+                    <span className={theme.mutedText}>BE: <b className={theme.warningText}>{formatNum(ticketCalc.be, 2)}</b></span>
+                    <span className={theme.mutedText}>
+                      R:R:{' '}
+                      <b className={ticketCalc.netRr && ticketCalc.netRr >= 1.5 ? theme.positiveText : theme.bodyText}>
+                        {ticketCalc.netRr ? `1:${ticketCalc.netRr.toFixed(2)}` : '—'}
+                      </b>
+                    </span>
+                  </div>
+                )}
+
+                {ticketMsg && (
+                  <div className={`text-[9px] px-1.5 py-0.5 border ${ticketMsg.ok ? theme.badgeLive : theme.isDark ? 'border-rose-800 bg-rose-950/60 text-rose-300' : 'border-rose-300 bg-rose-50 text-rose-700'}`}>
+                    {ticketMsg.text}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={submittingBuy || !activeStock || !ticketCalc}
+                className="w-full py-1.5 text-[10px] font-bold tracking-wide bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white cursor-pointer transition-colors"
+              >
+                {submittingBuy
+                  ? 'SUBMITTING…'
+                  : `BUY ${ticketCalc?.qty ?? 0} ${activeStock?.symbol ?? ''} (PAPER)`}
+              </button>
+            </form>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};

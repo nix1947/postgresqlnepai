@@ -16,6 +16,7 @@ import {
   FileText,
   FileWarning,
   Gauge,
+  Gem,
   Globe,
   Landmark,
   Layers,
@@ -146,49 +147,54 @@ function HubTabBar<T extends string>({
   tabs,
   activeTab,
   onSelect,
+  trailing,
 }: {
   title: string;
   subtitle: string;
   tabs: HubTabItem<T>[];
   activeTab: T;
   onSelect: (id: T) => void;
+  trailing?: React.ReactNode;
 }) {
   return (
-    <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-4 py-3 space-y-2.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="font-display font-bold text-sm text-slate-900 dark:text-slate-100">
+    <div
+      title={subtitle}
+      className="border border-slate-300 dark:border-[#243044] rounded-sm bg-white dark:bg-[#000000] px-2 py-1 flex flex-wrap items-center justify-between gap-1.5 font-mono"
+    >
+      <div className="flex flex-wrap items-center gap-1 min-w-0">
+        <span className="bbg-fn-tag mr-1">
           {title}
-        </h2>
-        <span className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</span>
+        </span>
+        <div className="flex flex-wrap items-center gap-0.5">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => onSelect(tab.id)}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-[10px] font-bold uppercase tracking-wide transition-colors whitespace-nowrap shrink-0 border ${
+                  isActive
+                    ? 'border-amber-500 bg-amber-500 text-black'
+                    : 'border-transparent text-slate-600 dark:text-slate-400 hover:border-slate-300 dark:hover:border-[#2c3a52] hover:bg-slate-100 dark:hover:bg-[#0b111c] hover:text-slate-900 dark:hover:text-amber-300'
+                }`}
+              >
+                <Icon className="w-2.5 h-2.5 shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1 p-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onSelect(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                isActive
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-slate-100'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {trailing && <div className="flex flex-wrap items-center gap-1 shrink-0">{trailing}</div>}
     </div>
   );
 }
 
 const HubLoader = () => (
-  <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-6 text-xs text-slate-500 dark:text-slate-400">
-    Loading workspace module…
+  <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] p-4 text-[10.5px] font-mono text-amber-500 uppercase tracking-wider">
+    LOADING TERMINAL MODULE…
   </div>
 );
 
@@ -241,9 +247,9 @@ export const UnifiedScreenerHub: React.FC<UnifiedScreenerHubProps> = ({
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       <HubTabBar
-        title="Unified Screening & Setup Discovery"
+        title="Screener"
         subtitle="Multi-factor confluence, 9-investor dossiers, knowledge-base setups & signal scorecards"
         tabs={tabs}
         activeTab={activeSubTab}
@@ -355,9 +361,9 @@ export const MarketFlowHub: React.FC<MarketFlowHubProps> = ({
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       <HubTabBar
-        title="Market Flow, Sectors & Technical Workbench"
+        title="Market Flow"
         subtitle="Breadth, sector rotation, unusual turnover, quant scanners, and ICT/SMC charts"
         tabs={tabs}
         activeTab={activeSubTab}
@@ -478,9 +484,9 @@ export const FloorSheetHub: React.FC<FloorSheetHubProps> = ({
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       <HubTabBar
-        title="Floor Sheet & Institutional Broker Intelligence"
+        title="Floor Sheet"
         subtitle="Broker accumulation/distribution, concentration HHI, trade-size footprints & DNA memory"
         tabs={tabs}
         activeTab={activeSubTab}
@@ -589,24 +595,54 @@ export const FundamentalsHub: React.FC<FundamentalsHubProps> = ({
   onSelectFundamentalMenu,
 }) => {
   const tabs: HubTabItem<FundamentalsHubSubTab>[] = [
-    { id: 'valuation', label: 'Pricing & Valuation', icon: Scale },
-    { id: 'quarterly-reports', label: 'Quarterly Reports', icon: FileBarChart2 },
-    { id: 'financials-vault', label: 'Quarterly Vault', icon: Database },
-    { id: 'annual-reports', label: 'Annual Reports', icon: FileText },
-    { id: 'strategic-outlook', label: 'Strategic Heat Map', icon: LayoutGrid },
-    { id: 'catalyst-calendar', label: 'Catalysts & Lock-Ins', icon: CalendarClock },
-    { id: 'regulatory-intelligence', label: 'Regulatory Intel', icon: Landmark },
-    { id: 'archive-monitor', label: 'Company Intel Archive', icon: Database },
+    { id: 'valuation', label: 'Valuation', icon: Scale },
+    { id: 'quarterly-reports', label: 'Q-Reports', icon: FileBarChart2 },
+    { id: 'financials-vault', label: 'Q-Vault', icon: Database },
+    { id: 'annual-reports', label: 'Annual', icon: FileText },
+    { id: 'strategic-outlook', label: 'Heat Map', icon: LayoutGrid },
+    { id: 'catalyst-calendar', label: 'Catalysts', icon: CalendarClock },
+    { id: 'regulatory-intelligence', label: 'Regulatory', icon: Landmark },
+    { id: 'archive-monitor', label: 'Archive', icon: Database },
   ];
 
+  const activeSym = activeTicker || valuationSymbol || annualReportSymbol || vaultSymbol || explorerSymbol;
+
   return (
-    <div className="space-y-4">
+    <div className="hub-embed space-y-2">
       <HubTabBar
-        title="Fundamentals, Valuation & Regulatory Filings"
+        title="Fundamentals"
         subtitle="Intrinsic valuation, quarterly statements, annual reports, dividends/AGMs, and NRB/SEBON/CDSC feeds"
         tabs={tabs}
         activeTab={activeSubTab}
         onSelect={onSelectSubTab}
+        trailing={
+          <>
+            <button
+              type="button"
+              onClick={() => onSelectFundamentalMenu('screener', activeSym)}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-slate-200 dark:border-[#1c2638] text-[9.5px] font-semibold text-slate-600 dark:text-slate-400 hover:text-amber-500 dark:hover:text-amber-300 hover:border-amber-500/40 whitespace-nowrap"
+            >
+              <Award className="w-2.5 h-2.5" />
+              <span>9-Investor</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectFundamentalMenu('gems', activeSym)}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-slate-200 dark:border-[#1c2638] text-[9.5px] font-semibold text-slate-600 dark:text-slate-400 hover:text-emerald-500 dark:hover:text-emerald-300 hover:border-emerald-500/40 whitespace-nowrap"
+            >
+              <Gem className="w-2.5 h-2.5" />
+              <span>Gems &amp; KB</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectFundamentalMenu('monitor', activeSym)}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-slate-200 dark:border-[#1c2638] text-[9.5px] font-semibold text-slate-600 dark:text-slate-400 hover:text-sky-500 dark:hover:text-sky-300 hover:border-sky-500/40 whitespace-nowrap"
+            >
+              <CalendarClock className="w-2.5 h-2.5" />
+              <span>Q-Monitor</span>
+            </button>
+          </>
+        }
       />
       <Suspense fallback={<HubLoader />}>
         {activeSubTab === 'valuation' && (
@@ -720,9 +756,9 @@ export const RiskMacroHub: React.FC<RiskMacroHubProps> = ({
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2">
       <HubTabBar
-        title="Risk Shield, Macro & Capital Protection"
+        title="Risk Shield"
         subtitle="NRB/SEBON macro conditions, composite exclusion lists, and risk-adjusted universe mapping"
         tabs={tabs}
         activeTab={activeSubTab}

@@ -344,23 +344,19 @@ export const RegulatoryIntelligenceView: React.FC<RegulatoryIntelligenceViewProp
   }
 
   return (
-    <div className="space-y-5">
-      {/* Header & Official Portals Sync Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Landmark className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              Nepal Financial Regulatory Intelligence &amp; Daily Archive
-            </h2>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Official archival monitoring across CDSC, NRB, NIA &amp; SEBON · Versioned PDF/OCR store · Bilingual distillation · Causal event-study &amp; company impact scoring
-          </p>
+    <div className="space-y-2 font-mono">
+      {/* Bloomberg REG <GO> Header */}
+      <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="bbg-fn-tag">REG &lt;GO&gt;</span>
+          <Landmark className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-amber-400 truncate">
+            Regulatory Intel · NRB / SEBON / NIA / CDSC
+          </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-2 py-1 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1 shrink-0">
+          <div className="inline-flex items-center gap-0.5 rounded-sm border border-slate-200 dark:border-[#263349] bg-slate-50 dark:bg-[#020408] p-0.5 text-[9.5px]">
             {ALL_SOURCES.map((src) => {
               const checked = syncSources.includes(src.id);
               return (
@@ -369,10 +365,10 @@ export const RegulatoryIntelligenceView: React.FC<RegulatoryIntelligenceViewProp
                   type="button"
                   onClick={() => toggleSyncSource(src.id)}
                   title={src.fullName}
-                  className={`px-2 py-0.5 rounded font-mono font-medium transition-colors ${
+                  className={`px-1.5 py-0.5 rounded-sm font-bold transition-colors ${
                     checked
-                      ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
-                      : 'text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      ? 'bg-amber-500 text-black'
+                      : 'text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-[#0b111c]'
                   }`}
                 >
                   {src.label}
@@ -385,107 +381,95 @@ export const RegulatoryIntelligenceView: React.FC<RegulatoryIntelligenceViewProp
             type="button"
             onClick={() => void handleLiveSync()}
             disabled={syncing}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-50 whitespace-nowrap transition-colors"
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[10px] font-bold uppercase rounded-sm bg-amber-500 hover:bg-amber-400 text-black disabled:opacity-50 whitespace-nowrap transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
-            <span>{syncing ? 'Collecting Portals…' : 'Sync Live Agencies'}</span>
+            <RefreshCw className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`} />
+            <span>{syncing ? 'COLLECTING…' : 'SYNC AGENCIES'}</span>
           </button>
 
           <button
             type="button"
             onClick={() => void loadOverview()}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] bg-slate-50 dark:bg-[#020408] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 disabled:opacity-50 whitespace-nowrap"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
+            <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
+            <span>REFRESH</span>
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/30 rounded-lg p-3.5 text-xs text-rose-700 dark:text-rose-300">
+        <div className="border border-rose-500/40 bg-rose-950/30 rounded-sm px-2.5 py-1.5 text-[10.5px] text-rose-300">
           {error}
         </div>
       )}
 
       {syncMessage && (
-        <div className="border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/30 rounded-lg px-4 py-2.5 text-xs text-blue-800 dark:text-blue-200 flex items-center justify-between gap-4">
+        <div className="border border-sky-500/40 bg-sky-950/30 rounded-sm px-2.5 py-1 text-[10.5px] text-sky-200 flex items-center justify-between gap-3">
           <span>{syncMessage}</span>
           <button
             type="button"
             onClick={() => setSyncMessage(null)}
-            className="text-current opacity-70 hover:opacity-100"
+            className="text-current opacity-70 hover:opacity-100 uppercase text-[9.5px] font-bold"
           >
-            Dismiss
+            DISMISS
           </button>
         </div>
       )}
 
-      {/* KPI Strip */}
+      {/* Compact KPI Strip */}
       {overview && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-3.5 py-2.5">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">Archived Directives</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-              {overview.totalDocuments}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1">
+          <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] uppercase text-slate-500">DIRECTIVES</span>
+              <span className="text-xs font-bold tabular-nums text-slate-900 dark:text-slate-100">{overview.totalDocuments}</span>
             </div>
-            <div className="text-[10px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-0.5">
-              NRB {overview.bySource.nrb} · SEBON {overview.bySource.sebon} · NIA {overview.bySource.nia} · CDSC {overview.bySource.cdsc}
-            </div>
-          </div>
-
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-3.5 py-2.5">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">High Risk Alerts (≥55)</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-rose-600 dark:text-rose-400">
-              {overview.highRiskCount}
-            </div>
-            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Tightening / compliance flags
+            <div className="text-[9px] tabular-nums text-slate-500 truncate">
+              NRB {overview.bySource.nrb} · SEB {overview.bySource.sebon} · NIA {overview.bySource.nia} · CDS {overview.bySource.cdsc}
             </div>
           </div>
-
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-3.5 py-2.5">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">Policy Tailwinds (≥50)</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-              {overview.highOpportunityCount}
+          <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] uppercase text-slate-500">RISK ≥55</span>
+              <span className="text-xs font-bold tabular-nums text-rose-600 dark:text-rose-400">{overview.highRiskCount}</span>
             </div>
-            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {overview.opportunities.length} Opportunity-Finder case(s)
-            </div>
+            <div className="text-[9px] text-slate-500">Tightening flags</div>
           </div>
-
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-3.5 py-2.5">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">Compliance Deadlines</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-amber-600 dark:text-amber-400">
-              {overview.upcomingDeadlinesCount}
+          <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] uppercase text-slate-500">TAILWIND ≥50</span>
+              <span className="text-xs font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{overview.highOpportunityCount}</span>
             </div>
-            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {overview.deadlines.length} total extracted cutoff(s)
-            </div>
+            <div className="text-[9px] text-slate-500">{overview.opportunities.length} opp cases</div>
           </div>
-
-          <div className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 px-3.5 py-2.5">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">Revisions &amp; Amendments</div>
-            <div className="mt-1 text-xl font-bold font-mono tabular-nums text-blue-600 dark:text-blue-400">
-              {overview.amendedDocsCount}
+          <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] uppercase text-slate-500">DEADLINES</span>
+              <span className="text-xs font-bold tabular-nums text-amber-600 dark:text-amber-400">{overview.upcomingDeadlinesCount}</span>
             </div>
-            <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5">
-              {overview.geminiConfigured ? 'Gemini AI Ready' : 'Deterministic Engine Active'}
+            <div className="text-[9px] text-slate-500">{overview.deadlines.length} total cutoffs</div>
+          </div>
+          <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[9.5px] uppercase text-slate-500">REVISIONS</span>
+              <span className="text-xs font-bold tabular-nums text-sky-600 dark:text-sky-400">{overview.amendedDocsCount}</span>
             </div>
+            <div className="text-[9px] text-slate-500">{overview.geminiConfigured ? 'AI READY' : 'DETERMINISTIC'}</div>
           </div>
         </div>
       )}
 
       {/* Navigation Tabs */}
       {overview && (
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 dark:border-slate-800 pb-3">
+        <div className="flex flex-wrap items-center gap-0.5 border border-slate-200 dark:border-[#1f293b] bg-white dark:bg-[#000000] p-0.5 rounded-sm">
           {[
-            { id: 'overview' as RegTab, label: 'Daily Brief & Overview', icon: FileText },
-            { id: 'feed' as RegTab, label: `Official Feed & Inspector (${overview.documents.length})`, icon: Filter },
-            { id: 'opportunities' as RegTab, label: `Event-to-Opportunity Finder (${overview.opportunities.length})`, icon: Sparkles },
-            { id: 'impact' as RegTab, label: `Causal Event Impact (${overview.eventImpacts.length})`, icon: TrendingUp },
-            { id: 'deadlines' as RegTab, label: `Deadlines & Crawl Health (${overview.deadlines.length})`, icon: CalendarClock },
+            { id: 'overview' as RegTab, label: 'DAILY BRIEF', icon: FileText },
+            { id: 'feed' as RegTab, label: `FEED (${overview.documents.length})`, icon: Filter },
+            { id: 'opportunities' as RegTab, label: `OPPS (${overview.opportunities.length})`, icon: Sparkles },
+            { id: 'impact' as RegTab, label: `IMPACT (${overview.eventImpacts.length})`, icon: TrendingUp },
+            { id: 'deadlines' as RegTab, label: `DEADLINES (${overview.deadlines.length})`, icon: CalendarClock },
           ].map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -494,13 +478,13 @@ export const RegulatoryIntelligenceView: React.FC<RegulatoryIntelligenceViewProp
                 key={tab.id}
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-[10px] font-bold uppercase transition-colors whitespace-nowrap ${
                   active
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                    ? 'bg-amber-500 text-black'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#0b111c]'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-3 h-3" />
                 <span>{tab.label}</span>
               </button>
             );

@@ -1575,7 +1575,7 @@ export const FundamentalScreenerView: React.FC<FundamentalScreenerViewProps> = (
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2 font-mono">
       <FundamentalMenuBar
         active={subView}
         activeSymbol={null}
@@ -1583,35 +1583,33 @@ export const FundamentalScreenerView: React.FC<FundamentalScreenerViewProps> = (
         onSelect={handleFundamentalMenuSelect}
       />
 
-      {/* Header & Sub-View Navigation */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <Award className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              NEPSE Fundamental Intelligence &amp; 9-Investor Screener
-            </h2>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Quarterly &amp; annual statement engine · Sector-adjusted valuation ·
-            Buffett, Munger, Graham, Lynch, Marks, Fisher, Greenblatt, Templeton &amp; Pabrai rules
-          </p>
+      {/* Bloomberg EQS <GO> Header */}
+      <div className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="bbg-fn-tag">EQS &lt;GO&gt;</span>
+          <Award className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-amber-400 truncate">
+            9-Investor Fundamental Screener
+          </h2>
+          <span className="hidden xl:inline text-[10px] text-slate-500 uppercase truncate">
+            Buffett · Munger · Graham · Lynch · Marks · Fisher · Greenblatt · Templeton · Pabrai
+          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1 shrink-0">
           <a
             href={`/api/screener/export?format=csv&equityOnly=${equityOnly}&annualWeightPct=${annualWeightPct}`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] bg-slate-50 dark:bg-[#020408] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 whitespace-nowrap"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3 h-3" />
             <span>CSV</span>
           </a>
           <a
             href={`/api/screener/export?format=excel&equityOnly=${equityOnly}&annualWeightPct=${annualWeightPct}`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase rounded-sm border border-slate-200 dark:border-[#263349] bg-slate-50 dark:bg-[#020408] text-slate-700 dark:text-slate-200 hover:border-amber-500/60 whitespace-nowrap"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Excel</span>
+            <FileSpreadsheet className="w-3 h-3" />
+            <span>XLSX</span>
           </a>
         </div>
       </div>

@@ -56,25 +56,24 @@ export const FinancialsVaultView: React.FC<FinancialsVaultViewProps> = ({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-2 font-mono">
       <FundamentalMenuBar
         active="financials-vault"
         activeSymbol={currentSymbol}
         onSelect={onSelectFundamentalMenu}
       />
 
-      <section className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <Database className="w-5 h-5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
-              Quarterly Financials Vault (Balance Sheet, P&amp;L &amp; Ratios)
-            </h2>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Inspect raw stored quarterly Balance Sheet, Profit &amp; Loss, Ratio Analysis, Key Ratios, and Key Metrics per symbol or pull fresh filings into the local vault.
-          </p>
+      <section className="border border-slate-200 dark:border-[#1f293b] rounded-sm bg-white dark:bg-[#06090f] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="bbg-fn-tag">FA &lt;GO&gt;</span>
+          <Database className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+          <h2 className="text-[11px] font-bold uppercase tracking-wider text-slate-900 dark:text-amber-400 truncate">
+            Quarterly Financials Vault · BS / P&amp;L / Ratios
+          </h2>
         </div>
+        <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase tabular-nums">
+          ACTIVE: <strong className="text-amber-500">{currentSymbol}</strong>
+        </span>
       </section>
 
       <FinancialsVaultPanel
