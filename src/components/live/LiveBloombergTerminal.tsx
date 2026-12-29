@@ -88,6 +88,7 @@ interface BreakoutTrendRead {
 
 type DockTab = 'intel' | 'setups' | 'paper' | 'alerts' | 'tape';
 type ChartMode = 'intraday' | 'daily' | 'nepse';
+type OscMode = 'adx' | 'rsi' | 'off';
 
 interface RegulatoryDocLite {
   id: string;
@@ -99,6 +100,7 @@ interface RegulatoryDocLite {
 }
 
 function shortSectorName(sector: string): string {
+  const s = (sector || '').trim();
   const map: Record<string, string> = {
     'Commercial Banks': 'Banks',
     'Development Banks': 'DevBank',
@@ -110,9 +112,11 @@ function shortSectorName(sector: string): string {
     Finance: 'Finance',
     'Hotels And Tourism': 'Hotels',
     'Hotels and Tourism': 'Hotels',
+    'Hotels & Tourism': 'Hotels',
     Investment: 'Invest',
     'Manufacturing And Processing': 'Mfg',
     'Manufacturing and Processing': 'Mfg',
+    'Manufacturing & Processing': 'Mfg',
     Trading: 'Trading',
     Others: 'Others',
     'Mutual Fund': 'MutFund',
@@ -120,7 +124,12 @@ function shortSectorName(sector: string): string {
     Promotor: 'Promoter',
     'Promoter Share': 'Promoter',
   };
-  return map[sector] || (sector.length > 10 ? sector.slice(0, 10) : sector);
+  if (map[s]) return map[s];
+  if (/^manufactur/i.test(s)) return 'Mfg';
+  if (/^hotels?/i.test(s)) return 'Hotels';
+  if (/^trading/i.test(s)) return 'Trading';
+  if (/^non[\s-]*life/i.test(s)) return 'NonLife';
+  return s.length > 9 ? s.slice(0, 9) : s;
 }
 
 function fmtCompactQty(n: number): string {
@@ -247,6 +256,143 @@ function computeEmaSeries(candles: CandlestickData[], period: number): LineData[
   return out;
 }
 
+function computeBollingerBands(
+  candles: CandlestickData[],
+  period = 20,
+  mult = 2
+): { upper: LineData[]; lower: LineData[] } {
+  const upper: LineData[] = [];
+  const lower: LineData[] = [];
+  if (candles.length < period) return { upper, lower };
+  for (let i = period - 1; i < candles.length; i += 1) {
+    let sum = 0;
+    for (let j = i - period + 1; j <= i; j += 1) sum += candles[j].close;
+    const mean = sum / period;
+    let sq = 0;
+    for (let j = i - period + 1; j <= i; j += 1) {
+      const d = candles[j].close - mean;
+      sq += d * d;
+    }
+    const sd = Math.sqrt(sq / period);
+    upper.push({ time: candles[i].time, value: +(mean + mult * sd).toFixed(2) });
+    lower.push({ time: candles[i].time, value: +(mean - mult * sd).toFixed(2) });
+  }
+  return { upper, lower };
+}
+
+function computeWilderAdxSeries(
+  candles: CandlestickData[],
+  period = 14
+): { adx: LineData[]; plusDi: LineData[]; minusDi: LineData[]; latestAtr: number | null } {
+  const adx: LineData[] = [];
+  const plusDi: LineData[] = [];
+  const minusDi: LineData[] = [];
+  if (candles.length < period + 2) return { adx, plusDi, minusDi, latestAtr: null };
+
+  const trs: number[] = [];
+  const pDms: number[] = [];
+  const mDms: number[] = [];
+  for (let i = 1; i < candles.length; i += 1) {
+    const cur = candles[i];
+    const prev = candles[i - 1];
+    const tr = Math.max(
+      cur.high - cur.low,
+      Math.abs(cur.high - prev.close),
+      Math.abs(cur.low - prev.close)
+    );
+    const upMove = cur.high - prev.high;
+    const downMove = prev.low - cur.low;
+    trs.push(tr);
+    pDms.push(upMove > downMove && upMove > 0 ? upMove : 0);
+    mDms.push(downMove > upMove && downMove > 0 ? downMove : 0);
+  }
+
+  let sTr = 0;
+  let sPdm = 0;
+  let sMdm = 0;
+  for (let i = 0; i < period; i += 1) {
+    sTr += trs[i];
+    sPdm += pDms[i];
+    sMdm += mDms[i];
+  }
+
+  const dxList: Array<{ time: Time; dx: number }> = [];
+  const pushDi = (idx: number, trVal: number, pVal: number, mVal: number) => {
+    const time = candles[idx + 1].time;
+    const pdi = trVal > 0 ? (100 * pVal) / trVal : 0;
+    const mdi = trVal > 0 ? (100 * mVal) / trVal : 0;
+    const sum = pdi + mdi;
+    const dx = sum > 0 ? (100 * Math.abs(pdi - mdi)) / sum : 0;
+    plusDi.push({ time, value: +pdi.toFixed(1) });
+    minusDi.push({ time, value: +mdi.toFixed(1) });
+    dxList.push({ time, dx });
+  };
+
+  pushDi(period - 1, sTr, sPdm, sMdm);
+  for (let i = period; i < trs.length; i += 1) {
+    sTr = sTr - sTr / period + trs[i];
+    sPdm = sPdm - sPdm / period + pDms[i];
+    sMdm = sMdm - sMdm / period + mDms[i];
+    pushDi(i, sTr, sPdm, sMdm);
+  }
+
+  const latestAtr = +(sTr / period).toFixed(2);
+  if (dxList.length >= period) {
+    let dxSum = 0;
+    for (let i = 0; i < period; i += 1) dxSum += dxList[i].dx;
+    let adxVal = dxSum / period;
+    adx.push({ time: dxList[period - 1].time, value: +adxVal.toFixed(1) });
+    for (let i = period; i < dxList.length; i += 1) {
+      adxVal = (adxVal * (period - 1) + dxList[i].dx) / period;
+      adx.push({ time: dxList[i].time, value: +adxVal.toFixed(1) });
+    }
+  }
+  return { adx, plusDi, minusDi, latestAtr };
+}
+
+function computeWilderRsiSeries(candles: CandlestickData[], period = 14): LineData[] {
+  const out: LineData[] = [];
+  if (candles.length < period + 1) return out;
+  let gainSum = 0;
+  let lossSum = 0;
+  for (let i = 1; i <= period; i += 1) {
+    const diff = candles[i].close - candles[i - 1].close;
+    if (diff >= 0) gainSum += diff;
+    else lossSum += -diff;
+  }
+  let avgGain = gainSum / period;
+  let avgLoss = lossSum / period;
+  const toRsi = (g: number, l: number) => (l === 0 ? 100 : 100 - 100 / (1 + g / l));
+  out.push({ time: candles[period].time, value: +toRsi(avgGain, avgLoss).toFixed(1) });
+  for (let i = period + 1; i < candles.length; i += 1) {
+    const diff = candles[i].close - candles[i - 1].close;
+    avgGain = (avgGain * (period - 1) + (diff > 0 ? diff : 0)) / period;
+    avgLoss = (avgLoss * (period - 1) + (diff < 0 ? -diff : 0)) / period;
+    out.push({ time: candles[i].time, value: +toRsi(avgGain, avgLoss).toFixed(1) });
+  }
+  return out;
+}
+
+function computeMacdHist(candles: CandlestickData[]): { macd: number; signal: number; hist: number } | null {
+  if (candles.length < 35) return null;
+  const ema12 = computeEmaSeries(candles, 12);
+  const ema26 = computeEmaSeries(candles, 26);
+  const map12 = new Map(ema12.map((p) => [String(p.time), p.value]));
+  const macdLine: number[] = [];
+  for (const p26 of ema26) {
+    const v12 = map12.get(String(p26.time));
+    if (v12 !== undefined) macdLine.push(v12 - p26.value);
+  }
+  if (macdLine.length < 9) return null;
+  const k = 2 / 10;
+  let sig = macdLine.slice(0, 9).reduce((a, b) => a + b, 0) / 9;
+  for (let i = 9; i < macdLine.length; i += 1) {
+    sig = macdLine[i] * k + sig * (1 - k);
+  }
+  const macd = macdLine[macdLine.length - 1];
+  return { macd: +macd.toFixed(2), signal: +sig.toFixed(2), hist: +(macd - sig).toFixed(2) };
+}
+
 export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
   snapshot,
   selectedSymbol,
@@ -273,10 +419,13 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
   const [mfSignals, setMfSignals] = useState<Record<string, StockMutualFundSignal>>({});
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Center pane state
-  const [chartMode, setChartMode] = useState<ChartMode>('intraday');
+  // Center pane state (default to 1D Technical Analysis view with EMA, SL/TP, ADX enabled)
+  const [chartMode, setChartMode] = useState<ChartMode>('daily');
   const [showEmaOverlay, setShowEmaOverlay] = useState(true);
   const [showSetupOverlay, setShowSetupOverlay] = useState(true);
+  const [showBbOverlay, setShowBbOverlay] = useState(false);
+  const [showSrOverlay, setShowSrOverlay] = useState(false);
+  const [oscMode, setOscMode] = useState<OscMode>('adx');
   const [dockTab, setDockTab] = useState<DockTab>('intel');
   const [stockDetail, setStockDetail] = useState<LiveStockDeepDive | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -306,6 +455,8 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
   // Chart refs
   const chartContainerRef = useRef<HTMLDivElement | null>(null);
   const chartApiRef = useRef<IChartApi | null>(null);
+  const oscContainerRef = useRef<HTMLDivElement | null>(null);
+  const oscChartApiRef = useRef<IChartApi | null>(null);
 
   const activeStock = useMemo(
     () => snapshot.stocks.find((s) => s.symbol === selectedSymbol) || snapshot.stocks[0] || null,
@@ -328,6 +479,105 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     setOrderTarget(target.toFixed(1));
     setTicketMsg(null);
   }, [activeStock?.symbol, matchedSetup?.id]);
+
+  // Memoized clean TA indicators computed directly from real dailyBars
+  const taData = useMemo(() => {
+    const rawBars = stockDetail?.dailyBars ?? [];
+    const candles: CandlestickData[] = [];
+    const seen = new Set<string>();
+    for (const bar of rawBars) {
+      if (!bar.date || seen.has(bar.date)) continue;
+      seen.add(bar.date);
+      candles.push({
+        time: bar.date as Time,
+        open: bar.open,
+        high: bar.high,
+        low: bar.low,
+        close: bar.close,
+      });
+    }
+    const ema20 = computeEmaSeries(candles, 20);
+    const ema50 = computeEmaSeries(candles, 50);
+    const bb = computeBollingerBands(candles, 20, 2);
+    const adxPack = computeWilderAdxSeries(candles, 14);
+    const rsi = computeWilderRsiSeries(candles, 14);
+    const macd = computeMacdHist(candles);
+
+    const lastClose = candles.length > 0 ? candles[candles.length - 1].close : (activeStock?.ltp ?? 0);
+    const lastE20 = ema20.length > 0 ? ema20[ema20.length - 1].value : null;
+    const prevE20 = ema20.length > 1 ? ema20[ema20.length - 2].value : lastE20;
+    const lastE50 = ema50.length > 0 ? ema50[ema50.length - 1].value : null;
+    const prevE50 = ema50.length > 1 ? ema50[ema50.length - 2].value : lastE50;
+    const lastAdx = adxPack.adx.length > 0 ? adxPack.adx[adxPack.adx.length - 1].value : null;
+    const lastPlusDi = adxPack.plusDi.length > 0 ? adxPack.plusDi[adxPack.plusDi.length - 1].value : null;
+    const lastMinusDi = adxPack.minusDi.length > 0 ? adxPack.minusDi[adxPack.minusDi.length - 1].value : null;
+    const lastRsi = rsi.length > 0 ? rsi[rsi.length - 1].value : null;
+    const atr = adxPack.latestAtr;
+    const atrPct = atr !== null && lastClose > 0 ? (atr / lastClose) * 100 : null;
+
+    const swingSlice = candles.slice(-20);
+    const r20 = swingSlice.length >= 5 ? Math.max(...swingSlice.map((c) => c.high)) : null;
+    const s20 = swingSlice.length >= 5 ? Math.min(...swingSlice.map((c) => c.low)) : null;
+
+    const adxRegime =
+      lastAdx === null
+        ? '—'
+        : lastAdx >= 35
+          ? 'STRONG'
+          : lastAdx >= 25
+            ? 'TREND'
+            : lastAdx >= 18
+              ? 'BUILD'
+              : 'CHOP';
+
+    return {
+      candles,
+      ema20,
+      ema50,
+      bb,
+      adxSeries: adxPack.adx,
+      plusDiSeries: adxPack.plusDi,
+      minusDiSeries: adxPack.minusDi,
+      rsiSeries: rsi,
+      macd,
+      lastClose,
+      lastE20,
+      e20Up: lastE20 !== null && prevE20 !== null ? lastE20 >= prevE20 : null,
+      lastE50,
+      e50Up: lastE50 !== null && prevE50 !== null ? lastE50 >= prevE50 : null,
+      lastAdx,
+      lastPlusDi,
+      lastMinusDi,
+      adxRegime,
+      lastRsi,
+      atr,
+      atrPct,
+      r20,
+      s20,
+    };
+  }, [stockDetail?.dailyBars, activeStock?.ltp]);
+
+  // Effective Stop Loss / Target lines (setup levels when available, else dynamic Paper Ticket levels)
+  const effectiveLevels = useMemo(() => {
+    const entry = Number(orderEntry) || matchedSetup?.entryZone?.ideal || activeStock?.ltp || 0;
+    const sl = matchedSetup?.stopLoss && matchedSetup.stopLoss > 0
+      ? matchedSetup.stopLoss
+      : Number(orderStop) > 0
+        ? Number(orderStop)
+        : 0;
+    const t1 = matchedSetup?.targets?.[0] && matchedSetup.targets[0] > 0
+      ? matchedSetup.targets[0]
+      : Number(orderTarget) > 0
+        ? Number(orderTarget)
+        : 0;
+    const t2 = matchedSetup?.targets?.[1] && matchedSetup.targets[1] > 0
+      ? matchedSetup.targets[1]
+      : 0;
+    const risk = entry > 0 && sl > 0 && entry > sl ? entry - sl : 0;
+    const reward = entry > 0 && t1 > 0 && t1 > entry ? t1 - entry : 0;
+    const rr = risk > 0 && reward > 0 ? reward / risk : null;
+    return { entry, sl, t1, t2, rr, isSetup: Boolean(matchedSetup) };
+  }, [matchedSetup, orderEntry, orderStop, orderTarget, activeStock?.ltp]);
 
   // Fetch live intraday + daily stock detail (decoupled from chartMode to avoid redundant refetches)
   const loadStockDetail = useCallback(async (sym: string, allowAutoFallback = false) => {
@@ -730,8 +980,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       series.setData(candles);
 
       if (showEmaOverlay) {
-        const ema20 = computeEmaSeries(candles, 20);
-        if (ema20.length > 0) {
+        if (taData.ema20.length > 0) {
           const s20 = chart.addSeries(LineSeries, {
             color: '#f59e0b',
             lineWidth: 1,
@@ -739,10 +988,9 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
             lastValueVisible: true,
             title: 'E20',
           });
-          s20.setData(ema20);
+          s20.setData(taData.ema20);
         }
-        const ema50 = computeEmaSeries(candles, 50);
-        if (ema50.length > 0) {
+        if (taData.ema50.length > 0) {
           const s50 = chart.addSeries(LineSeries, {
             color: '#38bdf8',
             lineWidth: 1,
@@ -750,14 +998,56 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
             lastValueVisible: true,
             title: 'E50',
           });
-          s50.setData(ema50);
+          s50.setData(taData.ema50);
         }
       }
 
-      if (showSetupOverlay && matchedSetup) {
-        if (matchedSetup.stopLoss > 0) {
+      if (showBbOverlay && taData.bb.upper.length > 0) {
+        const bbUp = chart.addSeries(LineSeries, {
+          color: 'rgba(148, 163, 184, 0.55)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        bbUp.setData(taData.bb.upper);
+        const bbLo = chart.addSeries(LineSeries, {
+          color: 'rgba(148, 163, 184, 0.55)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          priceLineVisible: false,
+          lastValueVisible: false,
+        });
+        bbLo.setData(taData.bb.lower);
+      }
+
+      if (showSrOverlay) {
+        if (taData.r20 !== null && taData.r20 > 0) {
           series.createPriceLine({
-            price: matchedSetup.stopLoss,
+            price: taData.r20,
+            color: '#fbbf24',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'R20',
+          });
+        }
+        if (taData.s20 !== null && taData.s20 > 0) {
+          series.createPriceLine({
+            price: taData.s20,
+            color: '#94a3b8',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'S20',
+          });
+        }
+      }
+
+      if (showSetupOverlay) {
+        if (effectiveLevels.sl > 0) {
+          series.createPriceLine({
+            price: effectiveLevels.sl,
             color: '#f43f5e',
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
@@ -765,14 +1055,24 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
             title: 'SL',
           });
         }
-        if (matchedSetup.targets?.[0] && matchedSetup.targets[0] > 0) {
+        if (effectiveLevels.t1 > 0) {
           series.createPriceLine({
-            price: matchedSetup.targets[0],
+            price: effectiveLevels.t1,
             color: '#10b981',
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
             axisLabelVisible: true,
             title: 'T1',
+          });
+        }
+        if (effectiveLevels.t2 > 0) {
+          series.createPriceLine({
+            price: effectiveLevels.t2,
+            color: '#34d399',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'T2',
           });
         }
       }
@@ -889,9 +1189,134 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     activeStock?.changePct,
     showEmaOverlay,
     showSetupOverlay,
-    matchedSetup,
+    showBbOverlay,
+    showSrOverlay,
+    taData,
+    effectiveLevels,
     theme,
   ]);
+
+  // Synchronized Lower Oscillator Sub-Chart (ADX/+DI/-DI default ON, or RSI 14)
+  useEffect(() => {
+    const el = oscContainerRef.current;
+    if (!el || chartMode !== 'daily' || oscMode === 'off') {
+      if (oscChartApiRef.current) {
+        oscChartApiRef.current.remove();
+        oscChartApiRef.current = null;
+      }
+      return;
+    }
+
+    const cleanup = () => {
+      if (oscChartApiRef.current) {
+        oscChartApiRef.current.remove();
+        oscChartApiRef.current = null;
+      }
+    };
+    cleanup();
+
+    const width = Math.max(220, el.clientWidth);
+    const height = Math.max(60, el.clientHeight);
+    const oscChart = createChart(el, {
+      width,
+      height,
+      layout: {
+        background: { type: ColorType.Solid, color: theme.chartBg },
+        textColor: theme.chartText,
+        fontFamily: 'JetBrains Mono, ui-monospace, monospace',
+        fontSize: 9,
+      },
+      grid: {
+        vertLines: { color: theme.chartGrid },
+        horzLines: { color: theme.chartGrid },
+      },
+      rightPriceScale: {
+        borderColor: theme.chartBorder,
+        scaleMargins: { top: 0.14, bottom: 0.12 },
+      },
+      timeScale: {
+        borderColor: theme.chartBorder,
+        visible: false,
+      },
+      handleScroll: false,
+      handleScale: false,
+    });
+    oscChartApiRef.current = oscChart;
+
+    if (oscMode === 'adx') {
+      const sPlus = oscChart.addSeries(LineSeries, {
+        color: '#10b981',
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      sPlus.setData(taData.plusDiSeries);
+      const sMinus = oscChart.addSeries(LineSeries, {
+        color: '#f43f5e',
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+      });
+      sMinus.setData(taData.minusDiSeries);
+      const sAdx = oscChart.addSeries(LineSeries, {
+        color: '#f59e0b',
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        title: 'ADX',
+      });
+      sAdx.setData(taData.adxSeries);
+      sAdx.createPriceLine({
+        price: 25,
+        color: 'rgba(245, 158, 11, 0.45)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: '',
+      });
+    } else if (oscMode === 'rsi') {
+      const sRsi = oscChart.addSeries(LineSeries, {
+        color: '#38bdf8',
+        lineWidth: 2,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        title: 'RSI',
+      });
+      sRsi.setData(taData.rsiSeries);
+      sRsi.createPriceLine({
+        price: 70,
+        color: 'rgba(244, 63, 94, 0.5)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: '',
+      });
+      sRsi.createPriceLine({
+        price: 30,
+        color: 'rgba(16, 185, 129, 0.5)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: '',
+      });
+    }
+
+    oscChart.timeScale().fitContent();
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(180, Math.floor(entry.contentRect.width));
+        const h = Math.max(58, Math.floor(entry.contentRect.height));
+        oscChart.applyOptions({ width: w, height: h });
+      }
+    });
+    ro.observe(el);
+
+    return () => {
+      ro.disconnect();
+      cleanup();
+    };
+  }, [chartMode, oscMode, taData, theme]);
 
   // Live L2 max depth quantity for horizontal bars
   const maxDepthQty = useMemo(() => {
@@ -1104,9 +1529,9 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       </div>
 
       {/* MAIN 3-COLUMN BLOOMBERG HAIRLINE SPLIT GRID */}
-      <div className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-px ${gridLineBg} overflow-y-auto lg:overflow-hidden`}>
+      <div className={`flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 xl:grid-cols-[minmax(280px,3.2fr)_minmax(0,5.8fr)_minmax(240px,3fr)] gap-px ${gridLineBg} overflow-y-auto lg:overflow-hidden`}>
         {/* ═══════════════ LEFT PANE: MOVERS + SECTOR MATRIX ═══════════════ */}
-        <section className={`lg:col-span-4 min-h-[520px] lg:min-h-0 flex flex-col gap-px ${gridLineBg}`}>
+        <section className={`min-w-0 overflow-hidden lg:col-span-4 xl:col-span-1 min-h-[520px] lg:min-h-0 flex flex-col gap-px ${gridLineBg}`}>
           {/* Top 64%: Unified Classic Desk Setup Scanner + Market Movers */}
           <div className={`flex-[64] min-h-0 flex flex-col ${panelBg}`}>
             <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between gap-1.5`}>
@@ -1422,7 +1847,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
         </section>
 
         {/* ═══════════════ CENTER PANE: QUOTE + CHART + DOCK ═══════════════ */}
-        <section className={`lg:col-span-5 min-h-[540px] lg:min-h-0 flex flex-col gap-px ${gridLineBg}`}>
+        <section className={`min-w-0 overflow-hidden lg:col-span-5 xl:col-span-1 min-h-[540px] lg:min-h-0 flex flex-col gap-px ${gridLineBg}`}>
           {/* Top Quote Strip */}
           {activeStock && (
             <div className={`shrink-0 px-2.5 py-1.5 ${panelBg} flex flex-wrap items-center justify-between gap-x-2 gap-y-1`}>
@@ -1529,10 +1954,10 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
             </div>
           )}
 
-          {/* Middle 58%: Live Chart Canvas */}
-          <div className={`flex-[58] min-h-[210px] lg:min-h-0 flex flex-col ${panelBg}`}>
-            <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between gap-2`}>
-              <div className="flex items-center gap-1">
+          {/* Middle 66%: Live TA Chart Canvas + Synchronized ADX/RSI Oscillator */}
+          <div className={`flex-[66] min-h-[260px] lg:min-h-0 flex flex-col ${panelBg}`}>
+            <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between gap-2 overflow-x-auto no-scrollbar`}>
+              <div className="flex items-center gap-1 shrink-0">
                 {(
                   [
                     ['intraday', 'LIVE'],
@@ -1555,6 +1980,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                 ))}
                 {chartMode === 'daily' && (
                   <>
+                    <span className={`mx-0.5 text-[9px] ${theme.subtleText}`}>|</span>
                     <button
                       type="button"
                       onClick={() => setShowEmaOverlay((v) => !v)}
@@ -1569,39 +1995,194 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                     >
                       EMA
                     </button>
-                    {matchedSetup && (
-                      <button
-                        type="button"
-                        onClick={() => setShowSetupOverlay((v) => !v)}
-                        title="Toggle Setup SL & Target lines"
-                        className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
-                          showSetupOverlay
-                            ? theme.isDark
-                              ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300 font-bold'
-                              : 'border-emerald-500 bg-emerald-50 text-emerald-800 font-bold'
-                            : `${theme.subSurface} ${theme.subtleText}`
-                        }`}
-                      >
-                        SL/T1
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowSetupOverlay((v) => !v)}
+                      title="Toggle Stop Loss & Target lines (from Setup or Paper Ticket)"
+                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                        showSetupOverlay
+                          ? theme.isDark
+                            ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300 font-bold'
+                            : 'border-emerald-500 bg-emerald-50 text-emerald-800 font-bold'
+                          : `${theme.subSurface} ${theme.subtleText}`
+                      }`}
+                    >
+                      SL/TP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowBbOverlay((v) => !v)}
+                      title="Toggle Bollinger Bands (20,2)"
+                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                        showBbOverlay
+                          ? theme.isDark
+                            ? 'border-slate-400/70 bg-slate-500/20 text-slate-200 font-bold'
+                            : 'border-slate-500 bg-slate-200 text-slate-900 font-bold'
+                          : `${theme.subSurface} ${theme.subtleText}`
+                      }`}
+                    >
+                      BB
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSrOverlay((v) => !v)}
+                      title="Toggle 20-day Support & Resistance levels"
+                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                        showSrOverlay
+                          ? theme.isDark
+                            ? 'border-amber-400/70 bg-amber-500/15 text-amber-200 font-bold'
+                            : 'border-amber-500 bg-amber-50 text-amber-800 font-bold'
+                          : `${theme.subSurface} ${theme.subtleText}`
+                      }`}
+                    >
+                      S/R
+                    </button>
+                    <span className={`mx-0.5 text-[9px] ${theme.subtleText}`}>|</span>
+                    <button
+                      type="button"
+                      onClick={() => setOscMode((m) => (m === 'adx' ? 'off' : 'adx'))}
+                      title="Toggle ADX(14) +DI/-DI trend-strength pane"
+                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                        oscMode === 'adx'
+                          ? theme.isDark
+                            ? 'border-amber-500 bg-amber-500 text-black font-bold'
+                            : 'border-amber-600 bg-amber-500 text-black font-bold'
+                          : `${theme.subSurface} ${theme.subtleText}`
+                      }`}
+                    >
+                      ADX
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOscMode((m) => (m === 'rsi' ? 'off' : 'rsi'))}
+                      title="Toggle RSI(14) momentum pane"
+                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                        oscMode === 'rsi'
+                          ? theme.isDark
+                            ? 'border-sky-400 bg-sky-500/25 text-sky-200 font-bold'
+                            : 'border-sky-600 bg-sky-100 text-sky-800 font-bold'
+                          : `${theme.subSurface} ${theme.subtleText}`
+                      }`}
+                    >
+                      RSI
+                    </button>
                   </>
                 )}
                 {detailLoading && (
                   <RefreshCw className={`w-2.5 h-2.5 animate-spin ml-1 ${theme.subtleText}`} />
                 )}
               </div>
-              <div className={`text-[10px] font-mono tabular-nums truncate ${theme.mutedText}`}>
+              <div className={`text-[9.5px] font-mono tabular-nums truncate ${theme.mutedText}`}>
                 {hoverText ||
                   (chartMode === 'nepse'
-                    ? `${snapshot.pulses.length} pulses today`
+                    ? `${snapshot.pulses.length} pulses`
                     : chartMode === 'daily'
-                      ? `${stockDetail?.dailyBars?.length ?? 0} daily bars`
-                      : `${stockDetail?.intradaySeries?.length ?? 0} live ticks`)}
+                      ? `${taData.candles.length} bars`
+                      : `${stockDetail?.intradaySeries?.length ?? 0} ticks`)}
               </div>
             </div>
+
+            {/* Clean Bloomberg TA Telemetry Strip (shows exact live EMA, ADX, RSI, ATR, MACD, SL/T1/RR) */}
+            {chartMode === 'daily' && taData.candles.length > 0 && (
+              <div
+                className={`shrink-0 px-2 py-0.5 border-b ${theme.border} ${
+                  theme.isDark ? 'bg-[#020408]' : 'bg-slate-50'
+                } flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[9px] font-mono tabular-nums`}
+              >
+                {taData.lastE20 !== null && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>E20 </span>
+                    <b className="text-amber-400">
+                      {formatNum(taData.lastE20, 1)}{taData.e20Up ? '↑' : '↓'}
+                    </b>
+                  </span>
+                )}
+                {taData.lastE50 !== null && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>E50 </span>
+                    <b className="text-sky-400">
+                      {formatNum(taData.lastE50, 1)}{taData.e50Up ? '↑' : '↓'}
+                    </b>
+                  </span>
+                )}
+                {taData.lastAdx !== null && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>ADX </span>
+                    <b
+                      className={
+                        taData.lastAdx >= 25
+                          ? 'text-amber-400'
+                          : theme.bodyText
+                      }
+                    >
+                      {taData.lastAdx.toFixed(1)} {taData.adxRegime}
+                    </b>
+                    {taData.lastPlusDi !== null && taData.lastMinusDi !== null && (
+                      <span className="ml-1">
+                        <span className={theme.positiveText}>+{taData.lastPlusDi.toFixed(0)}</span>/
+                        <span className={theme.negativeText}>-{taData.lastMinusDi.toFixed(0)}</span>
+                      </span>
+                    )}
+                  </span>
+                )}
+                {taData.lastRsi !== null && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>RSI </span>
+                    <b
+                      className={
+                        taData.lastRsi >= 70
+                          ? theme.negativeText
+                          : taData.lastRsi <= 30
+                            ? theme.positiveText
+                            : 'text-sky-300'
+                      }
+                    >
+                      {taData.lastRsi.toFixed(1)}
+                    </b>
+                  </span>
+                )}
+                {taData.atr !== null && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>ATR </span>
+                    <b className={theme.bodyText}>
+                      {taData.atr.toFixed(1)}
+                      {taData.atrPct !== null ? ` (${taData.atrPct.toFixed(1)}%)` : ''}
+                    </b>
+                  </span>
+                )}
+                {taData.macd && (
+                  <span className="whitespace-nowrap hidden xl:inline">
+                    <span className={theme.subtleText}>MACD </span>
+                    <b className={taData.macd.hist >= 0 ? theme.positiveText : theme.negativeText}>
+                      {taData.macd.hist >= 0 ? '+' : ''}{taData.macd.hist.toFixed(2)}
+                    </b>
+                  </span>
+                )}
+                {effectiveLevels.sl > 0 && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>SL </span>
+                    <b className={theme.negativeText}>{formatNum(effectiveLevels.sl, 1)}</b>
+                  </span>
+                )}
+                {effectiveLevels.t1 > 0 && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>T1 </span>
+                    <b className={theme.positiveText}>{formatNum(effectiveLevels.t1, 1)}</b>
+                  </span>
+                )}
+                {effectiveLevels.rr !== null && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>RR </span>
+                    <b className={effectiveLevels.rr >= 1.5 ? theme.positiveText : theme.warningText}>
+                      1:{effectiveLevels.rr.toFixed(1)}
+                    </b>
+                  </span>
+                )}
+              </div>
+            )}
+
             <div ref={chartContainerRef} className="flex-1 min-h-0 w-full relative">
-              {chartMode === 'daily' && (!stockDetail?.dailyBars || stockDetail.dailyBars.length === 0) && (
+              {chartMode === 'daily' && taData.candles.length === 0 && (
                 <div className={`absolute inset-0 flex items-center justify-center text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
                   No local daily bars — switch to LIVE intraday or NEPSE tape.
                 </div>
@@ -1612,10 +2193,50 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Compact Synchronized Oscillator Sub-Pane (ADX/+DI/-DI default ON or RSI 14) */}
+            {chartMode === 'daily' && oscMode !== 'off' && taData.candles.length > 0 && (
+              <div className={`shrink-0 h-[76px] border-t ${theme.border} relative`}>
+                <div className="absolute top-0.5 left-1.5 z-10 pointer-events-none flex items-center gap-2 text-[8.5px] font-mono tabular-nums">
+                  {oscMode === 'adx' ? (
+                    <>
+                      <span className="text-amber-400 font-bold">
+                        ADX(14) {taData.lastAdx !== null ? taData.lastAdx.toFixed(1) : '—'}
+                      </span>
+                      <span className="text-emerald-400">
+                        +DI {taData.lastPlusDi !== null ? taData.lastPlusDi.toFixed(1) : '—'}
+                      </span>
+                      <span className="text-rose-400">
+                        -DI {taData.lastMinusDi !== null ? taData.lastMinusDi.toFixed(1) : '—'}
+                      </span>
+                      <span className={theme.subtleText}>(≥25 Trend)</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-sky-300 font-bold">
+                        RSI(14) {taData.lastRsi !== null ? taData.lastRsi.toFixed(1) : '—'}
+                      </span>
+                      <span className={theme.subtleText}>(70 OB / 30 OS)</span>
+                    </>
+                  )}
+                </div>
+                <div ref={oscContainerRef} className="w-full h-full" />
+                {oscMode === 'adx' && taData.adxSeries.length === 0 && (
+                  <div className={`absolute inset-0 flex items-center justify-center text-[9px] font-mono pointer-events-none ${theme.subtleText}`}>
+                    Need 28+ daily bars for ADX(14) — click RSI or toggle off.
+                  </div>
+                )}
+                {oscMode === 'rsi' && taData.rsiSeries.length === 0 && (
+                  <div className={`absolute inset-0 flex items-center justify-center text-[9px] font-mono pointer-events-none ${theme.subtleText}`}>
+                    Need 15+ daily bars for RSI(14).
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Bottom 42%: Switchable Dock (News/Bonus/Right, Setups, Paper, Alerts, Tape) */}
-          <div className={`flex-[42] min-h-[160px] lg:min-h-0 flex flex-col ${panelBg}`}>
+          {/* Bottom 34%: Switchable Dock (News/Bonus/Right, Setups, Paper, Alerts, Tape) */}
+          <div className={`flex-[34] min-h-[140px] lg:min-h-0 flex flex-col ${panelBg}`}>
             <div className={`shrink-0 flex items-center justify-between border-b ${theme.border} ${headerStripBg}`}>
               <div className="flex items-center overflow-x-auto no-scrollbar">
                 {(
@@ -1847,7 +2468,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
         </section>
 
         {/* ═══════════════ RIGHT PANE: L2 ORDER BOOK + QUICK TICKET ═══════════════ */}
-        <section className={`lg:col-span-3 min-h-[480px] lg:min-h-0 flex flex-col gap-px ${gridLineBg}`}>
+        <section className={`min-w-0 overflow-hidden lg:col-span-3 xl:col-span-1 min-h-[480px] lg:min-h-0 flex flex-col gap-px ${gridLineBg}`}>
           {/* Top 56%: Official NEPSE L2 5-Level Order Book Depth */}
           <div className={`flex-[56] min-h-0 flex flex-col ${panelBg}`}>
             <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between`}>
