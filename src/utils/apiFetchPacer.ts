@@ -70,7 +70,7 @@ export function installApiFetchPacer(): void {
   installed = true;
   const nativeFetch = window.fetch.bind(window);
 
-  window.fetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const pacedFetch = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     if (!isSameOriginApiUrl(input)) {
       return nativeFetch(input, init);
     }
@@ -104,4 +104,31 @@ export function installApiFetchPacer(): void {
       scheduleDrain();
     });
   };
+
+  try {
+    const desc =
+      Object.getOwnPropertyDescriptor(window, 'fetch') ??
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window) ?? {}, 'fetch');
+
+    if (desc && typeof desc.set === 'function') {
+      window.fetch = pacedFetch;
+      return;
+    }
+
+    const ownDesc = Object.getOwnPropertyDescriptor(window, 'fetch');
+    if (ownDesc && ownDesc.writable) {
+      window.fetch = pacedFetch;
+      return;
+    }
+
+    if (!ownDesc || ownDesc.configurable) {
+      Object.defineProperty(window, 'fetch', {
+        value: pacedFetch,
+        writable: true,
+        configurable: true,
+      });
+    }
+  } catch {
+    // Some embedded runtimes lock window.fetch as a read-only getter — fall back to native fetch cleanly.
+  }
 }
