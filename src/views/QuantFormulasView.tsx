@@ -2,8 +2,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  BookOpen,
   Calculator,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Crosshair,
   Gauge,
   Layers,
@@ -28,16 +31,67 @@ interface QuantFormulasViewProps {
   defaultSymbol?: string;
 }
 
-const DESK_TABS: Array<{ id: QuantDeskId; code: string; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { id: 'overview', code: '00', label: 'Screener', icon: BarChart3 },
-  { id: 'sizing', code: '01', label: 'Sizing', icon: Scale },
-  { id: 'options', code: '02', label: 'Options', icon: Calculator },
-  { id: 'risk', code: '03', label: 'Risk · PSR/DSR', icon: ShieldAlert },
-  { id: 'volatility', code: '04', label: 'Volatility · GARCH', icon: Activity },
-  { id: 'market_making', code: '05', label: 'Market Making', icon: Gauge },
-  { id: 'execution', code: '06', label: 'Execution · AC', icon: Crosshair },
-  { id: 'stat_arb', code: '07', label: 'Stat Arb · Pairs', icon: TrendingUp },
-  { id: 'portfolio', code: '08', label: 'Portfolio · BL', icon: Layers },
+const DESK_TABS: Array<{
+  id: QuantDeskId;
+  code: string;
+  label: string;
+  nepseUseful: boolean;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'overview', code: '00', label: 'Screener', nepseUseful: true, icon: BarChart3 },
+  { id: 'sizing', code: '01', label: 'Sizing (Kati Kinne)', nepseUseful: true, icon: Scale },
+  { id: 'risk', code: '03', label: 'Risk (Kati Jukhim)', nepseUseful: true, icon: ShieldAlert },
+  { id: 'volatility', code: '04', label: 'Volatility (Halchal)', nepseUseful: true, icon: Activity },
+  { id: 'portfolio', code: '08', label: 'Portfolio (Split)', nepseUseful: true, icon: Layers },
+  { id: 'options', code: '02', label: 'Options', nepseUseful: false, icon: Calculator },
+  { id: 'market_making', code: '05', label: 'Market Making', nepseUseful: false, icon: Gauge },
+  { id: 'execution', code: '06', label: 'Execution · AC', nepseUseful: false, icon: Crosshair },
+  { id: 'stat_arb', code: '07', label: 'Stat Arb · Pairs', nepseUseful: false, icon: TrendingUp },
+];
+
+const QUANT_GUIDE_STORAGE_KEY = 'nepse_quant_guide_open_v1';
+
+const BEGINNER_TERMS: Array<{ term: string; nepali: string; use: string }> = [
+  {
+    term: 'Algo (Algorithm)',
+    nepali: 'Computer ko fixed niyam — jastai "price support bata volume badhera break bhayo bhane signal deu". Magic haina, emotion hataune rule ho.',
+    use: 'NEPSE ma Trade Desk ko Stage-2 Breakout, Support Volume Breakout, Smart Broker Trap, ra Fake-Spike Guard nai real algos hun.',
+  },
+  {
+    term: 'Sharpe Ratio',
+    nepali: 'Risk liyera kati return aayo? 0 bhanda kam = ghati/waste. 0.5–1.0 = thik-thak. 1.0+ = ramro.',
+    use: '00 Screener ma high Sharpe bhayeko stock channus.',
+  },
+  {
+    term: 'Max Drawdown',
+    nepali: 'Highest price bata kati % samma jhareko thiyo (sabse thulo dukha). Jastai -40% bhane Rs 1,00,000 ghatera Rs 60,000 bhako.',
+    use: 'Kam drawdown (-15% to -25%) bhayeko stock hold garna sajilo huncha.',
+  },
+  {
+    term: 'Kelly / Half-Kelly',
+    nepali: 'Eutai stock ma max kati % paisa halne formula. Full Kelly risky huncha, tei bhayera Half-Kelly (aadha) matra hernu.',
+    use: '01 Sizing ma safe Rs ra kitta calculate garna.',
+  },
+  {
+    term: 'Volatility / GARCH',
+    nepali: 'Stock kati chito tala-mathi ufrincha. Low vol = shanta (slow & steady). High vol = wild (dherai profit pani, dherai loss pani).',
+    use: 'Wild stock ma kitta sano rakhne ra stop-loss tight rakhne.',
+  },
+  {
+    term: 'PSR / DSR',
+    nepali: 'Yo stock ko past profit real skill ho ki pure luck (sanjog)? 80%+ bhaye bharosa garna sakincha.',
+    use: 'Overfit / fake backtest bata bachna.',
+  },
+  {
+    term: 'Hurst & TSMOM',
+    nepali: 'Hurst > 0.55 = trend chalcha (mathi gaye mathi jancha). Hurst < 0.45 = sideways/range (mathi bechne, tala kinne). TSMOM = trend up ki down.',
+    use: 'Breakout stock ma Hurst > 0.55 + LONG ramro sign ho.',
+  },
+  {
+    term: 'Options / Market Making / Pairs',
+    nepali: 'Global market (US/India futures & short-selling) ko math ho. NEPSE retail ma sidhai Equity Options ra Short-Selling chaina.',
+    use: 'Paisa lagauna haina, sikna (study) ko lagi matra.',
+  },
 ];
 
 // Client-side Black-Scholes helper so Options desk sliders respond at 60fps
@@ -252,6 +306,27 @@ export const QuantFormulasView: React.FC<QuantFormulasViewProps> = ({
   const [loadingScreener, setLoadingScreener] = useState(false);
   const [loadingReport, setLoadingReport] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hideStudyTabs, setHideStudyTabs] = useState(false);
+  const [guideOpen, setGuideOpen] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(QUANT_GUIDE_STORAGE_KEY);
+      if (saved === '0') return false;
+      return true;
+    } catch {
+      return true;
+    }
+  });
+  const toggleGuide = () => {
+    setGuideOpen((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(QUANT_GUIDE_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   // Interactive desk overrides
   const [optStrike, setOptStrike] = useState<number>(0);
@@ -449,6 +524,42 @@ export const QuantFormulasView: React.FC<QuantFormulasViewProps> = ({
   const pairData = pairOverride ?? report?.statArb ?? null;
   const portData = portfolioOverride ?? report?.portfolio ?? null;
 
+  const plainSummary = useMemo(() => {
+    if (!report) return null;
+    const sr = report.risk.sharpe;
+    const dd = Math.abs(report.risk.maxDrawdownPct);
+    const psr = report.risk.psrPct;
+    const vol = report.risk.annVolPct;
+    const trend = report.statArb.tsmomLabel;
+    const regime = report.statArb.regimeY;
+    const safeRs = Math.max(0, report.sizing.suggestedCapitalNpr);
+    const safeQty = Math.max(0, report.sizing.suggestedShares);
+
+    let verdict: 'FAVORABLE' | 'WAIT' | 'AVOID' = 'WAIT';
+    let title = 'WAIT — Confirm garera matra hernus';
+    let reason = 'Return ra risk bich-ko (average) cha. Trade Desk / SMC chart ma breakout ra broker confirm hernus.';
+
+    if (sr >= 0.8 && psr >= 70 && trend === 'LONG' && dd <= 35) {
+      verdict = 'FAVORABLE';
+      title = 'RAMRO QUALITY — Breakout / Support ma kinna milne';
+      reason = `Risk-adjusted return ramro (Sharpe ${sr.toFixed(2)}), trend ${trend}, ra skill probability ${psr.toFixed(0)}% cha.`;
+    } else if (sr < 0 || trend === 'SHORT' || dd > 50 || psr < 35) {
+      verdict = 'AVOID';
+      title = 'AVOID / DHERAI RISK — Aile hatar na garnus';
+      reason = `Weak trend (${trend}), negative/low Sharpe (${sr.toFixed(2)}), ya thulo drawdown (-${dd.toFixed(0)}%) cha.`;
+    }
+
+    const volTag =
+      vol >= 45 ? 'HIGH (Dherai ufrincha — sano kitta)' : vol >= 28 ? 'MEDIUM (Normal chal)' : 'LOW (Shanta stock)';
+
+    return { verdict, title, reason, safeRs, safeQty, dd, vol, volTag, sr, psr, trend, regime };
+  }, [report]);
+
+  const visibleTabs = useMemo(
+    () => (hideStudyTabs ? DESK_TABS.filter((t) => t.nepseUseful) : DESK_TABS),
+    [hideStudyTabs]
+  );
+
   const toggleSort = (col: keyof QuantScreenerRow) => {
     if (screenerSort === col) setScreenerDir((d) => (d === 'desc' ? 'asc' : 'desc'));
     else {
@@ -468,10 +579,10 @@ export const QuantFormulasView: React.FC<QuantFormulasViewProps> = ({
             </span>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-white truncate">
-                Quant Formulas Lab — 8 Institutional Desks
+                Quant & Risk Helper — Simple Nepali Summary + Math Lab
               </h1>
               <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
-                Real NEPSE SQLite OHLCV · Kelly · BSM/CRR · PSR/DSR · GARCH(1,1) · Avellaneda-Stoikov · Almgren-Chriss · Kalman Pairs · Black-Litterman
+                Direct buy/sell signal ko lagi Trade Desk / SMC Chart hernus · Yeta kati kitta / kati risk safe cha ra term ko artha bujhnus
               </p>
             </div>
           </div>
@@ -571,29 +682,151 @@ export const QuantFormulasView: React.FC<QuantFormulasViewProps> = ({
         )}
 
         {/* Desk Tabs */}
-        <div className="mt-3 flex flex-wrap gap-1">
-          {DESK_TABS.map((t) => {
-            const Icon = t.icon;
-            const active = desk === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setDesk(t.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-slate-900 text-white border-slate-900 dark:bg-amber-500 dark:text-black dark:border-amber-500'
-                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100 dark:bg-zinc-900 dark:text-zinc-300 dark:border-zinc-800 dark:hover:bg-zinc-800'
-                }`}
-              >
-                <span className={`font-mono text-[9.5px] opacity-75`}>{t.code}</span>
-                <Icon className="w-3 h-3" />
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1">
+            {visibleTabs.map((t) => {
+              const Icon = t.icon;
+              const active = desk === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setDesk(t.id)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-slate-900 text-white border-slate-900 dark:bg-amber-500 dark:text-black dark:border-amber-500'
+                      : t.nepseUseful
+                        ? 'bg-emerald-50/70 text-emerald-900 border-emerald-200 hover:bg-emerald-100/70 dark:bg-emerald-950/25 dark:text-emerald-200 dark:border-emerald-900/60 dark:hover:bg-emerald-950/40'
+                        : 'bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100 dark:bg-zinc-900 dark:text-zinc-400 dark:border-zinc-800 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  <span className="font-mono text-[9.5px] opacity-75">{t.code}</span>
+                  <Icon className="w-3 h-3" />
+                  <span>{t.label}</span>
+                  <span
+                    className={`text-[8.5px] px-1 py-0.5 rounded font-mono uppercase ${
+                      active
+                        ? 'bg-black/20 text-current'
+                        : t.nepseUseful
+                          ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-200/80 dark:bg-zinc-800 text-slate-500 dark:text-zinc-400'
+                    }`}
+                  >
+                    {t.nepseUseful ? 'NEPSE' : 'STUDY'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setHideStudyTabs((v) => !v)}
+              className="px-2 py-1 rounded-md border border-slate-300 dark:border-zinc-700 text-[10px] font-semibold text-slate-600 dark:text-zinc-300 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+            >
+              {hideStudyTabs ? 'Show Study Tabs' : 'NEPSE Only'}
+            </button>
+            <button
+              type="button"
+              onClick={toggleGuide}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-amber-400/70 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 text-[10px] font-bold cursor-pointer"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>{guideOpen ? 'Hide Guide' : 'Simple Guide'}</span>
+              {guideOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Simple Nepali-English Action Card (Translates Quant math into K garnu / Kati kitta / Kati risk) */}
+      {plainSummary && report && (
+        <div
+          className={`rounded-xl border p-3.5 shadow-sm ${
+            plainSummary.verdict === 'FAVORABLE'
+              ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25'
+              : plainSummary.verdict === 'AVOID'
+                ? 'border-rose-300 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/25'
+                : 'border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20'
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`px-2 py-0.5 rounded text-[10px] font-mono font-black uppercase ${
+                    plainSummary.verdict === 'FAVORABLE'
+                      ? 'bg-emerald-600 text-white'
+                      : plainSummary.verdict === 'AVOID'
+                        ? 'bg-rose-600 text-white'
+                        : 'bg-amber-500 text-black'
+                  }`}
+                >
+                  {plainSummary.verdict}
+                </span>
+                <span className="text-sm font-bold text-slate-900 dark:text-white">
+                  {report.symbol}: {plainSummary.title}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-slate-700 dark:text-zinc-300">{plainSummary.reason}</p>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px] font-mono shrink-0 w-full sm:w-auto">
+              <div className="rounded-lg bg-white/80 dark:bg-zinc-950/70 border border-slate-200 dark:border-zinc-800 px-2.5 py-1.5">
+                <div className="text-[9px] font-sans font-semibold text-slate-500">Safe Amount</div>
+                <div className="font-bold">{fmtNpr(plainSummary.safeRs)}</div>
+              </div>
+              <div className="rounded-lg bg-white/80 dark:bg-zinc-950/70 border border-slate-200 dark:border-zinc-800 px-2.5 py-1.5">
+                <div className="text-[9px] font-sans font-semibold text-slate-500">Safe Kitta</div>
+                <div className="font-bold">{plainSummary.safeQty.toLocaleString()} sh</div>
+              </div>
+              <div className="rounded-lg bg-white/80 dark:bg-zinc-950/70 border border-slate-200 dark:border-zinc-800 px-2.5 py-1.5">
+                <div className="text-[9px] font-sans font-semibold text-slate-500">Past Max Drop</div>
+                <div className="font-bold text-rose-600 dark:text-rose-400">-{plainSummary.dd.toFixed(1)}%</div>
+              </div>
+              <div className="rounded-lg bg-white/80 dark:bg-zinc-950/70 border border-slate-200 dark:border-zinc-800 px-2.5 py-1.5">
+                <div className="text-[9px] font-sans font-semibold text-slate-500">Halchal (Vol)</div>
+                <div className="font-bold">{plainSummary.vol.toFixed(0)}%</div>
+              </div>
+            </div>
+          </div>
+          <div className="mt-2 text-[10px] text-slate-600 dark:text-zinc-400">
+            *Yo quality + risk check matra ho (Rs {capitalNpr.toLocaleString()} capital ma based). Final <b>ENTRY / SL / T1 / T2</b> ra broker confirm ko lagi <b>Trade Desk</b> ra <b>SMC Chart</b> herera matra trade garnus.
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Beginner Guide: Quant ra Algo bhaneko k ho? */}
+      {guideOpen && (
+        <div className="rounded-xl border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/90 p-3.5 shadow-sm">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <h2 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+              <BookOpen className="w-4 h-4 text-amber-500" />
+              Beginner Guide: Algo & Quant ko sabai kura sajilo Nepali ma
+            </h2>
+            <button
+              type="button"
+              onClick={toggleGuide}
+              className="text-[11px] font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {BEGINNER_TERMS.map((item) => (
+              <div
+                key={item.term}
+                className="rounded-lg border border-slate-200/80 dark:border-zinc-800 bg-slate-50/70 dark:bg-zinc-900/50 p-2.5"
+              >
+                <div className="text-[11px] font-bold text-amber-700 dark:text-amber-400">{item.term}</div>
+                <p className="mt-1 text-[11px] leading-snug text-slate-700 dark:text-zinc-300">{item.nepali}</p>
+                <p className="mt-1 text-[10px] leading-snug text-emerald-700 dark:text-emerald-400 font-medium">
+                  Kaam: {item.use}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {error && (
         <div className="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">

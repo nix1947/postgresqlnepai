@@ -49,7 +49,7 @@ import {
   solvePriceForNetProceeds,
 } from '../../utils/nepseFees';
 import { computeWatchlistIndicators } from '../../utils/watchlistIndicators';
-import { AnalyzerChart } from '../analyzer/AnalyzerChart';
+import { AnalyzerChart, type AnalyzerPriceLine } from '../analyzer/AnalyzerChart';
 import { TradingViewChart, type ChartLevel } from '../TradingViewChart';
 import {
   LIVE_CHART_STYLE_OPTIONS,
@@ -590,18 +590,22 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
 
   // Fullscreen TradingView + Watchlist SMC Analyzer workstation state
   const [tvFullscreenOpen, setTvFullscreenOpen] = useState(false);
-  const [tvMode, setTvMode] = useState<'tv' | 'smc'>('tv');
+  const [tvMode, setTvMode] = useState<'tv' | 'smc'>('smc');
   const [tvCustomSymbol, setTvCustomSymbol] = useState('');
   const [tvAllSymbols, setTvAllSymbols] = useState<SymbolInfo[]>([]);
   const [tvHistoryMap, setTvHistoryMap] = useState<Record<string, PriceRow[]>>({});
   const [tvLoading, setTvLoading] = useState(false);
   const [tvShowSR, setTvShowSR] = useState(true);
+  const [smcInlineEnabled, setSmcInlineEnabled] = useState(true);
+  const [inlineSmcHeight, setInlineSmcHeight] = useState(340);
+  const inlineSmcHostRef = useRef<HTMLDivElement | null>(null);
   const [smcSearch, setSmcSearch] = useState('');
   const [smcSearchOpen, setSmcSearchOpen] = useState(false);
   const [smcAnalysis, setSmcAnalysis] = useState<AnalyzerResponse | null>(null);
+  const [smcError, setSmcError] = useState<string | null>(null);
   const [smcLoading, setSmcLoading] = useState(false);
-  const [smcPreset, setSmcPreset] = useState<FsOverlayPreset>('smc');
-  const [smcTf, setSmcTf] = useState<'1D' | '1W'>('1D');
+  const [smcPreset, setSmcPreset] = useState<FsOverlayPreset>('all');
+  const [smcTf, setSmcTf] = useState<'1D' | '1W' | '1M'>('1D');
   const [smcInd, setSmcInd] = useState<TechnicalIndicatorToggles>({
     ema20: true,
     ema50: true,
@@ -1029,19 +1033,55 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     };
   }, [tvFullscreenOpen, tvActiveSymbol, tvHistoryMap]);
 
-  // Fetch Watchlist SMC AnalyzerChart data when in SMC fullscreen tab
+  const isAnalyzerTf = chartMode === '1D' || chartMode === '1W' || chartMode === '1M';
+  const activeSmcSymbol = tvFullscreenOpen && tvMode === 'smc'
+    ? tvActiveSymbol
+    : (activeStock?.symbol ?? selectedSymbol ?? '').trim().toUpperCase();
+  const activeSmcTf: '1D' | '1W' | '1M' =
+    tvFullscreenOpen && tvMode === 'smc'
+      ? smcTf
+      : isAnalyzerTf
+        ? chartMode
+        : '1D';
+
+  // Fetch SMC AnalyzerChart data for inline 1D/1W/1M view OR fullscreen SMC tab
   useEffect(() => {
-    if (!tvFullscreenOpen || tvMode !== 'smc' || !tvActiveSymbol) return;
+    const shouldFetch =
+      (tvFullscreenOpen && tvMode === 'smc' && Boolean(tvActiveSymbol)) ||
+      (smcInlineEnabled && isAnalyzerTf && Boolean(activeSmcSymbol));
+    if (!shouldFetch) return;
     let cancelled = false;
     setSmcLoading(true);
-    const params = new URLSearchParams({ tf: smcTf, strategy: 'all', sessionMode: 'all' });
-    fetch(`/api/analyzer/${encodeURIComponent(tvActiveSymbol)}?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json: AnalyzerResponse | null) => {
-        if (!cancelled && json) setSmcAnalysis(json);
+    setSmcError(null);
+    const params = new URLSearchParams({ tf: activeSmcTf, strategy: 'All', sessionMode: 'all' });
+    fetch(`/api/analyzer/${encodeURIComponent(activeSmcSymbol)}?${params.toString()}`)
+      .then(async (res) => {
+        if (!res.ok) {
+          let msg = `No SMC data for ${activeSmcSymbol} (${res.status})`;
+          try {
+            const errJson = (await res.json()) as { error?: string };
+            if (errJson?.error) msg = errJson.error;
+          } catch {
+            // ignore parse failure
+          }
+          throw new Error(msg);
+        }
+        return (await res.json()) as AnalyzerResponse;
       })
-      .catch(() => {
-        if (!cancelled) setSmcAnalysis(null);
+      .then((json) => {
+        if (cancelled) return;
+        if (json && json.bars?.length) {
+          setSmcAnalysis(json);
+          setSmcError(null);
+        } else {
+          setSmcAnalysis(null);
+          setSmcError(`No historical ${activeSmcTf} bars found for ${activeSmcSymbol}.`);
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setSmcAnalysis(null);
+        setSmcError(err instanceof Error ? err.message : `Failed to load SMC Analyzer for ${activeSmcSymbol}.`);
       })
       .finally(() => {
         if (!cancelled) setSmcLoading(false);
@@ -1049,7 +1089,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [tvFullscreenOpen, tvMode, tvActiveSymbol, smcTf]);
+  }, [tvFullscreenOpen, tvMode, tvActiveSymbol, smcInlineEnabled, isAnalyzerTf, activeSmcSymbol, activeSmcTf]);
 
   // Esc key closes SMC fullscreen mode cleanly
   useEffect(() => {
@@ -1116,6 +1156,64 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     if (smcPreset === 'all') return FS_ALL_OVERLAYS;
     return FS_SMC_OVERLAYS;
   }, [smcPreset]);
+
+  const showInlineSmc = Boolean(
+    smcInlineEnabled &&
+      isAnalyzerTf &&
+      smcAnalysis &&
+      smcAnalysis.symbol.toUpperCase() === activeSmcSymbol &&
+      smcAnalysis.tf === chartMode &&
+      smcAnalysis.bars.length > 0
+  );
+
+  const smcExtraPriceLines = useMemo<AnalyzerPriceLine[]>(() => {
+    if (!showSetupOverlay) return [];
+    const lines: AnalyzerPriceLine[] = [];
+    if (effectiveLevels.entry > 0) {
+      lines.push({ price: effectiveLevels.entry, title: 'ENTRY', color: '#0ea5e9', style: 'solid' });
+    }
+    if (effectiveLevels.sl > 0) {
+      lines.push({ price: effectiveLevels.sl, title: 'SL', color: '#ef4444', style: 'dashed' });
+    }
+    if (effectiveLevels.t1 > 0) {
+      lines.push({ price: effectiveLevels.t1, title: 'T1', color: '#10b981', style: 'dashed' });
+    }
+    if (effectiveLevels.t2 > 0) {
+      lines.push({ price: effectiveLevels.t2, title: 'T2', color: '#059669', style: 'dotted' });
+    }
+    return lines;
+  }, [showSetupOverlay, effectiveLevels.entry, effectiveLevels.sl, effectiveLevels.t1, effectiveLevels.t2]);
+
+  const inlineSmcInd = useMemo<TechnicalIndicatorToggles>(
+    () => ({
+      ema20: showEmaOverlay,
+      ema50: showEmaOverlay,
+      ema200: false,
+      bollinger: showBbOverlay,
+      rsi: oscMode === 'rsi',
+      macd: false,
+      pivots: false,
+    }),
+    [showEmaOverlay, showBbOverlay, oscMode]
+  );
+
+  useEffect(() => {
+    if (!showInlineSmc) return;
+    const el = inlineSmcHostRef.current;
+    if (!el) return;
+    const update = () => {
+      const h = el.clientHeight;
+      if (h > 120) {
+        const headerReserve = 34;
+        const rsiReserve = inlineSmcInd.rsi ? 115 : 0;
+        setInlineSmcHeight(Math.max(200, h - headerReserve - rsiReserve));
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [showInlineSmc, inlineSmcInd.rsi]);
 
   const tvFallbackHistory = useMemo<PriceRow[]>(() => {
     const bars = stockDetail?.dailyBars ?? [];
@@ -1387,10 +1485,16 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     selectedRowRef.current?.scrollIntoView({ block: 'nearest' });
   }, [activeStock?.symbol]);
 
-  // Render interactive lightweight-charts inside Center Pane
+  // Render interactive lightweight-charts inside Center Pane (skipped when inline SMC AnalyzerChart is active)
   useEffect(() => {
     const el = chartContainerRef.current;
-    if (!el) return;
+    if (!el || showInlineSmc) {
+      if (chartApiRef.current) {
+        chartApiRef.current.remove();
+        chartApiRef.current = null;
+      }
+      return;
+    }
 
     const cleanup = () => {
       if (chartApiRef.current) {
@@ -1881,12 +1985,13 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     taData,
     effectiveLevels,
     theme,
+    showInlineSmc,
   ]);
 
   // Synchronized Lower Oscillator Sub-Chart (ADX/+DI/-DI default ON, or RSI 14)
   useEffect(() => {
     const el = oscContainerRef.current;
-    if (!el || !isCandleTimeframe(chartMode) || oscMode === 'off' || taData.candles.length < 15) {
+    if (!el || showInlineSmc || !isCandleTimeframe(chartMode) || oscMode === 'off' || taData.candles.length < 15) {
       if (oscChartApiRef.current) {
         oscChartApiRef.current.remove();
         oscChartApiRef.current = null;
@@ -2013,7 +2118,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       ro.disconnect();
       cleanup();
     };
-  }, [chartMode, oscMode, taData, theme]);
+  }, [chartMode, oscMode, taData, theme, showInlineSmc]);
 
   // Live L2 max depth quantity for horizontal bars
   const maxDepthQty = useMemo(() => {
@@ -3046,7 +3151,43 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                     </button>
                   </>
                 )}
-                {detailLoading && (
+                {isAnalyzerTf && (
+                  <>
+                    <span className={`mx-0.5 text-[9px] ${theme.subtleText}`}>|</span>
+                    <button
+                      type="button"
+                      onClick={() => setSmcInlineEnabled((v) => !v)}
+                      title="Toggle full SMC AnalyzerChart (Resistance/Flip zones, FVG, BPR, IFVG, Liquidity Void, BSL/SSL, BOS/CHoCH/MSS, DISP, OTE)"
+                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer font-bold whitespace-nowrap ${
+                        smcInlineEnabled
+                          ? 'border-amber-500 bg-amber-500 text-black'
+                          : `${theme.subSurface} ${theme.mutedText}`
+                      }`}
+                    >
+                      SMC
+                    </button>
+                    {smcInlineEnabled && (
+                      <div className="inline-flex items-center border border-slate-700/60 overflow-hidden">
+                        {(['clean', 'pa', 'smc', 'all'] as const).map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            onClick={() => setSmcPreset(p)}
+                            title={`SMC overlay preset: ${p.toUpperCase()}`}
+                            className={`px-1 py-0.5 text-[8.5px] font-mono uppercase cursor-pointer ${
+                              smcPreset === p
+                                ? 'bg-amber-500/25 text-amber-300 font-bold'
+                                : `${theme.subSurface} ${theme.subtleText}`
+                            }`}
+                          >
+                            {p}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+                {(detailLoading || (smcInlineEnabled && isAnalyzerTf && smcLoading)) && (
                   <RefreshCw className={`w-2.5 h-2.5 animate-spin ml-1 ${theme.subtleText}`} />
                 )}
               </div>
@@ -3191,29 +3332,44 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
               </div>
             )}
 
-            <div ref={chartContainerRef} className="flex-1 min-h-0 w-full relative">
-              {(chartMode === '1D' || chartMode === '1W' || chartMode === '1M') &&
-                taData.candles.length === 0 && (
-                  <div className={`absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
-                    <span>No archived {chartMode} bars yet for {selectedSymbol}.</span>
-                    <span className="text-[10px] opacity-80">Switch to 5m / 15m / 1h / LIVE for real-time session candles, or sync EOD history.</span>
-                  </div>
-                )}
-              {(chartMode === '5m' || chartMode === '15m' || chartMode === '1h') &&
-                taData.candles.length === 0 && (
+            {showInlineSmc && smcAnalysis ? (
+              <div ref={inlineSmcHostRef} className="flex-1 min-h-0 w-full overflow-hidden">
+                <AnalyzerChart
+                  data={smcAnalysis}
+                  overlays={smcOverlays}
+                  selectedSetup={smcAnalysis.setups?.[0] ?? null}
+                  themeMode={theme.isDark ? 'dark' : 'light'}
+                  indicatorToggles={inlineSmcInd}
+                  indicatorData={smcIndicatorData}
+                  extraPriceLines={smcExtraPriceLines}
+                  height={inlineSmcHeight}
+                />
+              </div>
+            ) : (
+              <div ref={chartContainerRef} className="flex-1 min-h-0 w-full relative">
+                {(chartMode === '1D' || chartMode === '1W' || chartMode === '1M') &&
+                  taData.candles.length === 0 && (
+                    <div className={`absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
+                      <span>No archived {chartMode} bars yet for {selectedSymbol}.</span>
+                      <span className="text-[10px] opacity-80">Switch to 5m / 15m / 1h / LIVE for real-time session candles, or sync EOD history.</span>
+                    </div>
+                  )}
+                {(chartMode === '5m' || chartMode === '15m' || chartMode === '1h') &&
+                  taData.candles.length === 0 && (
+                    <div className={`absolute inset-0 flex items-center justify-center text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
+                      Collecting {chartMode} candles from live ticks for {selectedSymbol}…
+                    </div>
+                  )}
+                {chartMode === 'intraday' && (!stockDetail?.intradaySeries || stockDetail.intradaySeries.length < 2) && (
                   <div className={`absolute inset-0 flex items-center justify-center text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
-                    Collecting {chartMode} candles from live ticks for {selectedSymbol}…
+                    Collecting intraday ticks for {selectedSymbol}…
                   </div>
                 )}
-              {chartMode === 'intraday' && (!stockDetail?.intradaySeries || stockDetail.intradaySeries.length < 2) && (
-                <div className={`absolute inset-0 flex items-center justify-center text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
-                  Collecting intraday ticks for {selectedSymbol}…
-                </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Compact Synchronized Oscillator Sub-Pane (ADX/+DI/-DI default ON or RSI 14) */}
-            {isCandleTimeframe(chartMode) && oscMode !== 'off' && taData.candles.length >= 15 && (
+            {!showInlineSmc && isCandleTimeframe(chartMode) && oscMode !== 'off' && taData.candles.length >= 15 && (
               <div className={`shrink-0 h-[76px] border-t ${theme.border} relative`}>
                 <div className="absolute top-0.5 left-1.5 z-10 pointer-events-none flex items-center gap-2 text-[8.5px] font-mono tabular-nums">
                   {oscMode === 'adx' ? (
@@ -3951,7 +4107,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                     {tvActiveSymbol}
                   </span>
                   <div className="inline-flex items-center rounded bg-slate-200/70 dark:bg-slate-800 p-0.5 text-[10px] font-mono">
-                    {(['1D', '1W'] as const).map((tf) => (
+                    {(['1D', '1W', '1M'] as const).map((tf) => (
                       <button
                         key={tf}
                         type="button"
@@ -4014,10 +4170,26 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                 </button>
               </div>
               <div className="flex-1 min-h-0 p-2 overflow-y-auto">
-                {smcLoading || !smcAnalysis ? (
+                {smcLoading ? (
                   <div className="h-full flex flex-col items-center justify-center gap-2 font-mono text-xs text-slate-500">
                     <RefreshCw className="w-5 h-5 animate-spin text-amber-500" />
-                    <span>Loading SMC Analyzer for {tvActiveSymbol}…</span>
+                    <span>Loading SMC Analyzer for {tvActiveSymbol} ({smcTf})…</span>
+                  </div>
+                ) : !smcAnalysis || smcAnalysis.symbol.toUpperCase() !== tvActiveSymbol ? (
+                  <div className="h-full flex flex-col items-center justify-center gap-3 font-mono text-xs text-slate-500 px-4 text-center">
+                    <span className="text-slate-800 dark:text-slate-200 font-semibold">
+                      {smcError || `No historical ${smcTf} SMC data found for ${tvActiveSymbol}.`}
+                    </span>
+                    <span className="text-[11px] max-w-md text-slate-500 dark:text-slate-400">
+                      SMC Analyzer needs archived daily bars. Switch to TV PRO chart or pick another stock with daily history.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTvMode('tv')}
+                      className="px-3 py-1.5 rounded bg-blue-600 text-white text-xs font-sans font-semibold cursor-pointer hover:bg-blue-700"
+                    >
+                      Open TV PRO Chart
+                    </button>
                   </div>
                 ) : (
                   <AnalyzerChart
@@ -4027,6 +4199,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                     themeMode={theme.isDark ? 'dark' : 'light'}
                     indicatorToggles={smcInd}
                     indicatorData={smcIndicatorData}
+                    extraPriceLines={smcExtraPriceLines}
                     height={Math.max(460, (typeof window !== 'undefined' ? window.innerHeight : 800) - (smcInd.rsi ? 200 : 120) - (smcInd.macd ? 130 : 0))}
                   />
                 )}

@@ -1862,8 +1862,18 @@ async function startServer() {
         res.status(400).json({ error: 'Invalid timeframe (expected 1D, 1W, or 1M)' });
         return;
       }
-      const stratRaw =
-        typeof req.query.strategy === 'string' && req.query.strategy ? req.query.strategy : 'All';
+      const stratInput =
+        typeof req.query.strategy === 'string' && req.query.strategy.trim()
+          ? req.query.strategy.trim().toLowerCase()
+          : 'all';
+      const STRAT_CANON: Record<string, AnalyzerStrategyFilter> = {
+        all: 'All',
+        ict: 'ICT',
+        smc: 'SMC',
+        'price action': 'Price Action',
+        wyckoff: 'Wyckoff',
+      };
+      const stratRaw = STRAT_CANON[stratInput] ?? (typeof req.query.strategy === 'string' ? req.query.strategy : 'All');
       if (!VALID_ANALYZER_STRATEGIES.has(stratRaw as AnalyzerStrategyFilter)) {
         res.status(400).json({ error: 'Invalid strategy filter' });
         return;
