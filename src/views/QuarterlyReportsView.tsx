@@ -48,7 +48,63 @@ interface QuarterlyReportsViewProps {
   onSelectFundamentalMenu: (target: FundamentalMenuId, symbol?: string | null) => void;
 }
 
-type ColumnLens = 'overview' | 'growth' | 'pnl' | 'balance' | 'all';
+type ColumnLens = 'value' | 'overview' | 'growth' | 'pnl' | 'balance' | 'all';
+
+type ValuePlaybook =
+  | 'ALL'
+  | 'BUY_NOW'
+  | 'ROTATE_SWAPS'
+  | 'GRAHAM_VALUE'
+  | 'BUFFETT_QUALITY'
+  | 'LYNCH_GARP'
+  | 'DIVIDEND_MOAT'
+  | 'SECTOR_LEADERS'
+  | 'RISK_TRAPS';
+
+type ActionCall = 'BUY NOW' | 'ACCUMULATE' | 'HOLD' | 'ROTATE OUT' | 'AVOID / EXIT';
+
+type ConvictionTier =
+  | 'DEEP VALUE'
+  | 'COMPOUNDER'
+  | 'BUY'
+  | 'WATCH'
+  | 'FAIR'
+  | 'TRAP / AVOID';
+
+interface ValueInvestorMetrics {
+  grahamNumber: number | null;
+  grahamMosPct: number | null;
+  sectorFairValue: number | null;
+  sectorMosPct: number | null;
+  peVsSectorPct: number | null;
+  earningsYieldPct: number | null;
+  pegValue: number | null;
+  buyCeiling: number | null;
+  trimTrigger: number | null;
+  pctToBuyCeiling: number | null;
+  maxWeightPct: number;
+  valScore: number;
+  conviction: ConvictionTier;
+  actionCall: ActionCall;
+  actionReason: string;
+  isTrap: boolean;
+  whyLine: string;
+}
+
+interface RotationSwapPair {
+  fromRow: QuarterlyReportRow;
+  fromVm: ValueInvestorMetrics;
+  toRow: QuarterlyReportRow;
+  toVm: ValueInvestorMetrics;
+  isHeld: boolean;
+  sameSector: boolean;
+  scoreDelta: number;
+  mosDelta: number | null;
+  epDelta: number | null;
+  roeDelta: number | null;
+  peDelta: number | null;
+  why: string;
+}
 
 type SortKey =
   | 'symbol'
@@ -136,7 +192,14 @@ type SortKey =
   | 'pe'
   | 'sectorAvgPe'
   | 'pb'
-  | 'marginOfSafetyPct';
+  | 'marginOfSafetyPct'
+  | 'grahamMos'
+  | 'earningsYield'
+  | 'pegValue'
+  | 'valScore'
+  | 'conviction'
+  | 'actionCall'
+  | 'buyCeiling';
 
 type SortDir = 'asc' | 'desc';
 
@@ -296,7 +359,349 @@ function csvCell(val: unknown): string {
   return s;
 }
 
-function getSortValue(r: QuarterlyReportRow, key: SortKey): string | number | null {
+function computeValueInvestorMetrics(r: QuarterlyReportRow): ValueInvestorMetrics {
+  const ltp = r.ltp !== null && Number.isFinite(r.ltp) && r.ltp > 0 ? r.ltp : null;
+  const eps = r.eps !== null && Number.isFinite(r.eps) ? r.eps : null;
+  const bvps = r.bvps !== null && Number.isFinite(r.bvps) ? r.bvps : null;
+  const pe = r.pe !== null && Number.isFinite(r.pe) && r.pe > 0 ? r.pe : null;
+  const pb = r.pb !== null && Number.isFinite(r.pb) && r.pb > 0 ? r.pb : null;
+  const roe = r.roePct !== null && Number.isFinite(r.roePct) ? r.roePct : null;
+  const epsYoy = r.epsYoyPct !== null && Number.isFinite(r.epsYoyPct) ? r.epsYoyPct : null;
+  const npYoy = r.netProfitYoyPct !== null && Number.isFinite(r.netProfitYoyPct) ? r.netProfitYoyPct : null;
+  const bvpsYoy = r.bvpsYoyPct !== null && Number.isFinite(r.bvpsYoyPct) ? r.bvpsYoyPct : null;
+  const reportMos = r.marginOfSafetyPct !== null && Number.isFinite(r.marginOfSafetyPct) ? r.marginOfSafetyPct : null;
+  const reportFv = r.intrinsicValue !== null && Number.isFinite(r.intrinsicValue) && r.intrinsicValue > 0 ? r.intrinsicValue : null;
+  const sectorMedPe =
+    r.sectorMedianPe !== null && Number.isFinite(r.sectorMedianPe) && r.sectorMedianPe > 0
+      ? r.sectorMedianPe
+      : r.sectorAvgPe !== null && Number.isFinite(r.sectorAvgPe) && r.sectorAvgPe > 0
+        ? r.sectorAvgPe
+        : null;
+  const ownMedPe =
+    r.ownValuationBand.ownPeMedian !== null && Number.isFinite(r.ownValuationBand.ownPeMedian) && r.ownValuationBand.ownPeMedian > 0
+      ? r.ownValuationBand.ownPeMedian
+      : null;
+  const estDiv = r.dividendCapacity.estDividendPct !== null && Number.isFinite(r.dividendCapacity.estDividendPct) ? r.dividendCapacity.estDividendPct : null;
+  const rePaid = r.dividendCapacity.retainedToCapPct !== null && Number.isFinite(r.dividendCapacity.retainedToCapPct) ? r.dividendCapacity.retainedToCapPct : null;
+  const de = r.debtToEquity !== null && Number.isFinite(r.debtToEquity) ? r.debtToEquity : null;
+  const intCov = r.derivedRatios.interestCoverage !== null && Number.isFinite(r.derivedRatios.interestCoverage) ? r.derivedRatios.interestCoverage : null;
+  const npl = r.nplPct !== null && Number.isFinite(r.nplPct) ? r.nplPct : null;
+  const car = r.carPct !== null && Number.isFinite(r.carPct) ? r.carPct : null;
+  const isBankOrMfi = isBfi(r.sectorGroup);
+
+  const grahamNumber = eps !== null && eps > 0 && bvps !== null && bvps > 0 ? Math.sqrt(22.5 * eps * bvps) : null;
+  const grahamMosPct = grahamNumber !== null && ltp !== null ? ((grahamNumber - ltp) / grahamNumber) * 100 : null;
+  const peVsSectorPct = pe !== null && sectorMedPe !== null ? ((pe - sectorMedPe) / sectorMedPe) * 100 : null;
+
+  // Sector-aware Fair Value blend (removes pure Graham bias toward low-P/B banks)
+  const fvCandidates: Array<{ v: number; w: number }> = [];
+  if (reportFv !== null) fvCandidates.push({ v: reportFv, w: 0.4 });
+  if (eps !== null && eps > 0 && ownMedPe !== null && ownMedPe <= 45) fvCandidates.push({ v: eps * ownMedPe, w: 0.25 });
+  if (eps !== null && eps > 0 && sectorMedPe !== null && sectorMedPe <= 40) fvCandidates.push({ v: eps * sectorMedPe, w: 0.2 });
+  if (grahamNumber !== null) fvCandidates.push({ v: grahamNumber, w: isBankOrMfi ? 0.25 : 0.15 });
+  let sectorFairValue: number | null = null;
+  if (fvCandidates.length > 0) {
+    const wSum = fvCandidates.reduce((a, b) => a + b.w, 0);
+    sectorFairValue = fvCandidates.reduce((a, b) => a + b.v * b.w, 0) / wSum;
+  }
+  const sectorMosPct =
+    sectorFairValue !== null && ltp !== null ? ((sectorFairValue - ltp) / sectorFairValue) * 100 : grahamMosPct;
+
+  const earningsYieldPct = pe !== null ? 100 / pe : null;
+  const pegRaw =
+    r.peg !== null && Number.isFinite(r.peg) && r.peg > 0
+      ? r.peg
+      : pe !== null && epsYoy !== null && epsYoy >= 2
+        ? pe / epsYoy
+        : null;
+  const pegValue = pegRaw !== null && Number.isFinite(pegRaw) && pegRaw > 0 ? Math.min(pegRaw, 99) : null;
+
+  // Actionable Entry Ceiling (Buy <= Rs X) & Rotation Trigger (Trim >= Rs Y)
+  const zoneHigh = r.buyZone.buyZoneHigh !== null && r.buyZone.buyZoneHigh > 0 ? r.buyZone.buyZoneHigh : null;
+  const mosAnchor = sectorFairValue !== null ? sectorFairValue * 0.85 : grahamNumber !== null ? grahamNumber * 0.85 : null;
+  const buyCeiling =
+    zoneHigh !== null && mosAnchor !== null
+      ? Math.min(zoneHigh, mosAnchor * 1.05)
+      : mosAnchor ?? zoneHigh;
+  const trimTrigger =
+    sectorFairValue !== null
+      ? sectorFairValue * 1.25
+      : grahamNumber !== null
+        ? grahamNumber * 1.35
+        : null;
+  const pctToBuyCeiling =
+    buyCeiling !== null && ltp !== null ? ((ltp - buyCeiling) / buyCeiling) * 100 : null;
+
+  const isTrap =
+    r.decision === 'AVOID' ||
+    r.balanceSheetRisk.isHardRisk ||
+    r.coreQuality.flag === 'Data Anomaly' ||
+    r.coreQuality.flag === 'One-Off Risk' ||
+    r.coreQuality.flag === 'Cash-Flow Alert' ||
+    r.dilution.status === 'Diluted';
+
+  // Composite Sector-Aware Value-Quality Score (0–100)
+  let score = 20;
+
+  // 1) Sector-Aware Valuation & Margin of Safety (up to +34)
+  if (sectorMosPct !== null) {
+    if (sectorMosPct >= 30) score += 16;
+    else if (sectorMosPct >= 15) score += 12;
+    else if (sectorMosPct >= 0) score += 8;
+    else if (sectorMosPct >= -15) score += 3;
+    else if (sectorMosPct < -35) score -= 7;
+  } else if (grahamMosPct !== null) {
+    if (grahamMosPct >= 25) score += 14;
+    else if (grahamMosPct >= 0) score += 8;
+    else if (grahamMosPct < -40) score -= 5;
+  }
+  if (peVsSectorPct !== null) {
+    if (peVsSectorPct <= -25) score += 9;
+    else if (peVsSectorPct <= -10) score += 6;
+    else if (peVsSectorPct <= 5) score += 3;
+    else if (peVsSectorPct >= 35) score -= 6;
+  } else if (reportMos !== null) {
+    if (reportMos >= 20) score += 6;
+    else if (reportMos >= 5) score += 3;
+  }
+  if (earningsYieldPct !== null) {
+    if (earningsYieldPct >= 10) score += 9;
+    else if (earningsYieldPct >= 7) score += 6;
+    else if (earningsYieldPct >= 5) score += 3;
+  } else if (pb !== null && pb <= 1.5) {
+    score += 4;
+  }
+
+  // 2) Business Quality & Moat (up to +26)
+  if (roe !== null) {
+    if (roe >= 18) score += 13;
+    else if (roe >= 14) score += 10;
+    else if (roe >= 10) score += 6;
+    else if (roe >= 6) score += 2;
+    else if (roe < 0) score -= 6;
+  }
+  if (r.coreQuality.flag === 'Core-Driven') score += 7;
+  if ((estDiv !== null && estDiv >= 15) || (rePaid !== null && rePaid >= 20)) score += 6;
+  else if ((estDiv !== null && estDiv >= 8) || (rePaid !== null && rePaid >= 10)) score += 3;
+
+  // 3) Sector-Appropriate Balance Sheet Fortress (up to +14)
+  if (r.balanceSheetRisk.flag === 'Healthy') score += 8;
+  else if (r.balanceSheetRisk.flag === 'Watch') score += 3;
+
+  if (isBankOrMfi && npl !== null) {
+    if (npl <= 2.0) score += 4;
+    else if (npl <= 3.5) score += 2;
+    else if (npl >= 5.0) score -= 6;
+  } else if (!isBankOrMfi && de !== null) {
+    if (de <= 0.6) score += 4;
+    else if (de <= 1.2) score += 2;
+    else if (de > 2.5) score -= 7;
+  }
+  if (isBankOrMfi && car !== null && car >= 13) score += 2;
+  else if (!isBankOrMfi && intCov !== null && intCov >= 4) score += 2;
+
+  // 4) Earnings Consistency & Growth (up to +12)
+  const isTtm =
+    r.epsSource === 'reported_ttm' ||
+    r.epsSource === 'computed_ttm' ||
+    r.epsSource === 'annual_filing';
+  if (isTtm) score += 4;
+  if (npYoy !== null && npYoy >= 15) score += 4;
+  else if (npYoy !== null && npYoy > 0) score += 2;
+  else if (npYoy !== null && npYoy <= -20) score -= 5;
+
+  if (pegValue !== null && pegValue <= 1.0) score += 4;
+  else if (bvpsYoy !== null && bvpsYoy >= 8) score += 2;
+
+  // Risk & Trap Penalties
+  if (r.coreQuality.flag === 'Data Anomaly') score -= 40;
+  if (r.balanceSheetRisk.isHardRisk) score -= 28;
+  if (r.coreQuality.flag === 'One-Off Risk' || r.coreQuality.flag === 'Cash-Flow Alert') score -= 14;
+  if (r.buyZone.trendState === 'Falling Knife') score -= 8;
+  if (r.dilution.status === 'Diluted') score -= 6;
+
+  const valScore = Math.max(0, Math.min(100, Math.round(score)));
+
+  let conviction: ConvictionTier;
+  if (isTrap || r.coreQuality.flag === 'Data Anomaly') {
+    conviction = 'TRAP / AVOID';
+  } else if (valScore >= 72 && ((sectorMosPct !== null && sectorMosPct >= 12) || (grahamMosPct !== null && grahamMosPct >= 15))) {
+    conviction = 'DEEP VALUE';
+  } else if (valScore >= 68 && roe !== null && roe >= 13 && (r.coreQuality.flag === 'Core-Driven' || (npYoy !== null && npYoy >= 5))) {
+    conviction = 'COMPOUNDER';
+  } else if (valScore >= 62) {
+    conviction = 'BUY';
+  } else if (valScore >= 50) {
+    conviction = 'WATCH';
+  } else {
+    conviction = 'FAIR';
+  }
+
+  // Capital Allocation & Rotation Action Call
+  const isOverpriced =
+    (peVsSectorPct !== null && peVsSectorPct >= 30) ||
+    (trimTrigger !== null && ltp !== null && ltp >= trimTrigger) ||
+    (r.ownValuationBand.status === 'Above Own History' && (sectorMosPct ?? 0) < -10);
+  const isDeteriorating =
+    npYoy !== null && npYoy <= -15 && (roe === null || roe < 10);
+  const atOrBelowBuy =
+    r.buyZone.status === 'In Buy Zone' ||
+    r.buyZone.actionTag === 'SNIPER BUY ZONE' ||
+    (pctToBuyCeiling !== null && pctToBuyCeiling <= 3);
+
+  let actionCall: ActionCall;
+  let actionReason: string;
+  let maxWeightPct: number;
+
+  if (isTrap || r.coreQuality.flag === 'Data Anomaly') {
+    actionCall = 'AVOID / EXIT';
+    actionReason =
+      r.coreQuality.flag === 'Data Anomaly'
+        ? 'Filing anomaly'
+        : r.balanceSheetRisk.isHardRisk
+          ? r.balanceSheetRisk.flag
+          : r.dilution.status === 'Diluted'
+            ? 'Equity diluted'
+            : r.coreQuality.flag;
+    maxWeightPct = 0;
+  } else if (isOverpriced || isDeteriorating || (pe !== null && pe > 38 && (roe ?? 0) < 12)) {
+    actionCall = 'ROTATE OUT';
+    actionReason = isOverpriced
+      ? `Expensive (${peVsSectorPct !== null && peVsSectorPct >= 25 ? `+${peVsSectorPct.toFixed(0)}% vs sec` : 'above FV'})`
+      : isDeteriorating
+        ? `Earnings falling (${npYoy?.toFixed(0)}% YoY)`
+        : 'Rich P/E, low ROE';
+    maxWeightPct = 0;
+  } else if (valScore >= 67 && r.buyZone.trendState !== 'Falling Knife' && (atOrBelowBuy || (sectorMosPct !== null && sectorMosPct >= 14))) {
+    actionCall = 'BUY NOW';
+    actionReason = atOrBelowBuy ? 'Inside buy ceiling + clean BS' : `Strong MoS (+${sectorMosPct?.toFixed(0)}%)`;
+    maxWeightPct = conviction === 'DEEP VALUE' ? 10 : 8;
+  } else if (valScore >= 58 && r.buyZone.trendState !== 'Falling Knife') {
+    actionCall = 'ACCUMULATE';
+    actionReason =
+      pctToBuyCeiling !== null && pctToBuyCeiling > 3
+        ? `Quality · wait dip ≤${buyCeiling?.toFixed(0)}`
+        : 'Scale in 2–3 tranches';
+    maxWeightPct = 6;
+  } else {
+    actionCall = 'HOLD';
+    actionReason = r.buyZone.trendState === 'Falling Knife' ? 'Wait base before add' : 'Fairly valued';
+    maxWeightPct = 4;
+  }
+
+  const notes: string[] = [];
+  if (sectorMosPct !== null) notes.push(`MoS ${sectorMosPct >= 0 ? '+' : ''}${sectorMosPct.toFixed(0)}%`);
+  if (peVsSectorPct !== null) notes.push(`P/E ${peVsSectorPct >= 0 ? '+' : ''}${peVsSectorPct.toFixed(0)}% vs sec`);
+  if (roe !== null) notes.push(`ROE ${roe.toFixed(0)}%`);
+  if (earningsYieldPct !== null) notes.push(`E/P ${earningsYieldPct.toFixed(1)}%`);
+  const whyLine = notes.slice(0, 3).join(' · ') || 'Incomplete filing';
+
+  return {
+    grahamNumber,
+    grahamMosPct,
+    sectorFairValue,
+    sectorMosPct,
+    peVsSectorPct,
+    earningsYieldPct,
+    pegValue,
+    buyCeiling,
+    trimTrigger,
+    pctToBuyCeiling,
+    maxWeightPct,
+    valScore,
+    conviction,
+    actionCall,
+    actionReason,
+    isTrap,
+    whyLine,
+  };
+}
+
+function actionCallBadgeCls(call: ActionCall): string {
+  switch (call) {
+    case 'BUY NOW':
+      return 'bg-emerald-500 text-black border-emerald-500 dark:border-emerald-400';
+    case 'ACCUMULATE':
+      return 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/80 dark:text-emerald-300 dark:border-emerald-600/70';
+    case 'HOLD':
+      return 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-900 dark:text-slate-300 dark:border-slate-700';
+    case 'ROTATE OUT':
+      return 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/70';
+    case 'AVOID / EXIT':
+      return 'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/80 dark:text-rose-300 dark:border-rose-600/80';
+  }
+}
+
+function convictionBadgeCls(tier: ConvictionTier): string {
+  switch (tier) {
+    case 'DEEP VALUE':
+      return 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/60';
+    case 'COMPOUNDER':
+      return 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/60';
+    case 'BUY':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-400 dark:border-emerald-700/60';
+    case 'WATCH':
+      return 'bg-sky-50 text-sky-800 border-sky-300 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-700/60';
+    case 'TRAP / AVOID':
+      return 'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-700/70';
+    default:
+      return 'bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-900 dark:text-slate-400 dark:border-slate-700';
+  }
+}
+
+const VALUE_PLAYBOOK_INFO: Record<ValuePlaybook, { label: string; desc: string; tone: 'amber' | 'green' | 'risk' | 'neutral' }> = {
+  ALL: {
+    label: 'ALL STOCKS',
+    desc: 'All reported stocks ranked by Sector-Aware Value-Quality Score with explicit Buy Ceiling, Trim Trigger & Rotation Swap.',
+    tone: 'neutral',
+  },
+  BUY_NOW: {
+    label: 'BUY NOW',
+    desc: 'Actionable capital deployment: clean BS, Val Score ≥67, not a falling knife, and inside Buy Ceiling or MoS ≥14%.',
+    tone: 'green',
+  },
+  ROTATE_SWAPS: {
+    label: 'ROTATE OUT',
+    desc: 'Expensive vs sector/own history or deteriorating earnings — check Best Swap column or Rotation Desk to upgrade capital.',
+    tone: 'amber',
+  },
+  GRAHAM_VALUE: {
+    label: 'GRAHAM VALUE',
+    desc: 'Benjamin Graham defense: positive Graham MoS (>0%), P/E ≤18x, P/B ≤2.5x, clean balance sheet, zero traps.',
+    tone: 'amber',
+  },
+  BUFFETT_QUALITY: {
+    label: 'BUFFETT QUALITY',
+    desc: 'Wonderful business at fair price: ROE ≥14%, Core-Driven / Healthy BS, strong reserves & consistent earnings.',
+    tone: 'green',
+  },
+  LYNCH_GARP: {
+    label: 'LYNCH GARP',
+    desc: 'Growth at a Reasonable Price: P/E ≤22x, EPS or NP YoY >0%, PEG ≤1.5x, non-trap filings.',
+    tone: 'green',
+  },
+  DIVIDEND_MOAT: {
+    label: 'DIVIDEND MOAT',
+    desc: 'Income cushion: Est. Div ≥10% (or RE/Paid ≥15%), Healthy BS, P/E ≤22x, zero negative-reserve risk.',
+    tone: 'amber',
+  },
+  SECTOR_LEADERS: {
+    label: 'SECTOR LEADERS',
+    desc: 'Clean Top #1–#3 picks inside every NEPSE sector for balanced value portfolio diversification.',
+    tone: 'green',
+  },
+  RISK_TRAPS: {
+    label: 'RISK / TRAPS',
+    desc: 'Value traps, negative reserves, high debt stress, one-off gains, dilution, or data anomalies to avoid / exit.',
+    tone: 'risk',
+  },
+};
+
+function getSortValue(
+  r: QuarterlyReportRow,
+  key: SortKey,
+  vm?: ValueInvestorMetrics
+): string | number | null {
   switch (key) {
     case 'symbol':
       return r.symbol;
@@ -388,6 +793,24 @@ function getSortValue(r: QuarterlyReportRow, key: SortKey): string | number | nu
       return r.derivedRatios.reserveToCapitalRatio;
     case 'netDebtCr':
       return r.derivedRatios.netDebtCr;
+    case 'grahamMos':
+      return vm?.grahamMosPct ?? null;
+    case 'earningsYield':
+      return vm?.earningsYieldPct ?? null;
+    case 'pegValue':
+      return vm?.pegValue ?? null;
+    case 'valScore':
+      return vm?.valScore ?? 0;
+    case 'conviction': {
+      const c = vm?.conviction;
+      return c === 'DEEP VALUE' ? 6 : c === 'COMPOUNDER' ? 5 : c === 'BUY' ? 4 : c === 'WATCH' ? 3 : c === 'FAIR' ? 2 : 1;
+    }
+    case 'actionCall': {
+      const a = vm?.actionCall;
+      return a === 'BUY NOW' ? 5 : a === 'ACCUMULATE' ? 4 : a === 'HOLD' ? 3 : a === 'ROTATE OUT' ? 2 : 1;
+    }
+    case 'buyCeiling':
+      return vm?.pctToBuyCeiling ?? null;
     default:
       return r[key];
   }
@@ -464,7 +887,9 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
   const [snapMessage, setSnapMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const [lens, setLens] = useState<ColumnLens>('overview');
+  const [lens, setLens] = useState<ColumnLens>('value');
+  const [playbook, setPlaybook] = useState<ValuePlaybook>('ALL');
+  const [showMoreFilters, setShowMoreFilters] = useState<boolean>(false);
   const [fyFilter, setFyFilter] = useState<string>('ALL');
   const [quarterFilter, setQuarterFilter] = useState<(typeof QUARTER_OPTIONS)[number]>('ALL');
   const [sectorFilter, setSectorFilter] = useState<string>('ALL');
@@ -483,7 +908,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
   const [minNpYoy, setMinNpYoy] = useState<string>('');
   const [minRoe, setMinRoe] = useState<string>('');
 
-  const [sortKey, setSortKey] = useState<SortKey>('undervaluedScore');
+  const [sortKey, setSortKey] = useState<SortKey>('valScore');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [selectedSymbol, setSelectedSymbol] = useState<string | null>(null);
   const [rankTooltip, setRankTooltip] = useState<{
@@ -619,12 +1044,42 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
     } else {
       setSortKey(key);
-      setSortDir(key === 'pe' || key === 'pb' || key === 'symbol' || key === 'periodLabel' || key === 'verdict' ? 'asc' : 'desc');
+      setSortDir(
+        key === 'pe' || key === 'pb' || key === 'pegValue' || key === 'symbol' || key === 'periodLabel' || key === 'verdict'
+          ? 'asc'
+          : 'desc'
+      );
+    }
+  };
+
+  const applyPlaybook = (next: ValuePlaybook) => {
+    const resolved: ValuePlaybook = playbook === next && next !== 'ALL' ? 'ALL' : next;
+    setPlaybook(resolved);
+    setSignalFilter('ALL');
+    if (resolved === 'GRAHAM_VALUE') {
+      setSortKey('grahamMos');
+      setSortDir('desc');
+    } else if (resolved === 'LYNCH_GARP') {
+      setSortKey('pegValue');
+      setSortDir('asc');
+    } else if (resolved === 'DIVIDEND_MOAT') {
+      setSortKey('estDividendPct');
+      setSortDir('desc');
+    } else if (resolved === 'BUFFETT_QUALITY') {
+      setSortKey('roePct');
+      setSortDir('desc');
+    } else if (resolved === 'ROTATE_SWAPS') {
+      setSortKey('valScore');
+      setSortDir('asc');
+    } else {
+      setSortKey('valScore');
+      setSortDir('desc');
     }
   };
 
   const applySignalPreset = (id: SignalFilter) => {
     const next: SignalFilter = signalFilter === id && id !== 'ALL' ? 'ALL' : id;
+    setPlaybook('ALL');
     setSignalFilter(next);
     if (next === 'LOW_PE_HIGH_DIV' || next === 'LOW_PE_15' || next === 'LOW_PE_HIGH_RE' || next === 'LOW_PE_GROWTH') {
       setSortKey('pe');
@@ -636,12 +1091,13 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       setSortKey('estDividendPct');
       setSortDir('desc');
     } else if (next === 'SECTOR_TOP_3' || next === 'MY_HOLDINGS' || next === 'TTM_ONLY') {
-      setSortKey('undervaluedScore');
+      setSortKey('valScore');
       setSortDir('desc');
     }
   };
 
   const resetFilters = () => {
+    setPlaybook('ALL');
     setFyFilter('ALL');
     setQuarterFilter('ALL');
     setSectorFilter('ALL');
@@ -657,7 +1113,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     setMinMos('');
     setMinNpYoy('');
     setMinRoe('');
-    setSortKey('undervaluedScore');
+    setSortKey('valScore');
     setSortDir('desc');
   };
 
@@ -949,6 +1405,209 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     return map;
   }, [data?.rows]);
 
+  const valueMetricsMap = useMemo(() => {
+    const map = new Map<string, ValueInvestorMetrics>();
+    for (const r of data?.rows ?? []) {
+      map.set(r.symbol, computeValueInvestorMetrics(r));
+    }
+    return map;
+  }, [data?.rows]);
+
+  const playbookCounts = useMemo(() => {
+    const rows = data?.rows ?? [];
+    let buyNow = 0;
+    let rotateSwaps = 0;
+    let graham = 0;
+    let buffett = 0;
+    let lynch = 0;
+    let divMoat = 0;
+    let traps = 0;
+    let leaders = 0;
+    for (const r of rows) {
+      const vm = valueMetricsMap.get(r.symbol);
+      if (!vm) continue;
+      if (vm.actionCall === 'BUY NOW') buyNow += 1;
+      if (vm.actionCall === 'ROTATE OUT') rotateSwaps += 1;
+      if (vm.isTrap || r.coreQuality.flag === 'Data Anomaly') traps += 1;
+      if (sectorRankMap.get(r.symbol)?.isTop3) leaders += 1;
+      if (!vm.isTrap && r.pe !== null && r.pe > 0 && r.pe <= 18 && r.pb !== null && r.pb > 0 && r.pb <= 2.5 && vm.grahamMosPct !== null && vm.grahamMosPct > 0) graham += 1;
+      if (!vm.isTrap && r.roePct !== null && r.roePct >= 14 && r.balanceSheetRisk.flag === 'Healthy') buffett += 1;
+      if (!vm.isTrap && r.pe !== null && r.pe > 0 && r.pe <= 22 && vm.pegValue !== null && vm.pegValue > 0 && vm.pegValue <= 1.5 && ((r.epsYoyPct ?? 0) > 0 || (r.netProfitYoyPct ?? 0) > 0)) lynch += 1;
+      if (!vm.isTrap && r.balanceSheetRisk.flag === 'Healthy' && (r.pe === null || r.pe <= 22) && ((r.dividendCapacity.estDividendPct ?? 0) >= 10 || (r.dividendCapacity.retainedToCapPct ?? 0) >= 15)) divMoat += 1;
+    }
+    return {
+      ALL: rows.length,
+      BUY_NOW: buyNow,
+      ROTATE_SWAPS: rotateSwaps,
+      GRAHAM_VALUE: graham,
+      BUFFETT_QUALITY: buffett,
+      LYNCH_GARP: lynch,
+      DIVIDEND_MOAT: divMoat,
+      SECTOR_LEADERS: leaders,
+      RISK_TRAPS: traps,
+    };
+  }, [data?.rows, valueMetricsMap, sectorRankMap]);
+
+  // Diversified Top 5 Value Picks (max 2 per sector when viewing All Sectors)
+  const topValuePicks = useMemo(() => {
+    const rows = data?.rows ?? [];
+    const q = search.trim().toLowerCase();
+    const sorted = rows
+      .filter((r) => {
+        if (quarterFilter !== 'ALL' && r.quarter !== quarterFilter) return false;
+        if (sectorFilter !== 'ALL' && r.sector !== sectorFilter) return false;
+        if (capFilter !== 'ALL' && r.capCategory !== capFilter) return false;
+        if (q && !r.symbol.toLowerCase().includes(q) && !r.companyName.toLowerCase().includes(q) && !r.sector.toLowerCase().includes(q)) return false;
+        const vm = valueMetricsMap.get(r.symbol);
+        if (!vm || vm.isTrap) return false;
+        if (vm.actionCall === 'ROTATE OUT' || vm.actionCall === 'AVOID / EXIT') return false;
+        if (r.coreQuality.flag === 'Data Anomaly') return false;
+        if (r.ltp === null || r.ltp <= 0 || r.eps === null || r.eps <= 0 || r.bvps === null || r.bvps <= 0) return false;
+        return true;
+      })
+      .map((r) => ({ row: r, vm: valueMetricsMap.get(r.symbol)! }))
+      .sort((a, b) => {
+        const tierRank = (c: ActionCall) => (c === 'BUY NOW' ? 2 : c === 'ACCUMULATE' ? 1 : 0);
+        const diff = tierRank(b.vm.actionCall) - tierRank(a.vm.actionCall);
+        if (diff !== 0) return diff;
+        return b.vm.valScore - a.vm.valScore || (b.vm.sectorMosPct ?? -999) - (a.vm.sectorMosPct ?? -999);
+      });
+
+    if (sectorFilter !== 'ALL') return sorted.slice(0, 5);
+    const out: typeof sorted = [];
+    const secCount = new Map<string, number>();
+    for (const item of sorted) {
+      const c = secCount.get(item.row.sector) ?? 0;
+      if (c >= 2) continue;
+      secCount.set(item.row.sector, c + 1);
+      out.push(item);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }, [data?.rows, valueMetricsMap, quarterFilter, sectorFilter, capFilter, search]);
+
+  // Capital Rotation Engine: pairs weak/expensive/held stocks -> strongest clean peer upgrade
+  const { swapTargetMap, rotationPairs } = useMemo(() => {
+    const rows = data?.rows ?? [];
+    const bestBySector = new Map<string, Array<{ row: QuarterlyReportRow; vm: ValueInvestorMetrics }>>();
+    const allBuyCandidates: Array<{ row: QuarterlyReportRow; vm: ValueInvestorMetrics }> = [];
+
+    for (const r of rows) {
+      const vm = valueMetricsMap.get(r.symbol);
+      if (!vm || vm.isTrap || r.coreQuality.flag === 'Data Anomaly') continue;
+      if (vm.actionCall !== 'BUY NOW' && vm.actionCall !== 'ACCUMULATE') continue;
+      if (r.ltp === null || r.ltp <= 0 || r.eps === null || r.eps <= 0) continue;
+      const list = bestBySector.get(r.sector) ?? [];
+      list.push({ row: r, vm });
+      bestBySector.set(r.sector, list);
+      allBuyCandidates.push({ row: r, vm });
+    }
+    for (const list of bestBySector.values()) {
+      list.sort((a, b) => b.vm.valScore - a.vm.valScore || (b.vm.sectorMosPct ?? -999) - (a.vm.sectorMosPct ?? -999));
+    }
+    allBuyCandidates.sort((a, b) => b.vm.valScore - a.vm.valScore || (b.vm.sectorMosPct ?? -999) - (a.vm.sectorMosPct ?? -999));
+
+    const map = new Map<string, RotationSwapPair>();
+    const pairs: RotationSwapPair[] = [];
+
+    for (const fromRow of rows) {
+      const fromVm = valueMetricsMap.get(fromRow.symbol);
+      if (!fromVm) continue;
+      const isHeld = portfolioExposure.bySymbol.has(fromRow.symbol.toUpperCase());
+      const shouldSuggest =
+        fromVm.actionCall === 'ROTATE OUT' ||
+        fromVm.actionCall === 'AVOID / EXIT' ||
+        (isHeld && fromVm.valScore < 62);
+      if (!shouldSuggest) continue;
+
+      const secCands = (bestBySector.get(fromRow.sector) ?? []).filter(
+        (c) => c.row.symbol !== fromRow.symbol && c.vm.valScore >= fromVm.valScore + 12
+      );
+      const bestSame = secCands[0];
+      const bestAny = !bestSame
+        ? allBuyCandidates.find((c) => c.row.symbol !== fromRow.symbol && c.vm.valScore >= fromVm.valScore + 18)
+        : undefined;
+      const target = bestSame ?? bestAny;
+      if (!target) continue;
+
+      const scoreDelta = target.vm.valScore - fromVm.valScore;
+      const mosDelta =
+        target.vm.sectorMosPct !== null && fromVm.sectorMosPct !== null
+          ? target.vm.sectorMosPct - fromVm.sectorMosPct
+          : null;
+      const epDelta =
+        target.vm.earningsYieldPct !== null && fromVm.earningsYieldPct !== null
+          ? target.vm.earningsYieldPct - fromVm.earningsYieldPct
+          : null;
+      const roeDelta =
+        target.row.roePct !== null && fromRow.roePct !== null
+          ? target.row.roePct - fromRow.roePct
+          : null;
+      const peDelta =
+        target.row.pe !== null && fromRow.pe !== null && target.row.pe > 0 && fromRow.pe > 0
+          ? target.row.pe - fromRow.pe
+          : null;
+
+      const reasons: string[] = [];
+      if (peDelta !== null && peDelta <= -3) reasons.push(`P/E ${peDelta.toFixed(1)}x`);
+      if (roeDelta !== null && roeDelta >= 3) reasons.push(`ROE +${roeDelta.toFixed(1)}pp`);
+      if (epDelta !== null && epDelta >= 1.5) reasons.push(`E/P +${epDelta.toFixed(1)}%`);
+      if (mosDelta !== null && mosDelta >= 10) reasons.push(`MoS +${mosDelta.toFixed(0)}%`);
+      const why = reasons.slice(0, 2).join(' · ') || 'Higher score & clean BS';
+
+      const pair: RotationSwapPair = {
+        fromRow,
+        fromVm,
+        toRow: target.row,
+        toVm: target.vm,
+        isHeld,
+        sameSector: Boolean(bestSame),
+        scoreDelta,
+        mosDelta,
+        epDelta,
+        roeDelta,
+        peDelta,
+        why,
+      };
+      map.set(fromRow.symbol, pair);
+      pairs.push(pair);
+    }
+
+    // Prioritize: (1) Held stocks needing upgrade, (2) Same-sector ROTATE OUT, (3) biggest score upgrade
+    pairs.sort((a, b) => {
+      if (a.isHeld !== b.isHeld) return a.isHeld ? -1 : 1;
+      const aOut = a.fromVm.actionCall === 'ROTATE OUT' ? 1 : 0;
+      const bOut = b.fromVm.actionCall === 'ROTATE OUT' ? 1 : 0;
+      if (aOut !== bOut) return bOut - aOut;
+      if (a.sameSector !== b.sameSector) return a.sameSector ? -1 : 1;
+      return b.scoreDelta - a.scoreDelta;
+    });
+
+    const filteredPairs =
+      sectorFilter !== 'ALL' ? pairs.filter((p) => p.fromRow.sector === sectorFilter || p.toRow.sector === sectorFilter) : pairs;
+
+    const diversifiedPairs: RotationSwapPair[] = [];
+    const targetCount = new Map<string, number>();
+    for (const p of filteredPairs) {
+      const c = targetCount.get(p.toRow.symbol) ?? 0;
+      if (c >= 2) continue;
+      targetCount.set(p.toRow.symbol, c + 1);
+      diversifiedPairs.push(p);
+      if (diversifiedPairs.length >= 6) break;
+    }
+    if (diversifiedPairs.length < 6) {
+      const seen = new Set(diversifiedPairs.map((p) => `${p.fromRow.symbol}->${p.toRow.symbol}`));
+      for (const p of filteredPairs) {
+        const key = `${p.fromRow.symbol}->${p.toRow.symbol}`;
+        if (seen.has(key)) continue;
+        diversifiedPairs.push(p);
+        if (diversifiedPairs.length >= 6) break;
+      }
+    }
+
+    return { swapTargetMap: map, rotationPairs: diversifiedPairs };
+  }, [data?.rows, valueMetricsMap, portfolioExposure.bySymbol, sectorFilter]);
+
   const filteredRows = useMemo(() => {
     const rows = data?.rows ?? [];
     const q = search.trim().toLowerCase();
@@ -966,6 +1625,56 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       if (sectorFilter !== 'ALL' && r.sector !== sectorFilter) return false;
       if (verdictFilter !== 'ALL' && r.verdict !== verdictFilter) return false;
       if (capFilter !== 'ALL' && r.capCategory !== capFilter) return false;
+      const vm = valueMetricsMap.get(r.symbol);
+      if (playbook !== 'ALL' && vm) {
+        if (playbook === 'BUY_NOW' && vm.actionCall !== 'BUY NOW') return false;
+        if (playbook === 'ROTATE_SWAPS' && vm.actionCall !== 'ROTATE OUT') return false;
+        if (playbook === 'RISK_TRAPS' && !vm.isTrap && r.coreQuality.flag !== 'Data Anomaly') return false;
+        if (playbook === 'SECTOR_LEADERS' && !sectorRankMap.get(r.symbol)?.isTop3) return false;
+        if (
+          playbook === 'GRAHAM_VALUE' &&
+          (vm.isTrap ||
+            r.pe === null ||
+            r.pe <= 0 ||
+            r.pe > 18 ||
+            r.pb === null ||
+            r.pb <= 0 ||
+            r.pb > 2.5 ||
+            vm.grahamMosPct === null ||
+            vm.grahamMosPct <= 0)
+        ) {
+          return false;
+        }
+        if (
+          playbook === 'BUFFETT_QUALITY' &&
+          (vm.isTrap || r.roePct === null || r.roePct < 14 || r.balanceSheetRisk.flag !== 'Healthy')
+        ) {
+          return false;
+        }
+        if (
+          playbook === 'LYNCH_GARP' &&
+          (vm.isTrap ||
+            r.pe === null ||
+            r.pe <= 0 ||
+            r.pe > 22 ||
+            vm.pegValue === null ||
+            vm.pegValue <= 0 ||
+            vm.pegValue > 1.5 ||
+            ((r.epsYoyPct ?? 0) <= 0 && (r.netProfitYoyPct ?? 0) <= 0))
+        ) {
+          return false;
+        }
+        if (
+          playbook === 'DIVIDEND_MOAT' &&
+          (vm.isTrap ||
+            r.balanceSheetRisk.flag !== 'Healthy' ||
+            (r.pe !== null && r.pe > 22) ||
+            ((r.dividendCapacity.estDividendPct ?? 0) < 10 &&
+              (r.dividendCapacity.retainedToCapPct ?? 0) < 15))
+        ) {
+          return false;
+        }
+      }
       if (signalFilter === 'SECTOR_TOP_3' && !sectorRankMap.get(r.symbol)?.isTop3) return false;
       if (signalFilter === 'MY_HOLDINGS' && !portfolioExposure.bySymbol.has(r.symbol.toUpperCase())) return false;
       if (signalFilter === 'TTM_ONLY' && !isReliableTtm(r)) return false;
@@ -1090,8 +1799,8 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     });
 
     const sorted = [...list].sort((a, b) => {
-      const av = getSortValue(a, sortKey);
-      const bv = getSortValue(b, sortKey);
+      const av = getSortValue(a, sortKey, valueMetricsMap.get(a.symbol));
+      const bv = getSortValue(b, sortKey, valueMetricsMap.get(b.symbol));
       const aMissing = av === null || av === undefined || (typeof av === 'number' && !Number.isFinite(av));
       const bMissing = bv === null || bv === undefined || (typeof bv === 'number' && !Number.isFinite(bv));
       if (aMissing && bMissing) return 0;
@@ -1113,6 +1822,8 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     sectorFilter,
     verdictFilter,
     capFilter,
+    playbook,
+    valueMetricsMap,
     signalFilter,
     sectorRankMap,
     portfolioExposure,
@@ -1215,26 +1926,32 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     const tbl = tableElRef.current;
     if (!el) return;
     const sw = tbl ? tbl.scrollWidth : el.scrollWidth;
-    setTableScrollWidth(sw);
-    setCanScrollLeft(el.scrollLeft > 2);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < sw - 2);
+    const nextLeft = el.scrollLeft > 2;
+    const nextRight = el.scrollLeft + el.clientWidth < sw - 2;
+    setTableScrollWidth((prev) => (prev === sw ? prev : sw));
+    setCanScrollLeft((prev) => (prev === nextLeft ? prev : nextLeft));
+    setCanScrollRight((prev) => (prev === nextRight ? prev : nextRight));
   }, []);
 
   useEffect(() => {
     const el = tableScrollRef.current;
     const tbl = tableElRef.current;
     if (!el) return;
-    const raf = requestAnimationFrame(updateScrollState);
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateScrollState) : null;
+    let rafId = requestAnimationFrame(updateScrollState);
+    const scheduleUpdate = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(updateScrollState);
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleUpdate) : null;
     if (ro) {
       ro.observe(el);
       if (tbl) ro.observe(tbl);
     }
-    window.addEventListener('resize', updateScrollState);
+    window.addEventListener('resize', scheduleUpdate);
     return () => {
-      cancelAnimationFrame(raf);
+      cancelAnimationFrame(rafId);
       ro?.disconnect();
-      window.removeEventListener('resize', updateScrollState);
+      window.removeEventListener('resize', scheduleUpdate);
     };
   }, [updateScrollState, filteredRows.length, lens]);
 
@@ -1311,6 +2028,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
       '52W High', '52W Low', '52W Drawdown %', '120d Support', 'SMA20', 'SMA50', 'RSI14', 'Trend Guard',
       // Valuation & 6 Signals
       'P/E', 'P/E TTM', 'Industry Avg P/E', 'Industry Median P/E', 'Sector P/E %ile', 'P/B', 'Sector P/B %ile', 'PEG', 'Fair Value', 'Margin of Safety %',
+      'Graham Number', 'Graham MoS %', 'Sector-Adj FV', 'Sector-Adj MoS %', 'Earnings Yield (E/P) %', 'Value-Quality Score', 'Conviction Tier', 'Action Call', 'Buy Ceiling (Rs)', 'Rotate Trigger (Rs)', 'Max Weight %', 'Best Rotation Swap',
       'Core Quality Flag', 'OCF / NP Ratio', 'Dilution Status', 'Share Capital YoY %',
       'Inflection', '60d Price Return %', 'Reaction Gap %', 'Smart Broker Signal', 'Sup->LTP Cost',
       'Own Band Status', 'Own Median P/E',
@@ -1353,6 +2071,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           r.buyZone.high52w ?? '', r.buyZone.low52w ?? '', r.buyZone.drawdown52wPct ?? '', r.buyZone.support120d ?? '',
           r.buyZone.sma20 ?? '', r.buyZone.sma50 ?? '', r.buyZone.rsi14 ?? '', r.buyZone.trendState,
           r.pe ?? '', r.peTtm ?? '', r.sectorAvgPe ?? '', r.sectorMedianPe ?? '', r.sectorPePercentile ?? '', r.pb ?? '', r.sectorPbPercentile ?? '', r.peg ?? '', r.intrinsicValue ?? '', r.marginOfSafetyPct ?? '',
+          valueMetricsMap.get(r.symbol)?.grahamNumber?.toFixed(2) ?? '', valueMetricsMap.get(r.symbol)?.grahamMosPct?.toFixed(2) ?? '', valueMetricsMap.get(r.symbol)?.sectorFairValue?.toFixed(2) ?? '', valueMetricsMap.get(r.symbol)?.sectorMosPct?.toFixed(2) ?? '', valueMetricsMap.get(r.symbol)?.earningsYieldPct?.toFixed(2) ?? '', valueMetricsMap.get(r.symbol)?.valScore ?? '', valueMetricsMap.get(r.symbol)?.conviction ?? '', valueMetricsMap.get(r.symbol)?.actionCall ?? '', valueMetricsMap.get(r.symbol)?.buyCeiling?.toFixed(2) ?? '', valueMetricsMap.get(r.symbol)?.trimTrigger?.toFixed(2) ?? '', valueMetricsMap.get(r.symbol)?.maxWeightPct ?? '', swapTargetMap.get(r.symbol)?.toRow.symbol ?? '',
           r.coreQuality.flag, r.coreQuality.ocfToProfitRatio ?? '', r.dilution.status, r.dilution.shareCapitalYoyPct ?? '',
           r.inflection.label, r.reactionBroker.priceRet60dPct ?? '', r.reactionBroker.reactionGapPct ?? '', r.reactionBroker.smartBrokerLabel ?? '',
           r.reactionBroker.supportToLtpSmartAvgCost ?? r.reactionBroker.supportToLtpTop5AvgCost ?? '',
@@ -1385,6 +2104,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
   const summary = data?.summary;
   const validation = data?.validationSummary;
 
+  const isValueLens = lens === 'value';
   const showOverview = lens === 'overview' || lens === 'all';
   const showGrowth = lens === 'growth' || lens === 'all';
   const showPnl = lens === 'pnl' || lens === 'all';
@@ -1400,14 +2120,14 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
     const isActive = sortKey === key;
     return (
       <th
-        className={`py-2 px-2 font-medium whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'}`}
+        className={`py-1.5 px-2 font-bold uppercase tracking-wider text-[10px] whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'}`}
       >
         <button
           type="button"
           onClick={() => handleSort(key)}
-          className={`inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer ${
+          className={`inline-flex items-center gap-1 hover:text-amber-700 dark:hover:text-amber-400 cursor-pointer ${
             align === 'right' ? 'flex-row-reverse' : ''
-          } ${isActive ? 'text-blue-700 dark:text-blue-400 font-semibold' : ''}`}
+          } ${isActive ? 'text-amber-700 dark:text-amber-400 font-bold' : ''}`}
         >
           <span>{label}</span>
           {isActive ? (
@@ -1467,7 +2187,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
               type="button"
               disabled={backfilling}
               onClick={() => void handleBackfillHistory()}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border border-emerald-500/40 bg-emerald-950/30 hover:bg-emerald-950/60 disabled:opacity-50 text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300 cursor-pointer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-sm border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-950/60 disabled:opacity-50 text-[10px] font-bold uppercase text-emerald-800 dark:text-emerald-300 cursor-pointer"
               title="Pull multi-quarter historical filings (Q1–Q4 across prior FYs) directly from ShareSansar for YoY/QoQ growth"
             >
               <Database className={`w-3 h-3 ${backfilling ? 'animate-pulse' : ''}`} />
@@ -1494,7 +2214,7 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
         </div>
 
         {snapMessage && (
-          <div className="border border-emerald-500/40 rounded-sm px-2.5 py-1 bg-emerald-950/30 text-[10px] text-emerald-300">
+          <div className="border border-emerald-300 dark:border-emerald-500/40 rounded-sm px-2.5 py-1 bg-emerald-50 dark:bg-emerald-950/30 text-[10px] text-emerald-800 dark:text-emerald-300">
             {snapMessage}
           </div>
         )}
@@ -1502,14 +2222,14 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
         {/* Dense Bloomberg Decision KPI Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-1">
           {[
-            { label: 'BUY ZONE', val: String(summary?.sniperBuyZoneCount ?? 0), sub: `${summary?.inBuyZoneCount ?? 0} in zone`, cls: 'text-emerald-600 dark:text-emerald-400', box: 'border-emerald-500/35 bg-emerald-950/15' },
-            { label: 'NEAR ≤8%', val: String(summary?.nearBuyZoneCount ?? 0), sub: 'watchlist', cls: 'text-sky-600 dark:text-sky-400', box: 'border-sky-500/35 bg-sky-950/15' },
-            { label: 'DIV ≥10%', val: String(summary?.highDivCapacityCount ?? 0), sub: summary?.avgEstDividendPct !== null && summary?.avgEstDividendPct !== undefined ? `avg ${summary.avgEstDividendPct.toFixed(1)}%` : 'Paid-Up', cls: 'text-emerald-600 dark:text-emerald-400', box: 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
-            { label: 'RED FLAGS', val: String(summary?.avoidRiskCount ?? 0), sub: 'blocked', cls: 'text-rose-600 dark:text-rose-400', box: 'border-rose-500/35 bg-rose-950/15' },
-            { label: 'NEG. RES', val: String(summary?.negReserveCount ?? 0), sub: 'div block', cls: (summary?.negReserveCount ?? 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500', box: (summary?.negReserveCount ?? 0) > 0 ? 'border-rose-500/35 bg-rose-950/15' : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
-            { label: 'DEBT STR', val: String(summary?.debtStressCount ?? 0), sub: 'D/E >2.5x', cls: (summary?.debtStressCount ?? 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500', box: (summary?.debtStressCount ?? 0) > 0 ? 'border-rose-500/35 bg-rose-950/15' : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
-            { label: 'FALL KNIFE', val: String(summary?.fallingKnifeCount ?? 0), sub: 'wait base', cls: (summary?.fallingKnifeCount ?? 0) > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-500', box: (summary?.fallingKnifeCount ?? 0) > 0 ? 'border-rose-500/35 bg-rose-950/15' : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
-            { label: 'EVAL / TTM', val: `${summary?.totalEvaluated ?? 0}`, sub: `${summary?.epsTtmCoverageCount ?? 0}T · ${summary?.epsAnnualizedFallbackCount ?? 0}A`, cls: 'text-amber-600 dark:text-amber-400', box: 'border-amber-500/35 bg-amber-950/10' },
+            { label: 'BUY ZONE', val: String(summary?.sniperBuyZoneCount ?? 0), sub: `${summary?.inBuyZoneCount ?? 0} in zone`, cls: 'text-emerald-700 dark:text-emerald-400', box: 'border-emerald-300 dark:border-emerald-500/35 bg-emerald-50/70 dark:bg-emerald-950/15' },
+            { label: 'NEAR ≤8%', val: String(summary?.nearBuyZoneCount ?? 0), sub: 'watchlist', cls: 'text-sky-700 dark:text-sky-400', box: 'border-sky-300 dark:border-sky-500/35 bg-sky-50/70 dark:bg-sky-950/15' },
+            { label: 'DIV ≥10%', val: String(summary?.highDivCapacityCount ?? 0), sub: summary?.avgEstDividendPct !== null && summary?.avgEstDividendPct !== undefined ? `avg ${summary.avgEstDividendPct.toFixed(1)}%` : 'Paid-Up', cls: 'text-emerald-700 dark:text-emerald-400', box: 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
+            { label: 'RED FLAGS', val: String(summary?.avoidRiskCount ?? 0), sub: 'blocked', cls: 'text-rose-700 dark:text-rose-400', box: 'border-rose-300 dark:border-rose-500/35 bg-rose-50/70 dark:bg-rose-950/15' },
+            { label: 'NEG. RES', val: String(summary?.negReserveCount ?? 0), sub: 'div block', cls: (summary?.negReserveCount ?? 0) > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-slate-500', box: (summary?.negReserveCount ?? 0) > 0 ? 'border-rose-300 dark:border-rose-500/35 bg-rose-50/70 dark:bg-rose-950/15' : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
+            { label: 'DEBT STR', val: String(summary?.debtStressCount ?? 0), sub: 'D/E >2.5x', cls: (summary?.debtStressCount ?? 0) > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-slate-500', box: (summary?.debtStressCount ?? 0) > 0 ? 'border-rose-300 dark:border-rose-500/35 bg-rose-50/70 dark:bg-rose-950/15' : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
+            { label: 'FALL KNIFE', val: String(summary?.fallingKnifeCount ?? 0), sub: 'wait base', cls: (summary?.fallingKnifeCount ?? 0) > 0 ? 'text-rose-700 dark:text-rose-400' : 'text-slate-500', box: (summary?.fallingKnifeCount ?? 0) > 0 ? 'border-rose-300 dark:border-rose-500/35 bg-rose-50/70 dark:bg-rose-950/15' : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408]' },
+            { label: 'EVAL / TTM', val: `${summary?.totalEvaluated ?? 0}`, sub: `${summary?.epsTtmCoverageCount ?? 0}T · ${summary?.epsAnnualizedFallbackCount ?? 0}A`, cls: 'text-amber-700 dark:text-amber-400', box: 'border-amber-300 dark:border-amber-500/35 bg-amber-50/70 dark:bg-amber-950/10' },
           ].map((k) => (
             <div
               key={k.label}
@@ -1601,24 +2321,25 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
 
         {/* Column Lens Switcher + Dynamic Cap Caption */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1 p-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 w-fit">
+          <div className="flex flex-wrap items-center gap-0.5 p-0.5 rounded-sm border border-slate-200 dark:border-[#1f293b] bg-slate-50 dark:bg-[#020408] w-fit">
             {(
               [
-                { id: 'overview', label: 'Overview & Signals' },
-                { id: 'growth', label: 'QoQ & YoY Growth' },
-                { id: 'pnl', label: 'P&L & Cash Flow' },
-                { id: 'balance', label: 'Balance Sheet' },
-                { id: 'all', label: 'All Columns' },
+                { id: 'value', label: 'VALUE INVESTOR' },
+                { id: 'overview', label: 'SIGNALS' },
+                { id: 'growth', label: 'QOQ / YOY' },
+                { id: 'pnl', label: 'P&L / CF' },
+                { id: 'balance', label: 'BALANCE SHEET' },
+                { id: 'all', label: 'ALL COLS' },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setLens(tab.id)}
-                className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2 py-0.5 rounded-sm text-[10px] font-bold tracking-wider transition-colors whitespace-nowrap cursor-pointer ${
                   lens === tab.id
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                    ? 'bg-amber-500 text-black'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-[#101827] hover:text-amber-700 dark:hover:text-amber-400'
                 }`}
               >
                 {tab.label}
@@ -1627,134 +2348,316 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
           </div>
 
           {summary?.capThresholds && (
-            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-              Low Cap ≤ Rs {summary.capThresholds.lowMaxCr.toFixed(0)} Cr · Mid Rs {summary.capThresholds.lowMaxCr.toFixed(0)}–{summary.capThresholds.midMaxCr.toFixed(0)} Cr · High &gt; Rs {summary.capThresholds.midMaxCr.toFixed(0)} Cr
+            <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+              CAP: LOW ≤{summary.capThresholds.lowMaxCr.toFixed(0)}Cr · MID {summary.capThresholds.lowMaxCr.toFixed(0)}–{summary.capThresholds.midMaxCr.toFixed(0)}Cr · HIGH &gt;{summary.capThresholds.midMaxCr.toFixed(0)}Cr
             </div>
           )}
         </div>
 
-        {/* Clear 3-Group Decision Filter Bar (Green = Buy/Safe · Blue = Setup · RED = Risk/Avoid) */}
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Group 1: Buy & Watch (Green/Blue) */}
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-md border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20">
-              <span className="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                Action
+        {/* Crisp Value Investor Playbook Bar + Collapsible Legacy Filters */}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1 p-0.5 rounded-sm border border-slate-200 dark:border-[#1f293b] bg-slate-50 dark:bg-[#020408]">
+              <span className="px-1.5 text-[9px] font-bold uppercase tracking-wider text-amber-500">
+                PLAYBOOK
               </span>
               {(
                 [
-                  { id: 'SNIPER_BUY', label: `Ready to Buy (${summary?.sniperBuyZoneCount ?? 0})` },
-                  { id: 'SECTOR_TOP_3', label: 'Sector Top 3' },
-                  { id: 'MY_HOLDINGS', label: `My Holdings (${portfolioExposure.uniqueSymbols})` },
-                  { id: 'TTM_ONLY', label: `4Q TTM Only (${summary?.epsTtmCoverageCount ?? 0})` },
-                  { id: 'IN_BUY_ZONE', label: `In Buy Zone (${summary?.inBuyZoneCount ?? 0})` },
-                  { id: 'NEAR_ZONE', label: `Near ≤8% (${(summary?.inBuyZoneCount ?? 0) + (summary?.nearBuyZoneCount ?? 0)})` },
-                  { id: 'HIGH_DIV', label: `Est. Div ≥10% (${summary?.highDivCapacityCount ?? 0})` },
-                  { id: 'LOW_PE_HIGH_DIV', label: 'Low P/E + High Div' },
-                  { id: 'LOW_PE_15', label: 'Lowest P/E ≤15x' },
-                  { id: 'HIGH_RE_PAID', label: 'RE/Paid ≥15%' },
-                  { id: 'LOW_PE_HIGH_RE', label: 'Low P/E + RE≥10%' },
-                  { id: 'HIGH_DIV_LOW_PB', label: 'High Div + P/B≤2.5' },
-                  { id: 'LOW_PE_GROWTH', label: 'Low P/E + NP↑' },
-                  { id: 'SNIPER_WATCH', label: `Watchlist (${sniperItems.length})` },
+                  'ALL',
+                  'BUY_NOW',
+                  'ROTATE_SWAPS',
+                  'GRAHAM_VALUE',
+                  'BUFFETT_QUALITY',
+                  'LYNCH_GARP',
+                  'DIVIDEND_MOAT',
+                  'SECTOR_LEADERS',
+                  'RISK_TRAPS',
                 ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  title={SIGNAL_FILTER_HELP[tab.id].text}
-                  onClick={() => applySignalPreset(tab.id)}
-                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    signalFilter === tab.id
-                      ? 'bg-emerald-700 text-white'
-                      : 'text-emerald-900/85 dark:text-emerald-200 hover:bg-white dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+              ).map((id) => {
+                const info = VALUE_PLAYBOOK_INFO[id];
+                const active = playbook === id && signalFilter === 'ALL';
+                const count = playbookCounts[id];
+                const activeCls =
+                  info.tone === 'risk'
+                    ? 'bg-rose-600 text-white'
+                    : info.tone === 'green'
+                      ? 'bg-emerald-500 text-black'
+                      : 'bg-amber-500 text-black';
+                const idleCls =
+                  info.tone === 'risk'
+                    ? 'text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-[#101827] hover:text-amber-700 dark:hover:text-amber-300';
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    title={info.desc}
+                    onClick={() => applyPlaybook(id)}
+                    className={`px-2 py-0.5 rounded-sm text-[10px] font-bold tracking-wide transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                      active ? activeCls : idleCls
+                    }`}
+                  >
+                    {info.label} <span className="opacity-75">({count})</span>
+                  </button>
+                );
+              })}
             </div>
 
-            {/* Group 2: Danger / Risk Filters (RED!) */}
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-md border border-red-200 dark:border-red-900/70 bg-red-50/50 dark:bg-red-950/25">
-              <span className="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-red-700 dark:text-red-400">
-                Risk
-              </span>
-              {(
-                [
-                  { id: 'RISK_ONLY', label: `Avoid / Red Flags (${summary?.avoidRiskCount ?? 0})` },
-                  { id: 'DEBT_RESERVE_RISK', label: `Neg. Reserve / Debt (${(summary?.negReserveCount ?? 0) + (summary?.debtStressCount ?? 0)})` },
-                  { id: 'FALLING_KNIFE', label: `Falling Knives (${summary?.fallingKnifeCount ?? 0})` },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  title={SIGNAL_FILTER_HELP[tab.id].text}
-                  onClick={() => setSignalFilter(signalFilter === tab.id ? 'ALL' : tab.id)}
-                  className={`px-2.5 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                    signalFilter === tab.id
-                      ? 'bg-red-700 text-white'
-                      : 'text-red-800 dark:text-red-300 hover:bg-white dark:hover:bg-slate-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowMoreFilters((v) => !v)}
+              className={`px-2 py-1 rounded-sm border text-[10px] font-bold uppercase tracking-wider cursor-pointer transition-colors ${
+                showMoreFilters || signalFilter !== 'ALL'
+                  ? 'border-amber-400 dark:border-amber-500/70 bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-400'
+                  : 'border-slate-200 dark:border-[#1f293b] bg-slate-50 dark:bg-[#020408] text-slate-600 dark:text-slate-300 hover:border-amber-500/60 hover:text-amber-700 dark:hover:text-amber-300'
+              }`}
+            >
+              {showMoreFilters ? 'HIDE FILTERS ▴' : signalFilter !== 'ALL' ? `MORE FILTERS (${signalFilter}) ▾` : 'MORE FILTERS ▾'}
+            </button>
           </div>
 
-          {/* Group 3: Clean Safety & Why Strong (Slate / Blue) */}
-          <div className="flex flex-wrap items-center gap-1 p-1 rounded-md border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 w-fit">
-            <span className="px-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Filter
-            </span>
-            {(
-              [
-                { id: 'ALL', label: 'All Stocks' },
-                { id: 'AVOID_TRAPS', label: 'Safe Only (Hide Risks)' },
-                { id: 'EARLY_MULTI', label: `Strong ≥2 (${summary?.multiArchetypeCount ?? 0})` },
-                { id: 'ARCH_RESERVE', label: `Rich Reserves (${summary?.archetypeCounts?.reserve_compounder ?? 0})` },
-                { id: 'ARCH_QUALITY', label: `Low-Band Quality (${summary?.archetypeCounts?.quality_low_band ?? 0})` },
-                { id: 'ARCH_CASH', label: `Cash Fortress (${summary?.archetypeCounts?.cash_flow_fortress ?? 0})` },
-                { id: 'ARCH_OP_LEV', label: `Op. Leverage (${summary?.archetypeCounts?.operating_leverage ?? 0})` },
-                { id: 'ARCH_DIVERGENCE', label: `Under-Reacted (${summary?.archetypeCounts?.deep_value_divergence ?? 0})` },
-                { id: 'CORE_ONLY', label: 'Core-Driven' },
-                { id: 'TURNAROUND', label: 'Turnaround' },
-                { id: 'BELOW_OWN_BAND', label: 'Below Own Band' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                title={SIGNAL_FILTER_HELP[tab.id].text}
-                onClick={() => setSignalFilter(signalFilter === tab.id && tab.id !== 'ALL' ? 'ALL' : tab.id)}
-                className={`px-2 py-1 rounded text-[11px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  signalFilter === tab.id
-                    ? tab.id === 'AVOID_TRAPS'
-                      ? 'bg-emerald-700 text-white'
-                      : 'bg-blue-700 text-white'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-
-          {/* 1-Line Plain-Language Explainer for Active Filter */}
+          {/* 1-Line Thesis Explainer */}
           <div
-            className={`px-2.5 py-1.5 rounded border text-[11px] ${
-              SIGNAL_FILTER_HELP[signalFilter].tone === 'risk'
-                ? 'border-red-200 dark:border-red-900/70 bg-red-50/60 dark:bg-red-950/30 text-red-800 dark:text-red-300 font-medium'
-                : SIGNAL_FILTER_HELP[signalFilter].tone === 'buy'
-                  ? 'border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-300'
-                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 text-slate-600 dark:text-slate-300'
+            className={`px-2 py-1 rounded-sm border text-[10px] ${
+              signalFilter !== 'ALL'
+                ? SIGNAL_FILTER_HELP[signalFilter].tone === 'risk'
+                  ? 'border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/25 text-rose-800 dark:text-rose-300'
+                  : SIGNAL_FILTER_HELP[signalFilter].tone === 'buy'
+                    ? 'border-emerald-300 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408] text-slate-600 dark:text-slate-400'
+                : VALUE_PLAYBOOK_INFO[playbook].tone === 'risk'
+                  ? 'border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/25 text-rose-800 dark:text-rose-300'
+                  : VALUE_PLAYBOOK_INFO[playbook].tone === 'amber'
+                    ? 'border-amber-300 dark:border-amber-500/35 bg-amber-50 dark:bg-amber-950/15 text-amber-800 dark:text-amber-300'
+                    : VALUE_PLAYBOOK_INFO[playbook].tone === 'green'
+                      ? 'border-emerald-300 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-[#1f293b] bg-slate-50/70 dark:bg-[#020408] text-slate-600 dark:text-slate-400'
             }`}
           >
-            {SIGNAL_FILTER_HELP[signalFilter].text}
+            {signalFilter !== 'ALL' ? SIGNAL_FILTER_HELP[signalFilter].text : VALUE_PLAYBOOK_INFO[playbook].desc}
           </div>
+
+          {/* Collapsible Legacy Power-Screener Filters */}
+          {showMoreFilters && (
+            <div className="space-y-1.5 border border-slate-200 dark:border-[#1f293b] rounded-sm p-2 bg-slate-50/60 dark:bg-[#020408]">
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="px-1 text-[9px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  ACTION
+                </span>
+                {(
+                  [
+                    { id: 'SNIPER_BUY', label: `Ready Buy (${summary?.sniperBuyZoneCount ?? 0})` },
+                    { id: 'SECTOR_TOP_3', label: 'Sector Top 3' },
+                    { id: 'MY_HOLDINGS', label: `My Holdings (${portfolioExposure.uniqueSymbols})` },
+                    { id: 'TTM_ONLY', label: `4Q TTM (${summary?.epsTtmCoverageCount ?? 0})` },
+                    { id: 'IN_BUY_ZONE', label: `In Buy Zone (${summary?.inBuyZoneCount ?? 0})` },
+                    { id: 'NEAR_ZONE', label: `Near ≤8% (${(summary?.inBuyZoneCount ?? 0) + (summary?.nearBuyZoneCount ?? 0)})` },
+                    { id: 'HIGH_DIV', label: `Div ≥10% (${summary?.highDivCapacityCount ?? 0})` },
+                    { id: 'LOW_PE_HIGH_DIV', label: 'Low P/E + Div' },
+                    { id: 'LOW_PE_15', label: 'P/E ≤15x' },
+                    { id: 'HIGH_RE_PAID', label: 'RE/Paid ≥15%' },
+                    { id: 'LOW_PE_HIGH_RE', label: 'Low P/E + RE≥10%' },
+                    { id: 'HIGH_DIV_LOW_PB', label: 'Div + P/B≤2.5' },
+                    { id: 'LOW_PE_GROWTH', label: 'Low P/E + NP↑' },
+                    { id: 'SNIPER_WATCH', label: `Watchlist (${sniperItems.length})` },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    title={SIGNAL_FILTER_HELP[tab.id].text}
+                    onClick={() => applySignalPreset(tab.id)}
+                    className={`px-1.5 py-0.5 rounded-sm text-[9.5px] font-bold border whitespace-nowrap cursor-pointer ${
+                      signalFilter === tab.id
+                        ? 'bg-emerald-500 text-black border-emerald-500 dark:border-emerald-400'
+                        : 'border-slate-300 dark:border-[#1f293b] text-slate-700 dark:text-slate-300 hover:border-emerald-500/60 hover:text-emerald-700 dark:hover:text-emerald-300'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <span className="px-1 text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                  ARCHETYPE
+                </span>
+                {(
+                  [
+                    { id: 'AVOID_TRAPS', label: 'Safe Only' },
+                    { id: 'EARLY_MULTI', label: `Strong ≥2 (${summary?.multiArchetypeCount ?? 0})` },
+                    { id: 'ARCH_RESERVE', label: `Rich Reserves (${summary?.archetypeCounts?.reserve_compounder ?? 0})` },
+                    { id: 'ARCH_QUALITY', label: `Low-Band Qual (${summary?.archetypeCounts?.quality_low_band ?? 0})` },
+                    { id: 'ARCH_CASH', label: `Cash Fortress (${summary?.archetypeCounts?.cash_flow_fortress ?? 0})` },
+                    { id: 'ARCH_OP_LEV', label: `Op Leverage (${summary?.archetypeCounts?.operating_leverage ?? 0})` },
+                    { id: 'ARCH_DIVERGENCE', label: `Under-Reacted (${summary?.archetypeCounts?.deep_value_divergence ?? 0})` },
+                    { id: 'CORE_ONLY', label: 'Core-Driven' },
+                    { id: 'TURNAROUND', label: 'Turnaround' },
+                    { id: 'BELOW_OWN_BAND', label: 'Below Own Band' },
+                    { id: 'RISK_ONLY', label: `Red Flags (${summary?.avoidRiskCount ?? 0})` },
+                    { id: 'DEBT_RESERVE_RISK', label: `Debt/Neg.Res (${(summary?.negReserveCount ?? 0) + (summary?.debtStressCount ?? 0)})` },
+                    { id: 'FALLING_KNIFE', label: `Falling Knives (${summary?.fallingKnifeCount ?? 0})` },
+                  ] as const
+                ).map((tab) => {
+                  const isRisk = tab.id === 'RISK_ONLY' || tab.id === 'DEBT_RESERVE_RISK' || tab.id === 'FALLING_KNIFE';
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      title={SIGNAL_FILTER_HELP[tab.id].text}
+                      onClick={() => applySignalPreset(tab.id)}
+                      className={`px-1.5 py-0.5 rounded-sm text-[9.5px] font-bold border whitespace-nowrap cursor-pointer ${
+                        signalFilter === tab.id
+                          ? isRisk
+                            ? 'bg-rose-600 text-white border-rose-500'
+                            : 'bg-amber-500 text-black border-amber-500 dark:border-amber-400'
+                          : isRisk
+                            ? 'border-rose-300 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 hover:border-rose-500'
+                            : 'border-slate-300 dark:border-[#1f293b] text-slate-700 dark:text-slate-300 hover:border-amber-500/60 hover:text-amber-700 dark:hover:text-amber-300'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
+
+        {/* TOP VALUE PICKS Shortlist Strip (Diversified: max 2 per sector) */}
+        {topValuePicks.length > 0 && (
+          <div className="border border-amber-300 dark:border-amber-500/35 rounded-sm bg-amber-50/50 dark:bg-black/50 p-2 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded-sm bg-amber-500 text-black text-[9px] font-bold tracking-wider uppercase">
+                  TOP BUY PICKS
+                </span>
+                <span className="text-[10px] text-slate-600 dark:text-slate-400">
+                  Diversified (max 2/sector) clean shortlist · {sectorFilter !== 'ALL' ? sectorFilter : 'All Sectors'}
+                </span>
+              </div>
+              <span className="text-[9.5px] text-slate-500 uppercase tabular-nums">
+                Sector-Adj FV = blend(DCF/FV, Own P/E, Sector P/E, Graham)
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-1.5">
+              {topValuePicks.map(({ row, vm }, idx) => {
+                const isSel = selected?.symbol === row.symbol;
+                return (
+                  <button
+                    key={row.symbol}
+                    type="button"
+                    onClick={() => setSelectedSymbol(row.symbol)}
+                    className={`text-left border rounded-sm px-2 py-1.5 cursor-pointer transition-colors min-w-0 font-mono tabular-nums ${
+                      isSel
+                        ? 'border-amber-500 bg-amber-50 ring-1 ring-amber-400/50 dark:border-amber-400 dark:bg-amber-950/30'
+                        : 'border-slate-200 bg-white hover:border-amber-500 dark:border-[#1f293b] dark:bg-[#06090f] dark:hover:border-amber-500/60'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className="text-[9px] text-amber-600 dark:text-amber-500 font-bold">#{idx + 1}</span>
+                        <span className="text-[11px] font-bold text-slate-900 dark:text-slate-100 truncate">{row.symbol}</span>
+                      </div>
+                      <span className={`px-1 py-0 text-[8px] font-bold border rounded-sm shrink-0 ${actionCallBadgeCls(vm.actionCall)}`}>
+                        {vm.actionCall}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1 text-[9.5px] mt-0.5 text-slate-500 dark:text-slate-400">
+                      <span className="truncate">{row.sector}</span>
+                      <span className="text-slate-800 dark:text-slate-200 font-semibold shrink-0">Rs {fmtOpt(row.ltp, '', 0)}</span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1 mt-1 pt-1 border-t border-slate-200 dark:border-[#1f293b] text-[9px]">
+                      <div>
+                        <div className="text-slate-500">BUY ≤</div>
+                        <div className={`font-bold ${vm.pctToBuyCeiling !== null && vm.pctToBuyCeiling <= 3 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'}`}>
+                          {vm.buyCeiling !== null ? vm.buyCeiling.toFixed(0) : '—'}
+                        </div>
+                      </div>
+                      <div className="text-center">
+                        <div className="text-slate-500">FV (MoS)</div>
+                        <div className={`font-bold ${vm.sectorMosPct !== null && vm.sectorMosPct >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+                          {vm.sectorFairValue !== null ? vm.sectorFairValue.toFixed(0) : '—'}
+                          {vm.sectorMosPct !== null ? ` (${vm.sectorMosPct >= 0 ? '+' : ''}${vm.sectorMosPct.toFixed(0)}%)` : ''}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-slate-500">SC · WT</div>
+                        <div className="text-amber-700 dark:text-amber-400 font-bold">{vm.valScore} · {vm.maxWeightPct}%</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-1 text-[8.5px] mt-0.5 text-slate-500 dark:text-slate-400">
+                      <span>P/E {row.pe !== null ? row.pe.toFixed(1) : '—'}x</span>
+                      <span>ROE {fmtOpt(row.roePct, '%', 1)}</span>
+                      <span>E/P {vm.earningsYieldPct !== null ? `${vm.earningsYieldPct.toFixed(1)}%` : '—'}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* CAPITAL ROTATION DESK (Sell/Swap weak or held -> stronger clean peer) */}
+        {rotationPairs.length > 0 && (
+          <div className="border border-sky-300 dark:border-sky-500/35 rounded-sm bg-sky-50/50 dark:bg-[#040810] p-2 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="px-1.5 py-0.5 rounded-sm bg-sky-500 text-black text-[9px] font-bold tracking-wider uppercase">
+                  CAPITAL ROTATION DESK
+                </span>
+                <span className="text-[10px] text-slate-600 dark:text-slate-400">
+                  {rotationPairs.some((p) => p.isHeld)
+                    ? 'Prioritizing your held positions that have a stronger peer upgrade'
+                    : 'Best weak/expensive → clean strong peer swaps (+ΔScore / ROE / MoS)'}
+                </span>
+              </div>
+              <span className="text-[9px] text-slate-500 uppercase">Click either symbol to inspect</span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-1.5">
+              {rotationPairs.map((pair) => (
+                <div
+                  key={`${pair.fromRow.symbol}-${pair.toRow.symbol}`}
+                  className="border border-slate-200 bg-white dark:border-[#1f293b] dark:bg-[#06090f] rounded-sm px-2 py-1.5 font-mono tabular-nums flex flex-col gap-1"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[10px]">
+                    <div className="flex items-center gap-1 min-w-0">
+                      {pair.isHeld && (
+                        <span className="px-1 py-0 rounded-sm bg-amber-500 text-black text-[8px] font-bold shrink-0">HELD</span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSymbol(pair.fromRow.symbol)}
+                        className="font-bold text-rose-700 dark:text-rose-300 hover:underline cursor-pointer truncate"
+                      >
+                        {pair.fromRow.symbol}
+                      </button>
+                      <span className="text-slate-500 text-[9px]">({pair.fromVm.valScore})</span>
+                      <span className="text-sky-600 dark:text-sky-400 font-bold">→</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSymbol(pair.toRow.symbol)}
+                        className="font-bold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer truncate"
+                      >
+                        {pair.toRow.symbol}
+                      </button>
+                      <span className="text-emerald-700 dark:text-emerald-400 text-[9px]">({pair.toVm.valScore})</span>
+                    </div>
+                    <span className="px-1 py-0 rounded-sm bg-emerald-50 border border-emerald-300 text-emerald-800 dark:bg-emerald-500/20 dark:border-emerald-500/50 dark:text-emerald-300 text-[8.5px] font-bold shrink-0">
+                      +{pair.scoreDelta} SC
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[9px] text-slate-500 dark:text-slate-400">
+                    <span className="truncate">
+                      {pair.sameSector ? pair.fromRow.sector : `${pair.fromRow.sector} → ${pair.toRow.sector}`}
+                    </span>
+                    <span className="text-amber-700 dark:text-amber-300 shrink-0">{pair.why}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Category & FY Dropdown Filters */}
         <div className="flex flex-wrap items-center gap-2">
@@ -2018,12 +2921,12 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
               <table ref={tableElRef} className="w-full min-w-max text-xs text-left border-collapse">
                 <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-950 shadow-[inset_0_-1px_0_rgb(226,232,240)] dark:shadow-[inset_0_-1px_0_rgb(30,41,59)] text-[11px] text-slate-600 dark:text-slate-400">
                   <tr>
-                    <th className="sticky left-0 z-30 bg-slate-50 dark:bg-slate-950 py-2 px-2 font-medium whitespace-nowrap text-left border-r border-slate-200 dark:border-slate-800">
+                    <th className="sticky left-0 z-30 bg-slate-50 dark:bg-[#020408] py-1.5 px-2 font-bold uppercase tracking-wider text-[10px] whitespace-nowrap text-left border-r border-slate-200 dark:border-[#1f293b]">
                       <button
                         type="button"
                         onClick={() => handleSort('symbol')}
-                        className={`inline-flex items-center gap-1 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer ${
-                          sortKey === 'symbol' ? 'text-blue-700 dark:text-blue-400 font-semibold' : ''
+                        className={`inline-flex items-center gap-1 hover:text-amber-700 dark:hover:text-amber-400 cursor-pointer ${
+                          sortKey === 'symbol' ? 'text-amber-700 dark:text-amber-400 font-bold' : ''
                         }`}
                       >
                         <span>Stock</span>
@@ -2034,106 +2937,128 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                         )}
                       </button>
                     </th>
-                    {renderSortHeader('decision', 'Decision', 'left')}
-                    {renderSortHeader('ltp', 'LTP', 'right')}
-                    {renderSortHeader('eps', 'EPS (TTM / 12M)', 'right')}
-                    {renderSortHeader('pe', 'P/E (vs Ind.)', 'right')}
-                    {renderSortHeader('bvps', 'BVPS (YoY)', 'right')}
-                    {renderSortHeader('pb', 'P/B', 'right')}
-                    {renderSortHeader('estDividendPct', 'Est. Div %', 'right')}
-                    {renderSortHeader('impliedYieldPct', 'Eff. Yield %', 'right')}
-                    {renderSortHeader('retainedEarningsCr', 'Retained', 'right')}
-                    {renderSortHeader('netProfitCr', 'Net Profit', 'right')}
-                    {renderSortHeader('retainedToCapPct', 'RE / Paid %', 'right')}
-                    {renderSortHeader('paidUpCapitalCr', 'Paid-Up Cap', 'right')}
-                    {renderSortHeader('reservesCr', 'Reserves', 'right')}
-                    {renderSortHeader('roePct', 'ROE', 'right')}
-                    {renderSortHeader('bsRiskFlag', 'Reserve / Debt', 'left')}
-
-                    {showOverview && (
+                    {isValueLens ? (
                       <>
-                        {renderSortHeader('distanceToZonePct', 'Buy Zone', 'right')}
-                        {renderSortHeader('drawdown52wPct', '52W DD / Trend', 'right')}
-                        {renderSortHeader('verdict', 'Verdict', 'left')}
-                        {renderSortHeader('undervaluedScore', 'Score', 'right')}
-                        {renderSortHeader('marginOfSafetyPct', 'MoS', 'right')}
-                        {renderSortHeader('primaryArchetype', 'Early Setup', 'left')}
-                        {renderSortHeader('earlySignalScore', 'Setup Sc.', 'right')}
-                        {renderSortHeader('coreFlag', 'Quality / Trap', 'left')}
-                        {renderSortHeader('inflection', 'Inflection', 'left')}
-                        {renderSortHeader('reactionGapPct', '60d Gap', 'right')}
-                      </>
-                    )}
-                    {renderSortHeader('marketCapCr', 'Market Cap', 'right')}
-                    {renderSortHeader('periodLabel', 'Period', 'left')}
-
-                    {showGrowth && (
-                      <>
-                        {renderSortHeader('growthMomentum', 'Momentum', 'left')}
-                        {renderSortHeader('revQoq', 'Rev QoQ', 'right')}
-                        {renderSortHeader('revYoy', 'Rev YoY', 'right')}
-                        {renderSortHeader('opQoq', 'Op.P QoQ', 'right')}
-                        {renderSortHeader('opYoy', 'Op.P YoY', 'right')}
-                        {renderSortHeader('npQoq', 'NP QoQ', 'right')}
+                        {renderSortHeader('actionCall', 'Action · Max Wt', 'left')}
+                        {renderSortHeader('ltp', 'LTP', 'right')}
+                        {renderSortHeader('buyCeiling', 'Buy ≤ / Trim ≥', 'right')}
+                        {renderSortHeader('grahamMos', 'Fair Val (MoS%)', 'right')}
+                        {renderSortHeader('pe', 'P/E (vs Sec · E/P)', 'right')}
+                        {renderSortHeader('pb', 'P/B', 'right')}
+                        {renderSortHeader('roePct', 'ROE', 'right')}
+                        {renderSortHeader('eps', 'EPS (TTM)', 'right')}
                         {renderSortHeader('npYoy', 'NP YoY', 'right')}
-                        {renderSortHeader('epsQoq', 'EPS QoQ', 'right')}
-                        {renderSortHeader('epsYoy', 'EPS YoY', 'right')}
-                        {renderSortHeader('resQoq', 'Res QoQ', 'right')}
-                        {renderSortHeader('resYoy', 'Res YoY', 'right')}
-                        {renderSortHeader('retQoq', 'RE QoQ', 'right')}
-                        {renderSortHeader('retYoy', 'RE YoY', 'right')}
-                        {renderSortHeader('bvpsQoq', 'BVPS QoQ', 'right')}
-                        {renderSortHeader('bvpsYoy', 'BVPS YoY', 'right')}
-                        {renderSortHeader('roeQoqDelta', 'ROE Δ', 'right')}
-                        {renderSortHeader('nplQoqDelta', 'NPL Δ', 'right')}
+                        {renderSortHeader('estDividendPct', 'Div %', 'right')}
+                        {renderSortHeader('debtToEquity', 'D/E · NPL', 'right')}
+                        <th className="py-1.5 px-2 font-bold uppercase tracking-wider text-[10px] whitespace-nowrap text-left">
+                          Best Swap
+                        </th>
+                        {renderSortHeader('valScore', 'Val Sc', 'right')}
                       </>
-                    )}
-
-                    {showPnl && (
+                    ) : (
                       <>
-                        {renderSortHeader('revenueCr', 'Op. Rev (YoY/QoQ)', 'right')}
-                        {renderSortHeader('operatingProfitCr', 'Op. Prof (YoY/QoQ)', 'right')}
-                        {renderSortHeader('ebitCr', 'EBIT', 'right')}
-                        {renderSortHeader('ebitdaCr', 'EBITDA', 'right')}
-                        {renderSortHeader('depreciationCr', 'Depr.', 'right')}
-                        {renderSortHeader('interestExpenseCr', 'Interest Exp', 'right')}
-                        {renderSortHeader('interestCoverage', 'Int. Cov', 'right')}
-                        {renderSortHeader('priceToEbitda', 'P/EBITDA', 'right')}
-                        {renderSortHeader('operatingMarginPct', 'Op. Margin', 'right')}
-                        {renderSortHeader('netMarginPct', 'Net Margin', 'right')}
-                        {renderSortHeader('roaPct', 'ROA', 'right')}
-                        {renderSortHeader('roicPct', 'ROIC', 'right')}
-                        {renderSortHeader('ocfCr', 'OCF', 'right')}
-                        {renderSortHeader('capexCr', 'CapEx', 'right')}
-                        {renderSortHeader('fcfCr', 'FCF', 'right')}
-                        {renderSortHeader('fcfYieldPct', 'FCF Yield', 'right')}
-                        {renderSortHeader('ownerEarningsCr', 'Owner Earn', 'right')}
-                        {renderSortHeader('dividendYieldPct', 'Div Yield', 'right')}
-                        {renderSortHeader('payoutRatioPct', 'Payout %', 'right')}
-                        {renderSortHeader('netPremiumCr', 'Net Prem', 'right')}
-                        {renderSortHeader('claimRatioPct', 'Claim %', 'right')}
-                      </>
-                    )}
+                        {renderSortHeader('decision', 'Decision', 'left')}
+                        {renderSortHeader('ltp', 'LTP', 'right')}
+                        {renderSortHeader('eps', 'EPS (TTM / 12M)', 'right')}
+                        {renderSortHeader('pe', 'P/E (vs Ind.)', 'right')}
+                        {renderSortHeader('bvps', 'BVPS (YoY)', 'right')}
+                        {renderSortHeader('pb', 'P/B', 'right')}
+                        {renderSortHeader('estDividendPct', 'Est. Div %', 'right')}
+                        {renderSortHeader('impliedYieldPct', 'Eff. Yield %', 'right')}
+                        {renderSortHeader('retainedEarningsCr', 'Retained', 'right')}
+                        {renderSortHeader('netProfitCr', 'Net Profit', 'right')}
+                        {renderSortHeader('retainedToCapPct', 'RE / Paid %', 'right')}
+                        {renderSortHeader('paidUpCapitalCr', 'Paid-Up Cap', 'right')}
+                        {renderSortHeader('reservesCr', 'Reserves', 'right')}
+                        {renderSortHeader('roePct', 'ROE', 'right')}
+                        {renderSortHeader('bsRiskFlag', 'Reserve / Debt', 'left')}
 
-                    {showBalance && (
-                      <>
-                        {renderSortHeader('netWorthCr', 'Net Worth', 'right')}
-                        {renderSortHeader('totalAssetsCr', 'Total Assets', 'right')}
-                        {renderSortHeader('totalLiabilitiesCr', 'Total Liab.', 'right')}
-                        {renderSortHeader('reserveToCapitalRatio', 'Res/Cap', 'right')}
-                        {renderSortHeader('totalDebtCr', 'Total Debt', 'right')}
-                        {renderSortHeader('cashCr', 'Cash', 'right')}
-                        {renderSortHeader('netDebtCr', 'Net Debt', 'right')}
-                        {renderSortHeader('currentAssetsCr', 'Curr. Assets', 'right')}
-                        {renderSortHeader('currentLiabilitiesCr', 'Curr. Liab.', 'right')}
-                        {renderSortHeader('currentRatio', 'Curr. Ratio', 'right')}
-                        {renderSortHeader('debtToEquity', 'D/E', 'right')}
-                        {renderSortHeader('depositsCr', 'Deposits', 'right')}
-                        {renderSortHeader('loansCr', 'Loans', 'right')}
-                        {renderSortHeader('cdRatioPct', 'CD %', 'right')}
-                        {renderSortHeader('nplPct', 'NPL %', 'right')}
-                        {renderSortHeader('carPct', 'CAR %', 'right')}
-                        {renderSortHeader('solvencyRatio', 'Solvency', 'right')}
+                        {showOverview && (
+                          <>
+                            {renderSortHeader('distanceToZonePct', 'Buy Zone', 'right')}
+                            {renderSortHeader('drawdown52wPct', '52W DD / Trend', 'right')}
+                            {renderSortHeader('verdict', 'Verdict', 'left')}
+                            {renderSortHeader('undervaluedScore', 'Score', 'right')}
+                            {renderSortHeader('marginOfSafetyPct', 'MoS', 'right')}
+                            {renderSortHeader('primaryArchetype', 'Early Setup', 'left')}
+                            {renderSortHeader('earlySignalScore', 'Setup Sc.', 'right')}
+                            {renderSortHeader('coreFlag', 'Quality / Trap', 'left')}
+                            {renderSortHeader('inflection', 'Inflection', 'left')}
+                            {renderSortHeader('reactionGapPct', '60d Gap', 'right')}
+                          </>
+                        )}
+                        {renderSortHeader('marketCapCr', 'Market Cap', 'right')}
+                        {renderSortHeader('periodLabel', 'Period', 'left')}
+
+                        {showGrowth && (
+                          <>
+                            {renderSortHeader('growthMomentum', 'Momentum', 'left')}
+                            {renderSortHeader('revQoq', 'Rev QoQ', 'right')}
+                            {renderSortHeader('revYoy', 'Rev YoY', 'right')}
+                            {renderSortHeader('opQoq', 'Op.P QoQ', 'right')}
+                            {renderSortHeader('opYoy', 'Op.P YoY', 'right')}
+                            {renderSortHeader('npQoq', 'NP QoQ', 'right')}
+                            {renderSortHeader('npYoy', 'NP YoY', 'right')}
+                            {renderSortHeader('epsQoq', 'EPS QoQ', 'right')}
+                            {renderSortHeader('epsYoy', 'EPS YoY', 'right')}
+                            {renderSortHeader('resQoq', 'Res QoQ', 'right')}
+                            {renderSortHeader('resYoy', 'Res YoY', 'right')}
+                            {renderSortHeader('retQoq', 'RE QoQ', 'right')}
+                            {renderSortHeader('retYoy', 'RE YoY', 'right')}
+                            {renderSortHeader('bvpsQoq', 'BVPS QoQ', 'right')}
+                            {renderSortHeader('bvpsYoy', 'BVPS YoY', 'right')}
+                            {renderSortHeader('roeQoqDelta', 'ROE Δ', 'right')}
+                            {renderSortHeader('nplQoqDelta', 'NPL Δ', 'right')}
+                          </>
+                        )}
+
+                        {showPnl && (
+                          <>
+                            {renderSortHeader('revenueCr', 'Op. Rev (YoY/QoQ)', 'right')}
+                            {renderSortHeader('operatingProfitCr', 'Op. Prof (YoY/QoQ)', 'right')}
+                            {renderSortHeader('ebitCr', 'EBIT', 'right')}
+                            {renderSortHeader('ebitdaCr', 'EBITDA', 'right')}
+                            {renderSortHeader('depreciationCr', 'Depr.', 'right')}
+                            {renderSortHeader('interestExpenseCr', 'Interest Exp', 'right')}
+                            {renderSortHeader('interestCoverage', 'Int. Cov', 'right')}
+                            {renderSortHeader('priceToEbitda', 'P/EBITDA', 'right')}
+                            {renderSortHeader('operatingMarginPct', 'Op. Margin', 'right')}
+                            {renderSortHeader('netMarginPct', 'Net Margin', 'right')}
+                            {renderSortHeader('roaPct', 'ROA', 'right')}
+                            {renderSortHeader('roicPct', 'ROIC', 'right')}
+                            {renderSortHeader('ocfCr', 'OCF', 'right')}
+                            {renderSortHeader('capexCr', 'CapEx', 'right')}
+                            {renderSortHeader('fcfCr', 'FCF', 'right')}
+                            {renderSortHeader('fcfYieldPct', 'FCF Yield', 'right')}
+                            {renderSortHeader('ownerEarningsCr', 'Owner Earn', 'right')}
+                            {renderSortHeader('dividendYieldPct', 'Div Yield', 'right')}
+                            {renderSortHeader('payoutRatioPct', 'Payout %', 'right')}
+                            {renderSortHeader('netPremiumCr', 'Net Prem', 'right')}
+                            {renderSortHeader('claimRatioPct', 'Claim %', 'right')}
+                          </>
+                        )}
+
+                        {showBalance && (
+                          <>
+                            {renderSortHeader('netWorthCr', 'Net Worth', 'right')}
+                            {renderSortHeader('totalAssetsCr', 'Total Assets', 'right')}
+                            {renderSortHeader('totalLiabilitiesCr', 'Total Liab.', 'right')}
+                            {renderSortHeader('reserveToCapitalRatio', 'Res/Cap', 'right')}
+                            {renderSortHeader('totalDebtCr', 'Total Debt', 'right')}
+                            {renderSortHeader('cashCr', 'Cash', 'right')}
+                            {renderSortHeader('netDebtCr', 'Net Debt', 'right')}
+                            {renderSortHeader('currentAssetsCr', 'Curr. Assets', 'right')}
+                            {renderSortHeader('currentLiabilitiesCr', 'Curr. Liab.', 'right')}
+                            {renderSortHeader('currentRatio', 'Curr. Ratio', 'right')}
+                            {renderSortHeader('debtToEquity', 'D/E', 'right')}
+                            {renderSortHeader('depositsCr', 'Deposits', 'right')}
+                            {renderSortHeader('loansCr', 'Loans', 'right')}
+                            {renderSortHeader('cdRatioPct', 'CD %', 'right')}
+                            {renderSortHeader('nplPct', 'NPL %', 'right')}
+                            {renderSortHeader('carPct', 'CAR %', 'right')}
+                            {renderSortHeader('solvencyRatio', 'Solvency', 'right')}
+                          </>
+                        )}
                       </>
                     )}
                   </tr>
@@ -2178,6 +3103,47 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                     );
                     const fmtShortCr = (v: number) =>
                       Math.abs(v) >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v.toFixed(0)}`;
+                    if (isValueLens) {
+                      const epAvg = sectorAverages.pe && sectorAverages.pe > 0 ? 100 / sectorAverages.pe : null;
+                      return (
+                        <tr className="bg-amber-50/90 dark:bg-amber-950/25 text-[10px] font-mono tabular-nums text-slate-800 dark:text-slate-200 shadow-[inset_0_-1px_0_rgb(252,211,77)] dark:shadow-[inset_0_-1px_0_rgb(120,53,15)]">
+                          <th className="sticky left-0 z-30 bg-amber-50 dark:bg-[#120d03] py-1.5 px-2 text-left font-bold text-amber-800 dark:text-amber-400 border-r border-amber-200 dark:border-[#1f293b] whitespace-nowrap align-top">
+                            <div>{avgLabel} ({sectorAverages.count})</div>
+                            <div className="text-[8.5px] font-normal text-amber-700/80 dark:text-amber-300/70">benchmark</div>
+                          </th>
+                          <td className="py-1.5 px-2 text-left text-[9.5px] text-amber-800/80 dark:text-amber-300/80 whitespace-nowrap align-top">
+                            BUY ≤8–10% wt
+                          </td>
+                          {renderStatCell(fmtOpt(sectorAverages.ltp, '', 1), sectorAverages.ranges.ltp, (v) => v.toFixed(0))}
+                          <td className="py-1.5 px-2 text-right text-[9.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap align-top">
+                            entry / exit
+                          </td>
+                          <td className="py-1.5 px-2 text-right text-[9.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap align-top">
+                            sec-adj FV
+                          </td>
+                          {renderStatCell(
+                            fmtOpt(sectorAverages.pe, 'x', 1),
+                            sectorAverages.ranges.pe,
+                            (v) => `${v.toFixed(0)}`,
+                            true,
+                            epAvg !== null ? `(${epAvg.toFixed(1)}%)` : undefined
+                          )}
+                          {renderStatCell(fmtOpt(sectorAverages.pb, 'x', 2), sectorAverages.ranges.pb, (v) => v.toFixed(1))}
+                          {renderStatCell(fmtOpt(sectorAverages.roe, '%', 1), sectorAverages.ranges.roe, (v) => `${v.toFixed(0)}%`)}
+                          {renderStatCell(fmtOpt(sectorAverages.eps, '', 2), sectorAverages.ranges.eps, (v) => v.toFixed(1))}
+                          <td className="py-1.5 px-2 text-right text-[9.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap align-top">
+                            YoY%
+                          </td>
+                          {renderStatCell(fmtOpt(sectorAverages.estDiv, '%', 1), sectorAverages.ranges.estDiv, (v) => `${v.toFixed(0)}%`)}
+                          <td className="py-1.5 px-2 text-right text-[9.5px] text-slate-500 dark:text-slate-400 whitespace-nowrap align-top">
+                            ≤1.2x/≤3%
+                          </td>
+                          <td colSpan={2} className="py-1.5 px-2 text-right text-[9.5px] text-amber-700/80 dark:text-amber-300/75 whitespace-nowrap align-top">
+                            click swap → peer
+                          </td>
+                        </tr>
+                      );
+                    }
                     return (
                       <tr className="bg-blue-50/95 dark:bg-blue-950/85 text-[11px] font-mono tabular-nums text-slate-800 dark:text-slate-100 shadow-[inset_0_-1px_0_rgb(191,219,254)] dark:shadow-[inset_0_-1px_0_rgb(30,58,138)]">
                         <th className="sticky left-0 z-30 bg-blue-50 dark:bg-blue-950 py-1.5 px-2 text-left font-sans font-semibold text-blue-800 dark:text-blue-300 border-r border-slate-200 dark:border-slate-800 whitespace-nowrap align-top">
@@ -2344,6 +3310,171 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                             </div>
                           </div>
                         </td>
+                      {isValueLens ? (() => {
+                        const vm = valueMetricsMap.get(row.symbol) ?? computeValueInvestorMetrics(row);
+                        const swap = swapTargetMap.get(row.symbol);
+                        return (
+                          <>
+                            <td className="py-1.5 px-2 whitespace-nowrap">
+                              <div className="flex items-center gap-1">
+                                <span
+                                  title={`${vm.conviction} · ${vm.actionReason} · ${vm.whyLine}`}
+                                  className={`inline-block px-1.5 py-0.5 rounded-sm border text-[9px] font-bold tracking-wider ${actionCallBadgeCls(vm.actionCall)}`}
+                                >
+                                  {vm.actionCall}
+                                </span>
+                                {vm.maxWeightPct > 0 && (
+                                  <span className="text-[8.5px] font-mono text-slate-500 dark:text-slate-400">
+                                    ≤{vm.maxWeightPct}%
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[8.5px] text-slate-500 dark:text-slate-400 truncate max-w-[130px] mt-0.5">
+                                {vm.actionReason}
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                              <div className="font-semibold">
+                                {fmtOpt(row.ltp, '', 1)}
+                                {row.isLiveLtp && <span className="ml-1 text-[8px] font-bold text-emerald-700 dark:text-emerald-400">L</span>}
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums">
+                              <div className={`font-semibold text-[10px] ${
+                                vm.pctToBuyCeiling !== null && vm.pctToBuyCeiling <= 3 ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'
+                              }`}>
+                                ≤{vm.buyCeiling !== null ? vm.buyCeiling.toFixed(0) : '—'}
+                              </div>
+                              <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                                ≥{vm.trimTrigger !== null ? vm.trimTrigger.toFixed(0) : '—'}
+                              </div>
+                            </td>
+                            <td
+                              className="py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums"
+                              title={`Sector-Adjusted FV: ${vm.sectorFairValue ? `Rs ${vm.sectorFairValue.toFixed(0)}` : '—'} · Graham FV: ${vm.grahamNumber ? `Rs ${vm.grahamNumber.toFixed(0)}` : '—'}`}
+                            >
+                              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                                {vm.sectorFairValue !== null ? `Rs ${vm.sectorFairValue.toFixed(0)}` : '—'}
+                              </div>
+                              <div className={`text-[9.5px] font-bold ${
+                                vm.sectorMosPct === null
+                                  ? 'text-slate-500'
+                                  : vm.sectorMosPct >= 14
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : vm.sectorMosPct >= 0
+                                      ? 'text-amber-700 dark:text-amber-400'
+                                      : 'text-rose-700 dark:text-rose-400'
+                              }`}>
+                                {vm.sectorMosPct !== null ? `${vm.sectorMosPct >= 0 ? '+' : ''}${vm.sectorMosPct.toFixed(1)}%` : 'N/A'}
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums">
+                              <div className={`font-semibold ${
+                                vm.peVsSectorPct !== null && vm.peVsSectorPct <= -10
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : vm.peVsSectorPct !== null && vm.peVsSectorPct >= 25
+                                    ? 'text-rose-700 dark:text-rose-400'
+                                    : 'text-slate-800 dark:text-slate-200'
+                              }`}>
+                                {fmtOpt(row.pe, 'x', 1)}
+                                {vm.peVsSectorPct !== null && (
+                                  <span className="ml-1 text-[8.5px] opacity-80">
+                                    ({vm.peVsSectorPct >= 0 ? '+' : ''}{vm.peVsSectorPct.toFixed(0)}%)
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`text-[9.5px] ${
+                                vm.earningsYieldPct !== null && vm.earningsYieldPct >= 8
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : vm.earningsYieldPct !== null && vm.earningsYieldPct >= 6
+                                    ? 'text-amber-700 dark:text-amber-400'
+                                    : 'text-slate-500 dark:text-slate-400'
+                              }`}>
+                                {vm.earningsYieldPct !== null ? `E/P ${vm.earningsYieldPct.toFixed(1)}%` : '—'}
+                              </div>
+                            </td>
+                            <td className={`py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums font-semibold ${
+                              row.pb !== null && row.pb > 0 && row.pb <= 1.5
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : row.pb !== null && row.pb > 3.5
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : 'text-slate-800 dark:text-slate-200'
+                            }`}>
+                              {fmtOpt(row.pb, 'x', 2)}
+                            </td>
+                            <td className={`py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums font-semibold ${
+                              row.roePct !== null && row.roePct >= 15
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : row.roePct !== null && row.roePct < 6
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : 'text-slate-800 dark:text-slate-200'
+                            }`}>
+                              {fmtOpt(row.roePct, '%', 1)}
+                            </td>
+                            <td className="py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums">
+                              <div className="font-semibold text-slate-800 dark:text-slate-200">{fmtOpt(row.eps, '', 2)}</div>
+                              <div className={`text-[9px] font-bold ${reliableTtm ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+                                {row.epsSource === 'unavailable' ? 'N/A' : reliableTtm ? 'TTM' : row.epsSourceLabel}
+                              </div>
+                            </td>
+                            <td className={`py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums font-semibold ${pctTone(row.netProfitYoyPct)}`}>
+                              {fmtSignedPct(row.netProfitYoyPct, 1)}
+                            </td>
+                            <td className="py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums">
+                              <div className={divStatusTone(row.dividendCapacity.status)}>
+                                {fmtOpt(row.dividendCapacity.estDividendPct, '%', 1)}
+                              </div>
+                              <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                                RE {fmtOpt(row.dividendCapacity.retainedToCapPct, '%', 0)}
+                              </div>
+                            </td>
+                            <td className="py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums text-[10px]">
+                              {row.nplPct !== null ? (
+                                <span className={row.nplPct <= 2.5 ? 'text-emerald-700 dark:text-emerald-400' : row.nplPct >= 5 ? 'text-rose-700 dark:text-rose-400 font-bold' : 'text-amber-700 dark:text-amber-400'}>
+                                  NPL {row.nplPct.toFixed(2)}%
+                                </span>
+                              ) : row.debtToEquity !== null ? (
+                                <span className={row.debtToEquity <= 0.8 ? 'text-emerald-700 dark:text-emerald-400' : row.debtToEquity > 2.5 ? 'text-rose-700 dark:text-rose-400 font-bold' : 'text-amber-700 dark:text-amber-400'}>
+                                  D/E {row.debtToEquity.toFixed(2)}x
+                                </span>
+                              ) : (
+                                <span className="text-slate-400 dark:text-slate-500">—</span>
+                              )}
+                            </td>
+                            <td className="py-1.5 px-2 whitespace-nowrap text-[9.5px] font-mono">
+                              {swap ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedSymbol(swap.toRow.symbol);
+                                  }}
+                                  title={`Rotate ${row.symbol} → ${swap.toRow.symbol} (+${swap.scoreDelta} score · ${swap.why})`}
+                                  className="px-1.5 py-0.5 rounded-sm border border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-500 hover:text-black dark:border-sky-500/50 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-500 dark:hover:text-black cursor-pointer font-bold"
+                                >
+                                  → {swap.toRow.symbol} <span className="text-emerald-700 dark:text-emerald-300">+{swap.scoreDelta}</span>
+                                </button>
+                              ) : (
+                                <span className="text-slate-400 dark:text-slate-600">—</span>
+                              )}
+                            </td>
+                            <td className="py-1.5 px-2 whitespace-nowrap text-right font-mono tabular-nums">
+                              <span className={`inline-block min-w-[30px] text-center px-1 py-0.5 rounded-sm font-bold text-[11px] border ${
+                                vm.valScore >= 72
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/50'
+                                  : vm.valScore >= 60
+                                    ? 'bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/50'
+                                    : vm.valScore >= 45
+                                      ? 'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                                      : 'bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-700/60'
+                              }`}>
+                                {vm.valScore}
+                              </span>
+                            </td>
+                          </>
+                        );
+                      })() : (
+                      <>
                       <td className="py-2 px-2 whitespace-nowrap">
                         <span className={`inline-block px-1.5 py-0.5 rounded border text-[10px] font-bold tracking-wide ${decisionBadgeCls(row.decision)}`}>
                           {row.decision}
@@ -2841,6 +3972,8 @@ export const QuarterlyReportsView: React.FC<QuarterlyReportsViewProps> = ({
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtOpt(row.carPct, '%', 1)}</td>
                           <td className="py-2 px-2 whitespace-nowrap text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">{fmtOpt(row.solvencyRatio, 'x', 2)}</td>
                         </>
+                      )}
+                      </>
                       )}
                     </tr>
                   );

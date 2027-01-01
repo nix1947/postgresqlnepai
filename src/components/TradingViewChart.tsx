@@ -1866,23 +1866,32 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
       triggerOverlaySync();
     });
 
+    let resizeRaf = 0;
+    let lastW = 0;
+    let lastH = 0;
     const ro = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
+      const rect = entries[entries.length - 1]?.contentRect;
       if (!rect) return;
       const nextW = Math.floor(rect.width);
       const nextH = isFullscreen
         ? Math.max(460, Math.floor(chartWrapRef.current?.clientHeight || rect.height))
         : defaultInlineH;
-      if (nextW > 0) {
+      if (nextW <= 0 || (nextW === lastW && nextH === lastH)) return;
+      cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        lastW = nextW;
+        lastH = nextH;
         chart.applyOptions({ width: nextW, height: nextH });
         triggerOverlaySync();
-      }
+      });
     });
     ro.observe(chartWrapRef.current || el);
 
-    requestAnimationFrame(triggerOverlaySync);
+    const initRaf = requestAnimationFrame(triggerOverlaySync);
 
     return () => {
+      cancelAnimationFrame(resizeRaf);
+      cancelAnimationFrame(initRaf);
       ro.disconnect();
       chart.remove();
       chartRef.current = null;

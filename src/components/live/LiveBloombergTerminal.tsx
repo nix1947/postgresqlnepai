@@ -99,6 +99,28 @@ interface RegulatoryDocLite {
   symbols?: string[];
 }
 
+interface CompanyNewsLite {
+  id: string;
+  date?: string;
+  sourcePortal?: string;
+  category?: string;
+  title: string;
+  sentimentBias?: 'bullish' | 'bearish' | 'neutral' | 'positive' | 'negative' | string;
+  importanceScore?: number;
+  summary?: string | null;
+  url?: string | null;
+}
+
+interface CompanyRegNoticeLite {
+  id: string;
+  agency?: string;
+  date?: string;
+  title: string;
+  impact?: string | null;
+  summary?: string | null;
+  url?: string | null;
+}
+
 function shortSectorName(sector: string): string {
   const s = (sector || '').trim();
   const map: Record<string, string> = {
@@ -414,6 +436,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
 
   // Left pane state (merged Classic Desk scanner + Movers)
   const [moverTab, setMoverTab] = useState<MoverTab>('alpha');
+  const [sectorSort, setSectorSort] = useState<'turnover' | 'rs' | 'change'>('turnover');
   const [breakoutHorizon, setBreakoutHorizon] = useState<BreakoutHorizon>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [mfSignals, setMfSignals] = useState<Record<string, StockMutualFundSignal>>({});
@@ -434,10 +457,16 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
   chartModeRef.current = chartMode;
   const selectedRowRef = useRef<HTMLTableRowElement | null>(null);
 
-  // Intel feed state (catalysts + regulatory)
+  // Intel feed state (catalysts + regulatory + active company news)
   const [catalysts, setCatalysts] = useState<CatalystCalendarResponse | null>(null);
   const [regDocs, setRegDocs] = useState<RegulatoryDocLite[]>([]);
   const [intelLoading, setIntelLoading] = useState(false);
+  const [intelScope, setIntelScope] = useState<'all' | 'symbol'>('all');
+  const [companyNews, setCompanyNews] = useState<CompanyNewsLite[]>([]);
+  const [companyRegNotices, setCompanyRegNotices] = useState<CompanyRegNoticeLite[]>([]);
+  const [companyNewsLoading, setCompanyNewsLoading] = useState(false);
+  const [companyNewsSyncing, setCompanyNewsSyncing] = useState(false);
+  const [companyNewsMsg, setCompanyNewsMsg] = useState<string | null>(null);
 
   // Right pane — L2 depth
   const [depth, setDepth] = useState<OrderBookDepthSnapshot | null>(null);
@@ -660,10 +689,97 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     };
   }, []);
 
+  // Fetch company-specific news & notices for the active ticker
+  const loadCompanyNews = useCallback(async (sym: string) => {
+    const cleanSym = sym.trim().toUpperCase();
+    if (!cleanSym) return;
+    setCompanyNewsLoading(true);
+    try {
+      const res = await fetch(`/api/trade-desk/company-risk-news/${encodeURIComponent(cleanSym)}?windowDays=30`);
+      if (res.ok) {
+        const body = (await res.json()) as {
+          recentNews?: CompanyNewsLite[];
+          regulatoryNotices?: CompanyRegNoticeLite[];
+        };
+        setCompanyNews(Array.isArray(body.recentNews) ? body.recentNews : []);
+        setCompanyRegNotices(Array.isArray(body.regulatoryNotices) ? body.regulatoryNotices : []);
+      } else {
+        setCompanyNews([]);
+        setCompanyRegNotices([]);
+      }
+    } catch {
+      setCompanyNews([]);
+      setCompanyRegNotices([]);
+    } finally {
+      setCompanyNewsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    setCompanyNewsMsg(null);
+    if (!selectedSymbol) {
+      setCompanyNews([]);
+      setCompanyRegNotices([]);
+      return;
+    }
+    void loadCompanyNews(selectedSymbol);
+  }, [selectedSymbol, loadCompanyNews]);
+
+  const handleSyncCompanyNews = useCallback(async (sym: string) => {
+    const cleanSym = sym.trim().toUpperCase();
+    if (!cleanSym || companyNewsSyncing) return;
+    setCompanyNewsSyncing(true);
+    setCompanyNewsMsg(null);
+    try {
+      const res = await fetch('/api/knowledge-archive/scrape-company-news', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: cleanSym,
+          fetchArticles: true,
+          maxArticlesToFetch: 6,
+          distillWithAi: false,
+          includeNepseAlpha: true,
+          force: true,
+        }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => null)) as { error?: string } | null;
+        setCompanyNewsMsg(err?.error || `Sync failed (${res.status})`);
+      } else {
+        await loadCompanyNews(cleanSym);
+        setCompanyNewsMsg(`Synced ${cleanSym} news`);
+      }
+    } catch {
+      setCompanyNewsMsg('Network error syncing news');
+    } finally {
+      setCompanyNewsSyncing(false);
+    }
+  }, [companyNewsSyncing, loadCompanyNews]);
+
   // Build sorted sectors for strip & heat matrix
+  const nepseDayPct = snapshot.summary.nepseIndex?.perChange ?? 0;
   const allSectors = useMemo(() => {
     return [...snapshot.sectorRotations].sort((a, b) => b.turnover - a.turnover);
   }, [snapshot.sectorRotations]);
+
+  const heatSectors = useMemo(() => {
+    const arr = [...snapshot.sectorRotations];
+    if (sectorSort === 'rs') {
+      arr.sort((a, b) => {
+        const rsA = (a.indexChangePct ?? a.avgChangePct) - nepseDayPct;
+        const rsB = (b.indexChangePct ?? b.avgChangePct) - nepseDayPct;
+        return rsB - rsA;
+      });
+    } else if (sectorSort === 'change') {
+      arr.sort(
+        (a, b) => (b.indexChangePct ?? b.avgChangePct) - (a.indexChangePct ?? a.avgChangePct)
+      );
+    } else {
+      arr.sort((a, b) => b.turnover - a.turnover);
+    }
+    return arr;
+  }, [snapshot.sectorRotations, sectorSort, nepseDayPct]);
 
   const sectorIndexMap = useMemo(() => {
     const m = new Map<string, LiveTerminalSnapshot['summary']['sectorIndices'][number]>();
@@ -1165,16 +1281,26 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
 
     chart.timeScale().fitContent();
 
+    let rafId = 0;
+    let lastW = 0;
+    let lastH = 0;
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(180, Math.floor(entry.contentRect.width));
-        const h = Math.max(140, Math.floor(entry.contentRect.height));
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const w = Math.max(180, Math.floor(entry.contentRect.width));
+      const h = Math.max(140, Math.floor(entry.contentRect.height));
+      if (w === lastW && h === lastH) return;
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        lastW = w;
+        lastH = h;
         chart.applyOptions({ width: w, height: h });
-      }
+      });
     });
     ro.observe(el);
 
     return () => {
+      cancelAnimationFrame(rafId);
       ro.disconnect();
       cleanup();
     };
@@ -1303,16 +1429,26 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
 
     oscChart.timeScale().fitContent();
 
+    let rafId = 0;
+    let lastW = 0;
+    let lastH = 0;
     const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(180, Math.floor(entry.contentRect.width));
-        const h = Math.max(58, Math.floor(entry.contentRect.height));
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      const w = Math.max(180, Math.floor(entry.contentRect.width));
+      const h = Math.max(58, Math.floor(entry.contentRect.height));
+      if (w === lastW && h === lastH) return;
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        lastW = w;
+        lastH = h;
         oscChart.applyOptions({ width: w, height: h });
-      }
+      });
     });
     ro.observe(el);
 
     return () => {
+      cancelAnimationFrame(rafId);
       ro.disconnect();
       cleanup();
     };
@@ -1328,23 +1464,72 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     );
   }, [depth]);
 
-  // Intel feed items (strictly real DB catalysts + notices + regulatory docs + fiscal deadlines)
+  // Intel feed items (active company news + real DB catalysts + notices + regulatory docs + fiscal deadlines)
+  const activeSymUpper = (activeStock?.symbol ?? selectedSymbol ?? '').toUpperCase();
   const intelItems = useMemo(() => {
-    const items: Array<{
+    type IntelItem = {
       id: string;
       tag: string;
       symbol?: string;
       title: string;
       meta: string;
       url?: string | null;
-    }> = [];
+      sentiment?: 'bull' | 'bear' | 'neut';
+      isCompanyNews?: boolean;
+    };
+    const items: IntelItem[] = [];
+    const seenTitle = new Set<string>();
+    const pushItem = (it: IntelItem) => {
+      const key = `${it.symbol ?? ''}|${it.title.trim().toLowerCase()}`;
+      if (!it.title.trim() || seenTitle.has(key)) return;
+      seenTitle.add(key);
+      items.push(it);
+    };
+
+    const toSent = (raw?: string): 'bull' | 'bear' | 'neut' => {
+      const s = (raw ?? '').toLowerCase();
+      if (s === 'bullish' || s === 'positive') return 'bull';
+      if (s === 'bearish' || s === 'negative') return 'bear';
+      return 'neut';
+    };
+
+    // 1. Active company news first so user sees ticker news immediately
+    for (const n of companyNews) {
+      pushItem({
+        id: `cn-${n.id}`,
+        tag: (n.category && n.category.length <= 10 ? n.category : 'NEWS').toUpperCase().slice(0, 8),
+        symbol: activeSymUpper || undefined,
+        title: n.title,
+        meta: [n.date || 'Recent', n.sourcePortal || 'ShareSansar', n.summary ? n.summary.slice(0, 90) : ''].filter(Boolean).join(' · '),
+        url: n.url,
+        sentiment: toSent(n.sentimentBias),
+        isCompanyNews: true,
+      });
+    }
+
+    // 2. Company-specific regulatory notices
+    for (const rn of companyRegNotices) {
+      pushItem({
+        id: `crn-${rn.id}`,
+        tag: (rn.agency || 'NOTICE').toUpperCase().slice(0, 8),
+        symbol: activeSymUpper || undefined,
+        title: rn.title,
+        meta: [rn.date || 'Notice', rn.impact || ''].filter(Boolean).join(' · '),
+        url: rn.url,
+        isCompanyNews: true,
+      });
+    }
+
+    // 3. Corporate actions (all or filtered to active ticker)
     for (const ca of catalysts?.corporateActions ?? []) {
+      const caSym = (ca.symbol || '').toUpperCase();
+      if (intelScope === 'symbol' && activeSymUpper && caSym !== activeSymUpper) continue;
       const bits: string[] = [];
       if (ca.bonusPct) bits.push(`${ca.bonusPct}% Bonus`);
       if (ca.cashPct) bits.push(`${ca.cashPct}% Cash`);
       if (ca.rightRatioPct) bits.push(`${ca.rightRatioPct}% Right`);
       if (ca.bookClosureDate) bits.push(`BC ${ca.bookClosureDate}`);
-      items.push({
+      pushItem({
         id: `ca-${ca.id}`,
         tag: String(ca.actionType || 'Action').toUpperCase().slice(0, 8),
         symbol: ca.symbol,
@@ -1353,37 +1538,64 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
         url: ca.sourceUrl,
       });
     }
-    for (const n of catalysts?.recentNotices ?? []) {
-      items.push({
-        id: `nt-${n.id}`,
-        tag: (n.agency || 'NOTICE').slice(0, 8),
-        symbol: n.symbols?.[0],
-        title: n.title,
-        meta: n.publishedDate || n.impact,
-        url: n.url,
-      });
+
+    if (intelScope === 'all') {
+      for (const n of catalysts?.recentNotices ?? []) {
+        pushItem({
+          id: `nt-${n.id}`,
+          tag: (n.agency || 'NOTICE').slice(0, 8),
+          symbol: n.symbols?.[0],
+          title: n.title,
+          meta: n.publishedDate || n.impact,
+          url: n.url,
+        });
+      }
+      for (const doc of regDocs) {
+        if (!doc.title) continue;
+        pushItem({
+          id: `reg-${doc.id}`,
+          tag: (doc.agency || 'REG').slice(0, 8),
+          symbol: doc.symbols?.[0],
+          title: doc.title,
+          meta: doc.publishedDate || 'Regulatory',
+          url: doc.url,
+        });
+      }
+      for (const fd of catalysts?.fiscalDeadlines ?? []) {
+        pushItem({
+          id: `fd-${fd.id}`,
+          tag: 'FISCAL',
+          title: fd.title,
+          meta: fd.date ? `Due ${fd.date}` : `${fd.daysRemaining}d left`,
+        });
+      }
+    } else {
+      for (const n of catalysts?.recentNotices ?? []) {
+        if (!activeSymUpper || !n.symbols?.some((s) => s.toUpperCase() === activeSymUpper)) continue;
+        pushItem({
+          id: `nt-${n.id}`,
+          tag: (n.agency || 'NOTICE').slice(0, 8),
+          symbol: n.symbols?.[0],
+          title: n.title,
+          meta: n.publishedDate || n.impact,
+          url: n.url,
+        });
+      }
+      for (const doc of regDocs) {
+        if (!doc.title || !activeSymUpper || !doc.symbols?.some((s) => s.toUpperCase() === activeSymUpper)) continue;
+        pushItem({
+          id: `reg-${doc.id}`,
+          tag: (doc.agency || 'REG').slice(0, 8),
+          symbol: doc.symbols?.[0],
+          title: doc.title,
+          meta: doc.publishedDate || 'Regulatory',
+          url: doc.url,
+        });
+      }
     }
-    for (const doc of regDocs) {
-      if (!doc.title) continue;
-      items.push({
-        id: `reg-${doc.id}`,
-        tag: (doc.agency || 'REG').slice(0, 8),
-        symbol: doc.symbols?.[0],
-        title: doc.title,
-        meta: doc.publishedDate || 'Regulatory',
-        url: doc.url,
-      });
-    }
-    for (const fd of catalysts?.fiscalDeadlines ?? []) {
-      items.push({
-        id: `fd-${fd.id}`,
-        tag: 'FISCAL',
-        title: fd.title,
-        meta: fd.date ? `Due ${fd.date}` : `${fd.daysRemaining}d left`,
-      });
-    }
-    return items.slice(0, 24);
-  }, [catalysts, regDocs]);
+
+    return items.slice(0, 40);
+  }, [catalysts, regDocs, companyNews, companyRegNotices, intelScope, activeSymUpper]);
 
   // SEBON fee-aware quick paper ticket preview
   const ticketCalc = useMemo(() => {
@@ -1763,79 +1975,148 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           </div>
 
           {/* Bottom 36%: All Sectors Heat & Rotation Matrix */}
-          <div className={`flex-[36] min-h-0 flex flex-col ${panelBg}`}>
-            <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between`}>
-              <span className={`text-[10px] font-mono font-bold tracking-wider uppercase ${theme.warningText}`}>
-                SECTORS HEAT &amp; LEADERS ({allSectors.length})
+          <div className={`flex-[36] min-h-0 flex flex-col min-w-0 overflow-hidden ${panelBg}`}>
+            <div className={`shrink-0 px-1.5 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between gap-1`}>
+              <span className={`text-[9.5px] font-mono font-bold tracking-wider uppercase truncate ${theme.warningText}`}>
+                SECTORS HEAT ({heatSectors.length})
               </span>
-              {selectedSector !== 'ALL' && (
-                <button
-                  type="button"
-                  onClick={() => onFilterSector('ALL')}
-                  className={`text-[9px] font-mono hover:underline cursor-pointer ${theme.accentText}`}
-                >
-                  Show All
-                </button>
-              )}
+              <div className="flex items-center gap-0.5 shrink-0 font-mono">
+                {(
+                  [
+                    { id: 'turnover', label: 'TURN' },
+                    { id: 'rs', label: 'RS' },
+                    { id: 'change', label: '%CHG' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSectorSort(opt.id)}
+                    className={`px-1 py-0.5 text-[8.5px] font-bold rounded-sm cursor-pointer transition-colors ${
+                      sectorSort === opt.id
+                        ? 'bg-amber-500 text-black'
+                        : theme.isDark
+                          ? 'text-slate-400 hover:text-amber-300 bg-black/40 border border-[#1f293b]'
+                          : 'text-slate-600 hover:text-slate-900 bg-white border border-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+                {selectedSector !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => onFilterSector('ALL')}
+                    className={`ml-1 text-[8.5px] font-bold hover:underline cursor-pointer ${theme.accentText}`}
+                  >
+                    ALL
+                  </button>
+                )}
+              </div>
             </div>
-            <div className="flex-1 min-h-0 overflow-y-auto p-1">
-              <div className="grid grid-cols-2 gap-1">
-                {allSectors.map((sec) => {
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden p-1">
+              <div className="grid grid-cols-2 gap-1 min-w-0">
+                {heatSectors.map((sec) => {
                   const pct = sec.indexChangePct ?? sec.avgChangePct;
+                  const rs = pct - nepseDayPct;
                   const si = sectorIndexMap.get(sec.sector);
                   const active = selectedSector === sec.sector;
                   const leader = sec.topLeaders?.[0];
+                  const rotTag =
+                    sec.rotationPhase === 'Rotating In (Leading)'
+                      ? { label: 'LEAD', cls: theme.isDark ? 'text-emerald-300 bg-emerald-950/80 border-emerald-700/60' : 'text-emerald-800 bg-emerald-100 border-emerald-300' }
+                      : sec.rotationPhase === 'Emerging Accumulation'
+                        ? { label: 'ACC', cls: theme.isDark ? 'text-sky-300 bg-sky-950/80 border-sky-700/60' : 'text-sky-800 bg-sky-100 border-sky-300' }
+                        : sec.rotationPhase === 'Rotating Out (Weakening)'
+                          ? { label: 'OUT', cls: theme.isDark ? 'text-amber-300 bg-amber-950/70 border-amber-700/60' : 'text-amber-800 bg-amber-100 border-amber-300' }
+                          : { label: 'LAG', cls: theme.isDark ? 'text-rose-300 bg-rose-950/70 border-rose-700/60' : 'text-rose-800 bg-rose-100 border-rose-300' };
                   const tileTone =
-                    pct >= 1.2
+                    pct >= 1.0
                       ? theme.isDark
-                        ? 'bg-emerald-950/75 border-emerald-700/70'
+                        ? 'bg-emerald-950/65 border-emerald-700/65'
                         : 'bg-emerald-100 border-emerald-300'
                       : pct >= 0
                         ? theme.isDark
-                          ? 'bg-emerald-950/35 border-emerald-900/60'
+                          ? 'bg-emerald-950/25 border-emerald-900/55'
                           : 'bg-emerald-50 border-emerald-200'
-                        : pct <= -1.2
+                        : pct <= -1.0
                           ? theme.isDark
-                            ? 'bg-rose-950/75 border-rose-700/70'
+                            ? 'bg-rose-950/65 border-rose-700/65'
                             : 'bg-rose-100 border-rose-300'
                           : theme.isDark
-                            ? 'bg-rose-950/35 border-rose-900/60'
+                            ? 'bg-rose-950/25 border-rose-900/55'
                             : 'bg-rose-50 border-rose-200';
                   return (
                     <div
                       key={sec.sector}
                       onClick={() => onFilterSector(active ? 'ALL' : sec.sector)}
-                      className={`px-1.5 py-1 border cursor-pointer font-mono tabular-nums transition-all ${tileTone} ${
+                      title={`${sec.sector} · ${sec.rotationPhase} · RS vs NEPSE: ${rs >= 0 ? '+' : ''}${rs.toFixed(2)}% · Share: ${sec.currentSharePct.toFixed(1)}% · Turnover: ${formatCrore(sec.turnover)}Cr`}
+                      className={`min-w-0 overflow-hidden px-1.5 py-1 border rounded-sm cursor-pointer font-mono tabular-nums transition-all ${tileTone} ${
                         active ? 'ring-1 ring-amber-400' : ''
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1 text-[10px] leading-tight">
-                        <span className={`font-bold truncate ${theme.headingText}`} title={sec.sector}>
-                          {shortSectorName(sec.sector)}
-                        </span>
+                      {/* Row 1: Sector · Rotation Tag · Index %Chg */}
+                      <div className="flex items-center justify-between gap-1 text-[9.5px] leading-tight min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className={`font-bold truncate ${theme.headingText}`}>
+                            {shortSectorName(sec.sector)}
+                          </span>
+                          <span className={`shrink-0 px-0.5 text-[7.5px] font-bold border rounded-sm leading-tight ${rotTag.cls}`}>
+                            {rotTag.label}
+                          </span>
+                        </div>
                         <span className={`font-bold shrink-0 ${pct >= 0 ? theme.positiveText : theme.negativeText}`}>
                           {formatPct(pct, true)}
                         </span>
                       </div>
-                      <div className={`flex items-center justify-between gap-1 text-[9px] mt-0.5 ${theme.mutedText}`}>
-                        <span>{sec.currentSharePct.toFixed(1)}% sh</span>
-                        {si && (
-                          <span>
-                            <span className={theme.positiveText}>{si.advancers}</span>/
+
+                      {/* Row 2: RS · Share% · A/D · Turnover */}
+                      <div className={`flex items-center justify-between gap-1 text-[8.5px] leading-tight mt-0.5 min-w-0 ${theme.mutedText}`}>
+                        <span className={`shrink-0 font-semibold ${rs >= 0 ? theme.positiveText : theme.negativeText}`}>
+                          RS{rs >= 0 ? '+' : ''}{rs.toFixed(1)}
+                        </span>
+                        <span className="truncate">
+                          {sec.currentSharePct.toFixed(0)}%·{formatCrore(sec.turnover)}C
+                        </span>
+                        {si ? (
+                          <span className="shrink-0">
+                            <span className={theme.positiveText}>{si.advancers}</span>
+                            <span className="opacity-50">/</span>
                             <span className={theme.negativeText}>{si.decliners}</span>
                           </span>
+                        ) : (
+                          <span className="shrink-0">{Math.round(sec.breadthRatio * 100)}%A</span>
                         )}
-                        {leader && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectSymbol(leader.symbol);
-                            }}
-                            className={`hover:underline cursor-pointer ${theme.accentText}`}
-                          >
-                            {leader.symbol}
-                          </button>
+                      </div>
+
+                      {/* Row 3: Clickable Leader + %chg + RVOL */}
+                      <div className="flex items-center justify-between gap-1 text-[8.5px] leading-tight mt-0.5 min-w-0 border-t border-slate-500/20 pt-0.5">
+                        {leader ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectSymbol(leader.symbol);
+                              }}
+                              className={`font-bold hover:underline cursor-pointer truncate ${theme.accentText}`}
+                              title={`Inspect ${leader.symbol} (${sec.sector} turnover leader)`}
+                            >
+                              {leader.symbol}
+                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <span className={leader.changePct >= 0 ? theme.positiveText : theme.negativeText}>
+                                {leader.changePct >= 0 ? '+' : ''}{leader.changePct.toFixed(1)}%
+                              </span>
+                              {leader.rvol !== undefined && leader.rvol !== null && leader.rvol > 0 && (
+                                <span className={leader.rvol >= 1.5 ? 'text-amber-400 font-semibold' : theme.mutedText}>
+                                  {leader.rvol.toFixed(1)}x
+                                </span>
+                              )}
+                            </div>
+                          </>
+                        ) : (
+                          <span className={theme.mutedText}>—</span>
                         )}
                       </div>
                     </div>
@@ -2257,7 +2538,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                         ? theme.isDark
                           ? 'bg-amber-500 text-black'
                           : 'bg-blue-600 text-white'
-                        : `${theme.mutedText} hover:text-amber-300`
+                        : `${theme.mutedText} ${theme.isDark ? 'hover:text-amber-300' : 'hover:text-slate-900'}`
                     }`}
                   >
                     {label}
@@ -2274,69 +2555,155 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                 </button>
               )}
               {dockTab === 'intel' && activeStock && (
-                <button
-                  type="button"
-                  onClick={() => triggerVerifyWeb(activeStock.symbol)}
-                  className={`px-2 py-1 text-[9px] font-mono hover:underline cursor-pointer shrink-0 ${theme.warningText}`}
-                >
-                  Check {activeStock.symbol}
-                </button>
+                <div className="flex items-center gap-1 pr-1.5 shrink-0">
+                  <div className={`flex items-center rounded-sm border ${theme.border} overflow-hidden`}>
+                    <button
+                      type="button"
+                      onClick={() => setIntelScope('all')}
+                      className={`px-1.5 py-0.5 text-[8.5px] font-mono font-bold cursor-pointer ${
+                        intelScope === 'all'
+                          ? theme.isDark
+                            ? 'bg-amber-500/25 text-amber-300'
+                            : 'bg-blue-100 text-blue-800'
+                          : theme.mutedText
+                      }`}
+                    >
+                      ALL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIntelScope('symbol')}
+                      className={`px-1.5 py-0.5 text-[8.5px] font-mono font-bold cursor-pointer border-l ${theme.border} ${
+                        intelScope === 'symbol'
+                          ? theme.isDark
+                            ? 'bg-amber-500/25 text-amber-300'
+                            : 'bg-blue-100 text-blue-800'
+                          : theme.mutedText
+                      }`}
+                    >
+                      {activeStock.symbol} ({companyNews.length + companyRegNotices.length})
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={companyNewsSyncing}
+                    onClick={() => void handleSyncCompanyNews(activeStock.symbol)}
+                    className={`px-1.5 py-0.5 text-[8.5px] font-mono border rounded-sm cursor-pointer disabled:opacity-50 ${theme.border} ${theme.accentText}`}
+                    title={`Pull latest ShareSansar & NepseAlpha news for ${activeStock.symbol}`}
+                  >
+                    {companyNewsSyncing ? 'Sync…' : 'Sync News'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triggerVerifyWeb(activeStock.symbol)}
+                    className={`px-1 py-0.5 text-[8.5px] font-mono hover:underline cursor-pointer shrink-0 ${theme.warningText}`}
+                  >
+                    Check {activeStock.symbol}
+                  </button>
+                </div>
               )}
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto divide-y text-[11px] font-mono tabular-nums leading-snug">
               {dockTab === 'intel' && (
                 <>
-                  {intelLoading && intelItems.length === 0 && (
-                    <div className={`p-3 text-[10px] ${theme.mutedText}`}>Loading filings &amp; catalysts…</div>
-                  )}
-                  {intelItems.map((it) => (
-                    <div
-                      key={it.id}
-                      className={`px-2 py-1.5 flex items-start justify-between gap-2 ${theme.border} ${theme.tableRowHover}`}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className={`text-[9px] px-1 border shrink-0 ${theme.subSurface} ${theme.warningText}`}>
-                            {it.tag}
-                          </span>
-                          {it.symbol && (
-                            <button
-                              type="button"
-                              onClick={() => onSelectSymbol(it.symbol!)}
-                              className={`text-[10px] font-bold hover:underline cursor-pointer shrink-0 ${theme.accentText}`}
-                            >
-                              {it.symbol}
-                            </button>
-                          )}
-                          <span className={`truncate ${theme.bodyText}`}>{it.title}</span>
-                        </div>
-                        <div className={`text-[9px] mt-0.5 ${theme.mutedText}`}>{it.meta}</div>
-                      </div>
-                      {it.url && (
-                        <a
-                          href={it.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className={`shrink-0 mt-0.5 ${theme.accentText}`}
-                          title="Open source notice"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                      )}
+                  {companyNewsMsg && (
+                    <div className={`px-2 py-1 text-[9.5px] ${theme.accentText} ${theme.subSurface}`}>
+                      {companyNewsMsg}
                     </div>
-                  ))}
-                  {!intelLoading && (catalysts?.corporateActions?.length ?? 0) === 0 && regDocs.length === 0 && (
-                    <div className={`px-2 py-2 text-[10px] ${theme.mutedText}`}>
-                      Local corporate-action/news DB has 0 bonus/right notices yet. Click{' '}
-                      <button
-                        type="button"
-                        onClick={() => activeStock && triggerVerifyWeb(activeStock.symbol)}
-                        className={`underline cursor-pointer ${theme.warningText}`}
+                  )}
+                  {(intelLoading || companyNewsLoading) && intelItems.length === 0 && (
+                    <div className={`p-3 text-[10px] ${theme.mutedText}`}>Loading company news, filings &amp; catalysts…</div>
+                  )}
+                  {intelItems.map((it) => {
+                    const sentCls =
+                      it.sentiment === 'bull'
+                        ? theme.isDark
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-300'
+                        : it.sentiment === 'bear'
+                          ? theme.isDark
+                            ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                            : 'bg-rose-50 text-rose-700 border-rose-300'
+                          : '';
+                    return (
+                      <div
+                        key={it.id}
+                        className={`px-2 py-1.5 flex items-start justify-between gap-2 ${theme.border} ${theme.tableRowHover}`}
                       >
-                        Check {activeStock?.symbol ?? 'ticker'}
-                      </button>{' '}
-                      to pull live web filings.
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[8.5px] px-1 border shrink-0 font-bold ${
+                                it.isCompanyNews
+                                  ? theme.isDark
+                                    ? 'bg-sky-500/15 text-sky-300 border-sky-500/40'
+                                    : 'bg-sky-50 text-sky-700 border-sky-300'
+                                  : `${theme.subSurface} ${theme.warningText}`
+                              }`}
+                            >
+                              {it.tag}
+                            </span>
+                            {it.sentiment && it.sentiment !== 'neut' && (
+                              <span className={`text-[8px] px-1 border shrink-0 font-bold ${sentCls}`}>
+                                {it.sentiment === 'bull' ? 'BULL' : 'BEAR'}
+                              </span>
+                            )}
+                            {it.symbol && (
+                              <button
+                                type="button"
+                                onClick={() => onSelectSymbol(it.symbol!)}
+                                className={`text-[10px] font-bold hover:underline cursor-pointer shrink-0 ${theme.accentText}`}
+                              >
+                                {it.symbol}
+                              </button>
+                            )}
+                            <span className={`truncate ${theme.bodyText}`}>{it.title}</span>
+                          </div>
+                          <div className={`text-[9px] mt-0.5 truncate ${theme.mutedText}`}>{it.meta}</div>
+                        </div>
+                        {it.url && (
+                          <a
+                            href={it.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`shrink-0 mt-0.5 ${theme.accentText}`}
+                            title="Open source article/notice"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {!intelLoading && !companyNewsLoading && intelItems.length === 0 && (
+                    <div className={`px-2 py-2.5 text-[10px] ${theme.mutedText}`}>
+                      {intelScope === 'symbol' && activeStock ? (
+                        <>
+                          No cached news or notices for <span className="font-bold">{activeStock.symbol}</span> yet. Click{' '}
+                          <button
+                            type="button"
+                            disabled={companyNewsSyncing}
+                            onClick={() => void handleSyncCompanyNews(activeStock.symbol)}
+                            className={`underline cursor-pointer ${theme.accentText}`}
+                          >
+                            Sync News
+                          </button>{' '}
+                          to pull live ShareSansar headlines.
+                        </>
+                      ) : (
+                        <>
+                          Local corporate-action/news DB has 0 notices yet. Click{' '}
+                          <button
+                            type="button"
+                            onClick={() => activeStock && triggerVerifyWeb(activeStock.symbol)}
+                            className={`underline cursor-pointer ${theme.warningText}`}
+                          >
+                            Check {activeStock?.symbol ?? 'ticker'}
+                          </button>{' '}
+                          to pull live web filings.
+                        </>
+                      )}
                     </div>
                   )}
                 </>

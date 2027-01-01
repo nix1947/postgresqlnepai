@@ -208,13 +208,21 @@ export const LiveStockDeepDiveModal: React.FC<LiveStockDeepDiveModalProps> = ({
 
     chart.timeScale().fitContent();
 
+    let rafId = 0;
+    let lastW = 0;
     const ro = new ResizeObserver(() => {
-      if (chartRef.current) {
-        chart.applyOptions({ width: chartRef.current.clientWidth || 720 });
-      }
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const w = chartRef.current?.clientWidth || 720;
+        if (w !== lastW) {
+          lastW = w;
+          chart.applyOptions({ width: w });
+        }
+      });
     });
     ro.observe(container);
     return () => {
+      cancelAnimationFrame(rafId);
       ro.disconnect();
       chart.remove();
     };

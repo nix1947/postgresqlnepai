@@ -484,17 +484,28 @@ export const PatternChartCanvas: React.FC<PatternChartCanvasProps> = ({
 
     applyZoom(chart, zoomWindow, bars.length);
 
+    let rafId = 0;
+    let lastW = 0;
+    let lastH = 0;
     const ro = new ResizeObserver(() => {
-      if (el.clientWidth > 0) {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const w = el.clientWidth;
+        if (w <= 0) return;
         const nextH = isFullscreen
           ? Math.max(460, Math.min(920, (typeof window !== 'undefined' ? window.innerHeight : 800) - 120))
           : 430;
-        chart.applyOptions({ width: el.clientWidth, height: nextH });
-      }
+        if (w !== lastW || nextH !== lastH) {
+          lastW = w;
+          lastH = nextH;
+          chart.applyOptions({ width: w, height: nextH });
+        }
+      });
     });
     ro.observe(el);
 
     return () => {
+      cancelAnimationFrame(rafId);
       ro.disconnect();
       primitiveRef.current = null;
       chartApiRef.current = null;

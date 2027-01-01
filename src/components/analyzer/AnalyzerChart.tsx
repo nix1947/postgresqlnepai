@@ -890,10 +890,18 @@ export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>
       markersPluginRef.current = markersPlugin;
       primitiveRef.current = primitive;
 
+      let mainResizeRaf = 0;
+      let lastMainW = 0;
       const resizeObs = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          chart.applyOptions({ width: Math.floor(entry.contentRect.width) });
-        }
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        const w = Math.floor(entry.contentRect.width);
+        if (w <= 0 || w === lastMainW) return;
+        cancelAnimationFrame(mainResizeRaf);
+        mainResizeRaf = requestAnimationFrame(() => {
+          lastMainW = w;
+          chart.applyOptions({ width: w });
+        });
       });
       resizeObs.observe(el);
 
@@ -913,6 +921,7 @@ export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>
       });
 
       return () => {
+        cancelAnimationFrame(mainResizeRaf);
         resizeObs.disconnect();
         candleSeries.detachPrimitive(primitive);
         chart.remove();
@@ -1118,14 +1127,23 @@ export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>
       if (logical) chart.timeScale().setVisibleLogicalRange(logical);
       else chart.timeScale().fitContent();
 
+      let rsiResizeRaf = 0;
+      let lastRsiW = 0;
       const ro = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          chart.applyOptions({ width: Math.floor(entry.contentRect.width) });
-        }
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        const w = Math.floor(entry.contentRect.width);
+        if (w <= 0 || w === lastRsiW) return;
+        cancelAnimationFrame(rsiResizeRaf);
+        rsiResizeRaf = requestAnimationFrame(() => {
+          lastRsiW = w;
+          chart.applyOptions({ width: w });
+        });
       });
       ro.observe(el);
 
       return () => {
+        cancelAnimationFrame(rsiResizeRaf);
         ro.disconnect();
         chart.remove();
         rsiChartRef.current = null;
@@ -1174,14 +1192,23 @@ export const AnalyzerChart = forwardRef<AnalyzerChartHandle, AnalyzerChartProps>
       if (logical) chart.timeScale().setVisibleLogicalRange(logical);
       else chart.timeScale().fitContent();
 
+      let macdResizeRaf = 0;
+      let lastMacdW = 0;
       const ro = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          chart.applyOptions({ width: Math.floor(entry.contentRect.width) });
-        }
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        const w = Math.floor(entry.contentRect.width);
+        if (w <= 0 || w === lastMacdW) return;
+        cancelAnimationFrame(macdResizeRaf);
+        macdResizeRaf = requestAnimationFrame(() => {
+          lastMacdW = w;
+          chart.applyOptions({ width: w });
+        });
       });
       ro.observe(el);
 
       return () => {
+        cancelAnimationFrame(macdResizeRaf);
         ro.disconnect();
         chart.remove();
         macdChartRef.current = null;

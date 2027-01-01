@@ -174,14 +174,22 @@ export const LiveChartsSuite: React.FC<LiveChartsSuiteProps> = ({
     volSeries.setData(vols);
     chart.timeScale().fitContent();
 
+    let rafId = 0;
+    let lastW = 0;
     const ro = new ResizeObserver(() => {
-      if (chartContainerRef.current) {
-        chart.applyOptions({ width: chartContainerRef.current.clientWidth });
-      }
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const w = chartContainerRef.current?.clientWidth ?? 0;
+        if (w > 0 && w !== lastW) {
+          lastW = w;
+          chart.applyOptions({ width: w });
+        }
+      });
     });
     ro.observe(container);
 
     return () => {
+      cancelAnimationFrame(rafId);
       ro.disconnect();
       chart.remove();
     };
