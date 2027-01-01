@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { useWatchlist } from '../../hooks/useWatchlist';
+import type { AnalyzerResponse, OverlayToggleState } from '../../types/analyzer';
 import type { CatalystCalendarResponse } from '../../types/fundamental';
 import type {
   LiveSetupsResponse,
@@ -34,7 +35,9 @@ import type {
   LiveTerminalSnapshot,
   OrderBookDepthSnapshot,
   PaperTradingState,
+  TechnicalIndicatorToggles,
 } from '../../types/liveMarket';
+import type { PriceRow, SymbolInfo } from '../../types/market';
 import type { StockMutualFundSignal } from '../../types/mutualFund';
 import type { ProAlphaOverviewResponse } from '../../types/proAlpha';
 import { formatCrore, formatNum, formatPct } from '../../utils/format';
@@ -43,6 +46,9 @@ import {
   calcNepseSellProceeds,
   solvePriceForNetProceeds,
 } from '../../utils/nepseFees';
+import { computeWatchlistIndicators } from '../../utils/watchlistIndicators';
+import { AnalyzerChart } from '../analyzer/AnalyzerChart';
+import { TradingViewChart, type ChartLevel } from '../TradingViewChart';
 import type { LiveThemeTokens } from './liveTheme';
 
 interface LiveBloombergTerminalProps {
@@ -89,6 +95,70 @@ interface BreakoutTrendRead {
 type DockTab = 'intel' | 'setups' | 'paper' | 'alerts' | 'tape';
 type ChartMode = 'intraday' | 'daily' | 'nepse';
 type OscMode = 'adx' | 'rsi' | 'off';
+type FsOverlayPreset = 'clean' | 'pa' | 'smc' | 'all';
+
+const FS_CLEAN_OVERLAYS: OverlayToggleState = {
+  swings: false,
+  structureBreaks: false,
+  displacement: false,
+  fvg: false,
+  ifvgAndBpr: false,
+  volumeImbalanceAndVoids: false,
+  orderBlocks: false,
+  advancedBlocks: false,
+  liquidityLevels: false,
+  sweepsAndInducement: false,
+  premiumDiscountOte: false,
+  candlePatterns: false,
+  srZones: false,
+  trendlinesAndChannels: false,
+  chartPatterns: false,
+  supplyDemand: false,
+  wyckoff: false,
+  tradeBox: false,
+};
+
+const FS_PA_OVERLAYS: OverlayToggleState = {
+  ...FS_CLEAN_OVERLAYS,
+  swings: true,
+  structureBreaks: true,
+  srZones: true,
+  trendlinesAndChannels: true,
+  chartPatterns: true,
+  tradeBox: true,
+};
+
+const FS_SMC_OVERLAYS: OverlayToggleState = {
+  ...FS_CLEAN_OVERLAYS,
+  swings: true,
+  structureBreaks: true,
+  fvg: true,
+  orderBlocks: true,
+  liquidityLevels: true,
+  supplyDemand: true,
+  tradeBox: true,
+};
+
+const FS_ALL_OVERLAYS: OverlayToggleState = {
+  swings: true,
+  structureBreaks: true,
+  displacement: true,
+  fvg: true,
+  ifvgAndBpr: true,
+  volumeImbalanceAndVoids: true,
+  orderBlocks: true,
+  advancedBlocks: true,
+  liquidityLevels: true,
+  sweepsAndInducement: true,
+  premiumDiscountOte: true,
+  candlePatterns: true,
+  srZones: true,
+  trendlinesAndChannels: true,
+  chartPatterns: true,
+  supplyDemand: true,
+  wyckoff: true,
+  tradeBox: true,
+};
 
 interface RegulatoryDocLite {
   id: string;
@@ -468,6 +538,30 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
   const [companyNewsSyncing, setCompanyNewsSyncing] = useState(false);
   const [companyNewsMsg, setCompanyNewsMsg] = useState<string | null>(null);
 
+  // Fullscreen TradingView + Watchlist SMC Analyzer workstation state
+  const [tvFullscreenOpen, setTvFullscreenOpen] = useState(false);
+  const [tvMode, setTvMode] = useState<'tv' | 'smc'>('tv');
+  const [tvCustomSymbol, setTvCustomSymbol] = useState('');
+  const [tvAllSymbols, setTvAllSymbols] = useState<SymbolInfo[]>([]);
+  const [tvHistoryMap, setTvHistoryMap] = useState<Record<string, PriceRow[]>>({});
+  const [tvLoading, setTvLoading] = useState(false);
+  const [tvShowSR, setTvShowSR] = useState(true);
+  const [smcSearch, setSmcSearch] = useState('');
+  const [smcSearchOpen, setSmcSearchOpen] = useState(false);
+  const [smcAnalysis, setSmcAnalysis] = useState<AnalyzerResponse | null>(null);
+  const [smcLoading, setSmcLoading] = useState(false);
+  const [smcPreset, setSmcPreset] = useState<FsOverlayPreset>('smc');
+  const [smcTf, setSmcTf] = useState<'1D' | '1W'>('1D');
+  const [smcInd, setSmcInd] = useState<TechnicalIndicatorToggles>({
+    ema20: true,
+    ema50: true,
+    ema200: false,
+    bollinger: false,
+    rsi: true,
+    macd: false,
+    pivots: false,
+  });
+
   // Right pane — L2 depth
   const [depth, setDepth] = useState<OrderBookDepthSnapshot | null>(null);
   const [depthLoading, setDepthLoading] = useState(false);
@@ -756,6 +850,203 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       setCompanyNewsSyncing(false);
     }
   }, [companyNewsSyncing, loadCompanyNews]);
+
+  const tvActiveSymbol = (
+    tvFullscreenOpen && tvCustomSymbol
+      ? tvCustomSymbol
+      : (activeStock?.symbol ?? selectedSymbol ?? '')
+  ).trim().toUpperCase();
+
+  // Fetch full NEPSE symbol directory once when fullscreen opens
+  useEffect(() => {
+    if (!tvFullscreenOpen || tvAllSymbols.length > 0) return;
+    let cancelled = false;
+    fetch('/api/symbols?equityOnly=false')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { symbols?: SymbolInfo[] } | SymbolInfo[] | null) => {
+        if (cancelled || !json) return;
+        const list = Array.isArray(json) ? json : Array.isArray(json.symbols) ? json.symbols : [];
+        if (list.length > 0) setTvAllSymbols(list);
+      })
+      .catch(() => {
+        // Fallback to snapshot.stocks
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tvFullscreenOpen, tvAllSymbols.length]);
+
+  // Fetch full multi-year OHLCV history when Fullscreen TradingView TA mode is opened or symbol changes
+  useEffect(() => {
+    if (!tvFullscreenOpen) return;
+    const sym = tvActiveSymbol;
+    if (!sym || tvHistoryMap[sym]?.length) return;
+    let cancelled = false;
+    setTvLoading(true);
+    fetch(`/api/symbol/${encodeURIComponent(sym)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { history?: PriceRow[] } | null) => {
+        if (!cancelled && json && Array.isArray(json.history) && json.history.length > 0) {
+          setTvHistoryMap((prev) => ({ ...prev, [sym]: json.history! }));
+        }
+      })
+      .catch(() => {
+        // Fallback to stockDetail.dailyBars automatically
+      })
+      .finally(() => {
+        if (!cancelled) setTvLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tvFullscreenOpen, tvActiveSymbol, tvHistoryMap]);
+
+  // Fetch Watchlist SMC AnalyzerChart data when in SMC fullscreen tab
+  useEffect(() => {
+    if (!tvFullscreenOpen || tvMode !== 'smc' || !tvActiveSymbol) return;
+    let cancelled = false;
+    setSmcLoading(true);
+    const params = new URLSearchParams({ tf: smcTf, strategy: 'all', sessionMode: 'all' });
+    fetch(`/api/analyzer/${encodeURIComponent(tvActiveSymbol)}?${params.toString()}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: AnalyzerResponse | null) => {
+        if (!cancelled && json) setSmcAnalysis(json);
+      })
+      .catch(() => {
+        if (!cancelled) setSmcAnalysis(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSmcLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tvFullscreenOpen, tvMode, tvActiveSymbol, smcTf]);
+
+  // Esc key closes SMC fullscreen mode cleanly
+  useEffect(() => {
+    if (!tvFullscreenOpen || tvMode !== 'smc') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (smcSearchOpen) setSmcSearchOpen(false);
+        else setTvFullscreenOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tvFullscreenOpen, tvMode, smcSearchOpen]);
+
+  const tvSymbols = useMemo<SymbolInfo[]>(() => {
+    const map = new Map<string, string>();
+    for (const s of tvAllSymbols) {
+      if (s.symbol) map.set(s.symbol.toUpperCase(), s.name || s.symbol);
+    }
+    for (const s of snapshot.stocks) {
+      if (s.symbol) map.set(s.symbol.toUpperCase(), s.companyName || map.get(s.symbol.toUpperCase()) || s.symbol);
+    }
+    return Array.from(map.entries())
+      .map(([symbol, name]) => ({ symbol, name }))
+      .sort((a, b) => a.symbol.localeCompare(b.symbol));
+  }, [tvAllSymbols, snapshot.stocks]);
+
+  const handleTvSelectSymbol = useCallback(
+    (rawSym: string) => {
+      const sym = rawSym.trim().toUpperCase();
+      if (!sym) return;
+      setTvCustomSymbol(sym);
+      if (snapshot.stocks.some((s) => s.symbol.toUpperCase() === sym)) {
+        onSelectSymbol(sym);
+      }
+    },
+    [snapshot.stocks, onSelectSymbol]
+  );
+
+  const smcFilteredSymbols = useMemo(() => {
+    const q = smcSearch.trim().toLowerCase();
+    if (!q) return tvSymbols.slice(0, 20);
+    const exact: SymbolInfo[] = [];
+    const starts: SymbolInfo[] = [];
+    const contains: SymbolInfo[] = [];
+    for (const s of tvSymbols) {
+      const sym = s.symbol.toLowerCase();
+      const name = (s.name || '').toLowerCase();
+      if (sym === q) exact.push(s);
+      else if (sym.startsWith(q)) starts.push(s);
+      else if (sym.includes(q) || name.includes(q)) contains.push(s);
+    }
+    return [...exact, ...starts, ...contains].slice(0, 20);
+  }, [tvSymbols, smcSearch]);
+
+  const smcIndicatorData = useMemo(
+    () => (smcAnalysis?.bars?.length ? computeWatchlistIndicators(smcAnalysis.bars) : null),
+    [smcAnalysis?.bars]
+  );
+
+  const smcOverlays = useMemo<OverlayToggleState>(() => {
+    if (smcPreset === 'clean') return FS_CLEAN_OVERLAYS;
+    if (smcPreset === 'pa') return FS_PA_OVERLAYS;
+    if (smcPreset === 'all') return FS_ALL_OVERLAYS;
+    return FS_SMC_OVERLAYS;
+  }, [smcPreset]);
+
+  const tvFallbackHistory = useMemo<PriceRow[]>(() => {
+    const bars = stockDetail?.dailyBars ?? [];
+    if (bars.length === 0 || !tvActiveSymbol || activeStock?.symbol.toUpperCase() !== tvActiveSymbol) return [];
+    const name = activeStock?.companyName || tvActiveSymbol;
+    return bars.map((b, i) => {
+      const prevClose = i > 0 ? bars[i - 1].close : b.open;
+      return {
+        date: b.date,
+        symbol: tvActiveSymbol,
+        name,
+        conf: null,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        ltp: b.close,
+        close_ltp: b.close,
+        close_ltp_pct: null,
+        vwap: null,
+        volume: b.volume,
+        prev_close: prevClose,
+        turnover: b.turnover,
+        trans: 0,
+        diff: +(b.close - prevClose).toFixed(2),
+        price_range: +(b.high - b.low).toFixed(2),
+        diff_pct: b.diff_pct,
+        range_pct: b.low > 0 ? +(((b.high - b.low) / b.low) * 100).toFixed(2) : null,
+        vwap_pct: null,
+        d120: null,
+        d180: null,
+        w52_high: null,
+        w52_low: null,
+      };
+    });
+  }, [stockDetail?.dailyBars, tvActiveSymbol, activeStock?.symbol, activeStock?.companyName]);
+
+  const tvHistory = tvHistoryMap[tvActiveSymbol]?.length ? tvHistoryMap[tvActiveSymbol] : tvFallbackHistory;
+
+  const tvLevels = useMemo<ChartLevel[]>(() => {
+    const out: ChartLevel[] = [];
+    if (activeStock?.symbol.toUpperCase() !== tvActiveSymbol) return out;
+    if (tvShowSR && taData.r20 !== null) {
+      out.push({ label: '20D Res', value: taData.r20, color: '#d97706' });
+    }
+    if (tvShowSR && taData.s20 !== null) {
+      out.push({ label: '20D Sup', value: taData.s20, color: '#16a34a' });
+    }
+    if (effectiveLevels.sl > 0) {
+      out.push({ label: 'SL', value: effectiveLevels.sl, color: '#ef4444' });
+    }
+    if (effectiveLevels.t1 > 0) {
+      out.push({ label: 'T1', value: effectiveLevels.t1, color: '#10b981' });
+    }
+    if (effectiveLevels.t2 > 0) {
+      out.push({ label: 'T2', value: effectiveLevels.t2, color: '#059669' });
+    }
+    return out;
+  }, [tvShowSR, activeStock?.symbol, tvActiveSymbol, taData.r20, taData.s20, effectiveLevels.sl, effectiveLevels.t1, effectiveLevels.t2]);
 
   // Build sorted sectors for strip & heat matrix
   const nepseDayPct = snapshot.summary.nepseIndex?.perChange ?? 0;
@@ -2353,13 +2644,33 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                   <RefreshCw className={`w-2.5 h-2.5 animate-spin ml-1 ${theme.subtleText}`} />
                 )}
               </div>
-              <div className={`text-[9.5px] font-mono tabular-nums truncate ${theme.mutedText}`}>
-                {hoverText ||
-                  (chartMode === 'nepse'
-                    ? `${snapshot.pulses.length} pulses`
-                    : chartMode === 'daily'
-                      ? `${taData.candles.length} bars`
-                      : `${stockDetail?.intradaySeries?.length ?? 0} ticks`)}
+              <div className="flex items-center gap-2 shrink-0">
+                <div className={`text-[9.5px] font-mono tabular-nums truncate ${theme.mutedText}`}>
+                  {hoverText ||
+                    (chartMode === 'nepse'
+                      ? `${snapshot.pulses.length} pulses`
+                      : chartMode === 'daily'
+                        ? `${taData.candles.length} bars`
+                        : `${stockDetail?.intradaySeries?.length ?? 0} ticks`)}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sym = (activeStock?.symbol ?? selectedSymbol ?? '').trim().toUpperCase();
+                    if (sym) setTvCustomSymbol(sym);
+                    setTvFullscreenOpen(true);
+                  }}
+                  disabled={!activeStock}
+                  title="Open Full-Screen TradingView & Watchlist SMC Chart Terminal"
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[9px] font-mono font-bold border rounded-sm cursor-pointer disabled:opacity-40 whitespace-nowrap transition-colors ${
+                    theme.isDark
+                      ? 'border-amber-500/70 bg-amber-500/15 text-amber-300 hover:bg-amber-500 hover:text-black'
+                      : 'border-blue-600 bg-blue-600 text-white hover:bg-blue-700'
+                  }`}
+                >
+                  <Maximize2 className="w-2.5 h-2.5" />
+                  <span>FULL</span>
+                </button>
               </div>
             </div>
 
@@ -3122,6 +3433,217 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           </div>
         </section>
       </div>
+
+      {/* Full-Screen TradingView & Watchlist SMC Technical Analysis Workstation */}
+      {tvFullscreenOpen && tvActiveSymbol && (() => {
+        const modeSwitch = (
+          <div className="inline-flex items-center rounded border border-slate-300 dark:border-slate-700 overflow-hidden text-[10px] font-mono font-bold shrink-0 mr-1">
+            <button
+              type="button"
+              onClick={() => setTvMode('tv')}
+              className={`px-2 py-1 cursor-pointer transition-colors ${
+                tvMode === 'tv'
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title="TradingView Pro Chart with drawing tools, 6 candle types, indicators & bar replay"
+            >
+              TV PRO
+            </button>
+            <button
+              type="button"
+              onClick={() => setTvMode('smc')}
+              className={`px-2 py-1 cursor-pointer border-l border-slate-300 dark:border-slate-700 transition-colors ${
+                tvMode === 'smc'
+                  ? 'bg-amber-500 text-black'
+                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+              title="Watchlist SMC AnalyzerChart (Order Blocks, FVGs, BOS/CHoCH, Supply/Demand, Liquidity)"
+            >
+              SMC
+            </button>
+          </div>
+        );
+
+        if (tvMode === 'smc') {
+          return (
+            <div className="fixed inset-0 z-50 bg-white dark:bg-slate-950 flex flex-col overflow-hidden">
+              <div className="shrink-0 px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {modeSwitch}
+                  <div className="relative">
+                    <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={smcSearch}
+                      onFocus={() => setSmcSearchOpen(true)}
+                      onBlur={() => window.setTimeout(() => setSmcSearchOpen(false), 140)}
+                      onChange={(e) => {
+                        setSmcSearch(e.target.value);
+                        setSmcSearchOpen(true);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const pick =
+                            smcFilteredSymbols[0]?.symbol || smcSearch.trim().toUpperCase();
+                          if (pick && /^[A-Z0-9._-]{1,20}$/.test(pick)) {
+                            handleTvSelectSymbol(pick);
+                            setSmcSearch('');
+                            setSmcSearchOpen(false);
+                          }
+                        } else if (e.key === 'Escape') {
+                          e.stopPropagation();
+                          setSmcSearchOpen(false);
+                        }
+                      }}
+                      placeholder={`Search (${tvActiveSymbol})…`}
+                      className="w-36 pl-6 pr-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                    {smcSearchOpen && (
+                      <div className="absolute left-0 top-full mt-1 z-[70] w-64 max-h-64 overflow-y-auto rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg">
+                        {smcFilteredSymbols.map((s) => (
+                          <button
+                            key={s.symbol}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleTvSelectSymbol(s.symbol);
+                              setSmcSearch('');
+                              setSmcSearchOpen(false);
+                            }}
+                            className="w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-xs text-slate-800 dark:text-slate-200 hover:bg-amber-50 dark:hover:bg-amber-950/40 cursor-pointer"
+                          >
+                            <span className="font-mono font-bold shrink-0">{s.symbol}</span>
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{s.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <span className="px-2 py-1 text-xs font-mono font-bold rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-amber-600 dark:text-amber-400">
+                    {tvActiveSymbol}
+                  </span>
+                  <div className="inline-flex items-center rounded bg-slate-200/70 dark:bg-slate-800 p-0.5 text-[10px] font-mono">
+                    {(['1D', '1W'] as const).map((tf) => (
+                      <button
+                        key={tf}
+                        type="button"
+                        onClick={() => setSmcTf(tf)}
+                        className={`px-2 py-0.5 rounded cursor-pointer ${
+                          smcTf === tf ? 'bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {tf}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="inline-flex items-center rounded bg-slate-200/70 dark:bg-slate-800 p-0.5 text-[10px] font-mono uppercase">
+                    {(['clean', 'pa', 'smc', 'all'] as const).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => setSmcPreset(p)}
+                        className={`px-2 py-0.5 rounded cursor-pointer ${
+                          smcPreset === p ? 'bg-amber-500 text-black font-bold' : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="inline-flex items-center gap-1 text-[10px] font-mono">
+                    {(
+                      [
+                        ['ema20', 'E20'],
+                        ['ema50', 'E50'],
+                        ['ema200', 'E200'],
+                        ['bollinger', 'BB'],
+                        ['rsi', 'RSI'],
+                        ['macd', 'MACD'],
+                      ] as const
+                    ).map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => setSmcInd((prev) => ({ ...prev, [k]: !prev[k] }))}
+                        className={`px-1.5 py-0.5 rounded border cursor-pointer ${
+                          smcInd[k]
+                            ? 'border-blue-500 bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold'
+                            : 'border-slate-300 dark:border-slate-700 text-slate-500'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTvFullscreenOpen(false)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 dark:bg-blue-600 text-white text-xs font-medium cursor-pointer hover:opacity-90"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Exit (Esc)</span>
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 p-2 overflow-y-auto">
+                {smcLoading || !smcAnalysis ? (
+                  <div className="h-full flex flex-col items-center justify-center gap-2 font-mono text-xs text-slate-500">
+                    <RefreshCw className="w-5 h-5 animate-spin text-amber-500" />
+                    <span>Loading SMC Analyzer for {tvActiveSymbol}…</span>
+                  </div>
+                ) : (
+                  <AnalyzerChart
+                    data={smcAnalysis}
+                    overlays={smcOverlays}
+                    selectedSetup={smcAnalysis.setups?.[0] ?? null}
+                    themeMode={theme.isDark ? 'dark' : 'light'}
+                    indicatorToggles={smcInd}
+                    indicatorData={smcIndicatorData}
+                    height={Math.max(460, (typeof window !== 'undefined' ? window.innerHeight : 800) - (smcInd.rsi ? 200 : 120) - (smcInd.macd ? 130 : 0))}
+                  />
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className="fixed inset-0 z-50">
+            {tvLoading && tvHistory.length === 0 ? (
+              <div className="fixed inset-0 z-50 bg-white dark:bg-slate-950 flex flex-col items-center justify-center gap-3 font-mono text-xs text-slate-600 dark:text-slate-300">
+                <RefreshCw className="w-5 h-5 animate-spin text-amber-500" />
+                <span>Loading full OHLCV history for {tvActiveSymbol}…</span>
+                <button
+                  type="button"
+                  onClick={() => setTvFullscreenOpen(false)}
+                  className="px-3 py-1 border border-slate-300 dark:border-slate-700 rounded cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-900"
+                >
+                  Close (Esc)
+                </button>
+              </div>
+            ) : (
+              <TradingViewChart
+                symbol={tvActiveSymbol}
+                history={tvHistory}
+                lookbackDays={120}
+                levels={tvLevels}
+                showSR={tvShowSR}
+                onToggleSR={setTvShowSR}
+                symbols={tvSymbols}
+                onSelectSymbol={handleTvSelectSymbol}
+                watchlist={watchlist}
+                isStarred={watchlist.includes(tvActiveSymbol)}
+                onToggleStar={() => toggleSymbol(tvActiveSymbol)}
+                defaultFullscreen
+                onExitFullscreen={() => setTvFullscreenOpen(false)}
+                extraHeaderControl={modeSwitch}
+              />
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 };

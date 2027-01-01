@@ -159,9 +159,11 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
       if (cached) {
         setProAlpha(cached);
         setLoadingProAlpha(false);
-      } else {
-        setLoadingProAlpha(true);
+        return () => {
+          cancelled = true;
+        };
       }
+      setLoadingProAlpha(true);
       fetch(
         `/api/pro-alpha/overview?equityOnly=${equityOnly}&capital=1000000&slots=5&style=concentrated&sessionMode=${encodeURIComponent(sessionMode)}`
       )
@@ -195,9 +197,9 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
     if (cached) {
       setHomepagePulse(cached);
       setLoadingPulse(false);
-    } else {
-      setLoadingPulse(true);
+      return;
     }
+    setLoadingPulse(true);
     const params = new URLSearchParams({
       equityOnly: String(equityOnly),
       nDays: String(settings.lookbackDays),
@@ -238,6 +240,7 @@ export const TodayBriefingView: React.FC<TodayBriefingViewProps> = ({
     const cached = readInstantCache<CatalystCalendarResponse>(catalystCacheKey, 900_000);
     if (cached) {
       setCatalysts(cached);
+      return;
     }
     fetch('/api/intelligence/catalysts')
       .then((res) => {

@@ -251,6 +251,9 @@ interface TradingViewChartProps {
   watchlist?: string[];
   isStarred?: boolean;
   onToggleStar?: () => void;
+  defaultFullscreen?: boolean;
+  onExitFullscreen?: () => void;
+  extraHeaderControl?: React.ReactNode;
 }
 
 const DRAWINGS_STORAGE_KEY_V2 = 'nepse.chart.drawings.v2';
@@ -438,6 +441,9 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
   watchlist = [],
   isStarred = false,
   onToggleStar,
+  defaultFullscreen = false,
+  onExitFullscreen,
+  extraHeaderControl,
 }, ref) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartWrapRef = useRef<HTMLDivElement | null>(null);
@@ -445,7 +451,7 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<SeriesType, Time> | null>(null);
 
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(defaultFullscreen);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [chartStyle, setChartStyle] = useState<ChartStyle>('candles');
   const [timeframe, setTimeframe] = useState<ChartTimeframe>('1D');
@@ -484,6 +490,8 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
   const [renderTick, setRenderTick] = useState(0);
   const [hovered, setHovered] = useState<BarPoint | null>(null);
   const [fsSearch, setFsSearch] = useState('');
+  const [fsSearchOpen, setFsSearchOpen] = useState(false);
+  const [fsHighlightIdx, setFsHighlightIdx] = useState(0);
 
   const drawToolRef = useRef<DrawTool>(drawTool);
   drawToolRef.current = drawTool;
@@ -611,16 +619,22 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
           setPendingPoint(null);
         } else if (drawToolRef.current !== 'cursor') {
           setDrawTool('cursor');
+        } else if (fsSearchOpen) {
+          setFsSearchOpen(false);
         } else if (replayPickPendingRef.current) {
           setReplayPickPending(false);
         } else if (isFullscreen) {
-          setIsFullscreen(false);
+          if (onExitFullscreen) {
+            onExitFullscreen();
+          } else {
+            setIsFullscreen(false);
+          }
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isFullscreen, indicatorsModalOpen, compareModalOpen, pendingNoteAnchor]);
+  }, [isFullscreen, indicatorsModalOpen, compareModalOpen, pendingNoteAnchor, fsSearchOpen, onExitFullscreen]);
 
   const barMap = useMemo(() => {
     const m = new Map<string, BarPoint>();
@@ -1992,10 +2006,38 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
   const filteredSwitchSymbols = useMemo(() => {
     const q = fsSearch.trim().toLowerCase();
     if (!q) return symbols;
-    return symbols.filter(
-      (s) => s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
-    );
+    const exact: SymbolInfo[] = [];
+    const starts: SymbolInfo[] = [];
+    const contains: SymbolInfo[] = [];
+    for (const s of symbols) {
+      const sym = s.symbol.toLowerCase();
+      const name = (s.name || '').toLowerCase();
+      if (sym === q) exact.push(s);
+      else if (sym.startsWith(q)) starts.push(s);
+      else if (sym.includes(q) || name.includes(q)) contains.push(s);
+    }
+    return [...exact, ...starts, ...contains];
   }, [symbols, fsSearch]);
+
+  const commitFsSearch = useCallback(
+    (explicit?: string) => {
+      if (!onSelectSymbol) return;
+      const raw = (explicit ?? fsSearch).trim().toUpperCase();
+      if (!raw) return;
+      const pick =
+        explicit
+          ? explicit.trim().toUpperCase()
+          : filteredSwitchSymbols[fsHighlightIdx]?.symbol ||
+            filteredSwitchSymbols[0]?.symbol ||
+            raw;
+      if (!/^[A-Z0-9._-]{1,20}$/.test(pick)) return;
+      onSelectSymbol(pick);
+      setFsSearch('');
+      setFsSearchOpen(false);
+      setFsHighlightIdx(0);
+    },
+    [onSelectSymbol, fsSearch, filteredSwitchSymbols, fsHighlightIdx]
+  );
 
   const filteredCompareSymbols = useMemo(() => {
     const q = compareSearch.trim().toLowerCase();
@@ -2165,13 +2207,14 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
         }`}
       >
         <div className="flex flex-wrap items-center gap-1.5">
+          {extraHeaderControl}
           {symbols.length > 0 && onSelectSymbol ? (
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => stepSymbol(-1)}
                 title="Previous stock"
-                className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
@@ -2180,39 +2223,77 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
                 <input
                   type="text"
                   value={fsSearch}
+                  onFocus={() => setFsSearchOpen(true)}
+                  onBlur={() => {
+                    window.setTimeout(() => setFsSearchOpen(false), 140);
+                  }}
                   onChange={(e) => {
-                    const v = e.target.value;
-                    setFsSearch(v);
-                    const q = v.trim().toLowerCase();
-                    if (q) {
-                      const match =
-                        symbols.find((s) => s.symbol.toLowerCase() === q) ||
-                        symbols.find((s) => s.symbol.toLowerCase().startsWith(q));
-                      if (match) onSelectSymbol(match.symbol);
+                    setFsSearch(e.target.value);
+                    setFsSearchOpen(true);
+                    setFsHighlightIdx(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitFsSearch();
+                    } else if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setFsSearchOpen(true);
+                      setFsHighlightIdx((i) => Math.min(Math.max(0, filteredSwitchSymbols.length - 1), i + 1));
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setFsHighlightIdx((i) => Math.max(0, i - 1));
+                    } else if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setFsSearchOpen(false);
                     }
                   }}
-                  placeholder="Ticker…"
-                  className="w-24 pl-6 pr-2 py-1 text-xs rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  placeholder={`Search (${symbol})…`}
+                  className="w-32 sm:w-36 pl-6 pr-2 py-1 text-xs font-mono rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
+                {fsSearchOpen && (
+                  <div className="absolute left-0 top-full mt-1 z-[70] w-64 max-h-64 overflow-y-auto rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg">
+                    {filteredSwitchSymbols.slice(0, 18).map((s, idx) => (
+                      <button
+                        key={s.symbol}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          commitFsSearch(s.symbol);
+                        }}
+                        className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 text-xs cursor-pointer ${
+                          idx === fsHighlightIdx
+                            ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
+                            : 'text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="font-mono font-bold shrink-0">{s.symbol}</span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{s.name}</span>
+                      </button>
+                    ))}
+                    {filteredSwitchSymbols.length === 0 && fsSearch.trim() && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          commitFsSearch();
+                        }}
+                        className="w-full px-2.5 py-1.5 text-left text-xs text-blue-600 dark:text-blue-400 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        Load ticker <b>{fsSearch.trim().toUpperCase()}</b> (Enter)
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
-              <select
-                value={symbol}
-                onChange={(e) => onSelectSymbol(e.target.value)}
-                aria-label="Switch active security"
-                className="px-2 py-1 text-xs font-semibold rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 max-w-[155px]"
-              >
-                {filteredSwitchSymbols.map((s) => (
-                  <option key={s.symbol} value={s.symbol}>
-                    {s.symbol}
-                    {s.name ? ` — ${s.name}` : ''}
-                  </option>
-                ))}
-              </select>
+              <span className="px-2 py-1 text-xs font-mono font-bold rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-blue-600 dark:text-blue-400 whitespace-nowrap">
+                {symbol}
+              </span>
               <button
                 type="button"
                 onClick={() => stepSymbol(1)}
                 title="Next stock"
-                className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
@@ -2221,7 +2302,7 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
                   type="button"
                   onClick={onToggleStar}
                   title={isStarred ? 'Remove from watchlist' : 'Add to watchlist'}
-                  className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-amber-500"
+                  className="p-1.5 rounded border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-amber-500 cursor-pointer"
                 >
                   <Star className={`w-3.5 h-3.5 ${isStarred ? 'fill-amber-500 text-amber-500' : ''}`} />
                 </button>
@@ -2240,7 +2321,7 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
                 key={tf}
                 type="button"
                 onClick={() => setTimeframe(tf)}
-                className={`px-2 py-1 rounded font-mono font-medium whitespace-nowrap shrink-0 transition-colors ${
+                className={`px-2 py-1 rounded font-mono font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   timeframe === tf
                     ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -2251,20 +2332,37 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
             ))}
           </div>
 
-          {/* Chart Style Selector */}
-          <select
-            value={chartStyle}
-            onChange={(e) => setChartStyle(e.target.value as ChartStyle)}
-            aria-label="Chart series style"
-            className="px-2 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200"
+          {/* All 6 Candle / Series Types — 1-click switcher */}
+          <div
+            className="inline-flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md text-[10.5px]"
+            role="group"
+            aria-label="Candle / Chart Type"
           >
-            <option value="candles">Candles</option>
-            <option value="hollow">Hollow Candles</option>
-            <option value="heikin">Heikin Ashi</option>
-            <option value="bars">OHLC Bars</option>
-            <option value="area">Area</option>
-            <option value="line">Line</option>
-          </select>
+            {(
+              [
+                ['candles', 'Candles', 'Standard Candlesticks'],
+                ['hollow', 'Hollow', 'Hollow Candles'],
+                ['heikin', 'Heikin', 'Heikin Ashi'],
+                ['bars', 'Bars', 'OHLC Bars'],
+                ['line', 'Line', 'Line Chart'],
+                ['area', 'Area', 'Area Chart'],
+              ] as const
+            ).map(([id, label, tip]) => (
+              <button
+                key={id}
+                type="button"
+                title={tip}
+                onClick={() => setChartStyle(id)}
+                className={`px-1.5 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  chartStyle === id
+                    ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs font-bold'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
           {/* Indicators Modal Trigger */}
           <button
@@ -2414,7 +2512,13 @@ export const TradingViewChart = forwardRef<TradingViewChartHandle, TradingViewCh
 
           <button
             type="button"
-            onClick={() => setIsFullscreen((v) => !v)}
+            onClick={() => {
+              if (isFullscreen && onExitFullscreen) {
+                onExitFullscreen();
+              } else {
+                setIsFullscreen((v) => !v);
+              }
+            }}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 dark:bg-blue-600 text-white hover:opacity-90 transition-opacity font-medium whitespace-nowrap shrink-0"
             title={isFullscreen ? 'Exit Full-Screen (Esc)' : 'Open Full-Screen Chart Terminal'}
           >

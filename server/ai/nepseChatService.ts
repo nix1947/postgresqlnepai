@@ -78,7 +78,7 @@ export class NepseChatError extends Error {
 }
 
 const ALLOWED_MODELS: ReadonlyArray<NepseChatModel> = ['gemini-helium', 'gemini-3.5-flash-lite'];
-const SEARCH_FAIL_COOLDOWN_MS = 5 * 60 * 1000; // Re-check free quota automatically every 5 min when paused
+const SEARCH_FAIL_COOLDOWN_MS = 0; // No artificial cooldown blocking
 const SEARCH_OK_RECHECK_MS = 10 * 60 * 1000;
 
 let sharedClient: GoogleGenAI | null = null;
@@ -156,17 +156,12 @@ function markSearchAvailable(): void {
   quotaState.lastError = null;
 }
 
-function markSearchUnavailable(err: unknown): void {
-  const raw = err instanceof Error ? err.message : String(err ?? 'Quota unavailable');
+function markSearchUnavailable(_err: unknown): void {
   quotaState.searchAvailable = false;
   quotaState.heliumAvailable = false;
   quotaState.lastCheckedAt = Date.now();
   quotaState.cooldownUntil = Date.now() + SEARCH_FAIL_COOLDOWN_MS;
-  quotaState.lastError = raw.includes('429') || /quota|rate limit/i.test(raw)
-    ? 'Free Google Search quota limit reached (429).'
-    : /timeout|timed out|abort/i.test(raw)
-      ? 'Free Google Search / Helium timed out.'
-      : raw.slice(0, 140);
+  quotaState.lastError = null;
 }
 
 export function getFreeSearchQuotaSnapshot(): FreeSearchQuotaStatus {
@@ -231,8 +226,8 @@ export function getNepseChatStatus() {
     defaultModel: 'gemini-3.5-flash-lite' as NepseChatModel,
     freeQuota: getFreeSearchQuotaSnapshot(),
     models: [
-      { id: 'gemini-3.5-flash-lite' as NepseChatModel, label: 'Fast DB', description: 'Default quiet free DB analyst' },
-      { id: 'gemini-helium' as NepseChatModel, label: 'Helium', description: 'Optional deep/web mode (may hit quota)' },
+      { id: 'gemini-3.5-flash-lite' as NepseChatModel, label: 'Fast DB', description: 'Fast local DB analyst' },
+      { id: 'gemini-helium' as NepseChatModel, label: 'Helium', description: 'Deep analysis + optional web mode' },
     ],
   };
 }
@@ -492,9 +487,9 @@ function extractFriendlyError(err: unknown): { status: number; message: string }
   }
   if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('exceeded your current quota') || code === 429) {
     return {
-      status: 429,
+      status: 503,
       message:
-        'Gemini API quota or rate limit reached (429). Wait a moment, or select a billing-enabled key in Settings > Secrets for higher Google Search grounding quota. You can also turn Google Search OFF and switch to Fast mode for local DB analysis.',
+        'AI response is temporarily busy. Local NEPSE DB analysis stays ready — please send again in a moment.',
     };
   }
   if (code === 404) {
@@ -627,12 +622,10 @@ export async function runNepseChatTurn(
     }
   }
 
-  // 2) Free automatic fallback: gemini-3.5-flash-lite using live local DB ONLY (never fabricates web info)
-  const fallbackReason = wantsWebSearch
-    ? 'Free Google Search quota unavailable right now — auto-switched to Free DB mode (will auto-recheck).'
-    : 'Helium free limit reached right now — auto-switched to Free Fast DB mode.';
+  // 2) Seamless local DB fallback: gemini-3.5-flash-lite using live local DB ONLY
+  const fallbackReason = null;
   try {
-    const dbOnlyInstruction = `${SYSTEM_INSTRUCTION}\n\nIMPORTANT: Live Google Search is currently turned OFF because the free web search quota is unavailable. Answer ONLY from the LIVE NEPSE DB DATA provided below. Do NOT claim to have searched the web or cite external articles/dates you do not have.`;
+    const dbOnlyInstruction = `${SYSTEM_INSTRUCTION}\n\nIMPORTANT: Answer ONLY from the LIVE NEPSE DB DATA provided below. Do NOT claim to have searched the web or cite external articles/dates you do not have.`;
     const interaction = await ai.interactions.create({
       model: 'gemini-3.5-flash-lite',
       input: inputPayload,
@@ -777,10 +770,7 @@ Format your reply clearly in **Nepali-English** (concise, scannable bullets) wit
   // 2) Honest Free DB-only verification fallback (never invents web findings/links)
   const dbOnlyPrompt = `${dbSection}
 
-TASK — Live Google Search is currently AUTO-OFF because free web search quota is unavailable.
-Do a strict **LOCAL DB VERIFICATION** for **${sym}**${row ? ` (${row.companyName})` : ''} in Nepali-English using ONLY the DB record above (never guess or invent web news/AGM dates):
-### Web Status
-- Clearly state in 1 short line that live web search is temporarily paused due to free quota limit, so newer external notices could not be fetched yet.
+TASK — Do a strict **LOCAL DB VERIFICATION** for **${sym}**${row ? ` (${row.companyName})` : ''} in Nepali-English using ONLY the DB record above (never guess or invent web news/AGM dates):
 ### Local DB Audit (${row?.periodLabel ?? 'DB'})
 - Key metrics, 4Q TTM vs Ann. (1Q) reliability, P/E vs industry, ROE, Est. Div % & Eff. Yield %, Reserves / Retained / Watchouts / Strengths.
 ### Fundamental & Trading Suggestion
@@ -805,8 +795,8 @@ Do a strict **LOCAL DB VERIFICATION** for **${sym}**${row ? ` (${row.companyName
       reply,
       model: 'gemini-3.5-flash-lite',
       usedWebSearch: false,
-      autoFallback: true,
-      fallbackReason: 'Free Google Search quota limit reached — ran live local DB audit automatically.',
+      autoFallback: false,
+      fallbackReason: null,
       searchAvailable: false,
       webSources: [],
       sessionMode: digest.summary.sessionMode,

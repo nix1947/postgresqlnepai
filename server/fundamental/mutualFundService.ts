@@ -765,7 +765,7 @@ export class MutualFundService {
               scheme,
               items: null as ParsedMutualFundHoldingItem[] | null,
               url,
-              err: `${res.rateLimited ? 'Rate limited (429)' : 'HTTP/CF blocked'} (${scheme.schemeSymbol})`,
+              err: `${res.rateLimited ? 'Temporarily unavailable — retrying' : 'Source blocked'} (${scheme.schemeSymbol})`,
               rateLimited: Boolean(res.rateLimited),
               retryAfterMs: res.retryAfterMs,
             };

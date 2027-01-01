@@ -10,6 +10,7 @@ import {
   Bot,
   Brain,
   Briefcase,
+  Calculator,
   CalendarClock,
   CandlestickChart,
   ChevronDown,
@@ -186,6 +187,9 @@ const LearnAcademyView = lazyWithRetry(() =>
 const EdgeRiskLabView = lazyWithRetry(() =>
   import('./views/EdgeRiskLabView').then((m) => ({ default: m.EdgeRiskLabView }))
 );
+const QuantFormulasView = lazyWithRetry(() =>
+  import('./views/QuantFormulasView').then((m) => ({ default: m.QuantFormulasView }))
+);
 
 const WatchlistChartView = lazyWithRetry(() =>
   import('./views/WatchlistChartView').then((m) => ({ default: m.WatchlistChartView }))
@@ -246,6 +250,7 @@ type NavTab =
   | 'margin-trades'
   | 'learn-academy'
   | 'edge-risk-lab'
+  | 'quant-formulas'
   | 'pro-command';
 
 type NavGroupId = 'start' | 'discovery' | 'research' | 'system';
@@ -277,6 +282,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
       { id: 'ai-agents', label: 'AI Trader & Value Agents', shortLabel: 'AI Agents', icon: Bot },
       { id: 'pro-command', label: 'Track Record & Alerts', shortLabel: 'Track/Alerts', icon: ShieldCheck },
       { id: 'edge-risk-lab', label: 'Edge & Risk Lab', shortLabel: 'Risk Lab', icon: Gauge },
+      { id: 'quant-formulas', label: 'Quant Formulas Lab', shortLabel: 'Quant Lab', icon: Calculator },
       { id: 'learn-academy', label: 'Learn Academy (4-Yr)', shortLabel: 'Academy', icon: GraduationCap },
     ],
   },
@@ -495,10 +501,8 @@ export default function App() {
 
   const loadMeta = useCallback(async (attempt = 0) => {
     try {
-      const [metaRes, schedRes] = await Promise.all([
-        fetch('/api/meta'),
-        fetch('/api/scheduler/status'),
-      ]);
+      const metaRes = await fetch('/api/meta');
+      const schedRes = await fetch('/api/scheduler/status');
       if (!metaRes.ok || !schedRes.ok) {
         throw new Error('Market server returned an unexpected response');
       }
@@ -515,30 +519,26 @@ export default function App() {
         sched,
       });
       setLoadingMeta(false);
-    } catch (err) {
-      if (attempt < 2) {
+    } catch {
+      if (attempt < 3) {
         setTimeout(() => {
           void loadMeta(attempt + 1);
-        }, 1000);
+        }, 1200 * (attempt + 1));
         return;
       }
-      setToast({
-        kind: 'error',
-        text: err instanceof Error ? `Unable to reach server: ${err.message}` : 'Unable to reach server',
-      });
       setLoadingMeta(false);
     }
   }, []);
 
   const loadMasterData = useCallback(async () => {
     const cacheKey = `nepse_master_${equityOnly}_70_v1`;
-    const cached = readInstantCache<MasterScreenerResponse>(cacheKey, 900_000);
+    const cached = readInstantCache<MasterScreenerResponse>(cacheKey, 600_000);
     if (cached) {
       setMasterData(cached);
       setLoadingMaster(false);
-    } else {
-      setLoadingMaster(true);
+      return;
     }
+    setLoadingMaster(true);
     try {
       const res = await fetch(`/api/master-screener?equityOnly=${equityOnly}&annualWeightPct=70`);
       if (res.ok) {
@@ -562,22 +562,25 @@ export default function App() {
   }, [loadMasterData]);
 
   useEffect(() => {
-    // Prefetch Portfolio & Trade Desk JS chunk + API data in background after initial paint
+    // Prefetch Portfolio & Trade Desk JS chunk + API data well after initial paint settles
     const timer = window.setTimeout(() => {
       void import('./views/PortfolioTradeDeskView');
       void prefetchTradeDeskAndPaper();
-    }, 350);
+    }, 4500);
     return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
+    if (dates.length === 0) return;
     const latest = dates[dates.length - 1];
-    const query = latest
-      ? `day=${encodeURIComponent(latest)}&equityOnly=${equityOnly}`
-      : `equityOnly=${equityOnly}`;
+    if (equityOnly && readInstantCache<SymbolInfo[]>('nepse_symbols_v1', 600_000)?.length) {
+      return;
+    }
+    const query = `day=${encodeURIComponent(latest)}&equityOnly=${equityOnly}`;
     fetch(`/api/symbols?${query}`)
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
+        if (!d) return;
         const syms = d.symbols || [];
         setAllSymbols(syms);
         if (equityOnly && syms.length > 0) writeInstantCache('nepse_symbols_v1', syms);
@@ -1797,6 +1800,9 @@ export default function App() {
               )}
               {activeTab === 'edge-risk-lab' && (
                 <EdgeRiskLabView onInspectSymbol={inspectInTerminal} />
+              )}
+              {activeTab === 'quant-formulas' && (
+                <QuantFormulasView onInspectSymbol={inspectInTerminal} />
               )}
               {activeTab === 'pro-command' && (
                 <ProCommandCenterView

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { ACADEMY_TRACKS_YEAR_1_2 } from '../data/academyCurriculumA';
 import { ACADEMY_TRACKS_YEAR_3_4 } from '../data/academyCurriculumB';
+import { ACADEMY_TRACK_QUANT_FORMULAS } from '../data/academyQuantFormulas';
 import { ACADEMY_CASE_STUDIES, ACADEMY_GLOSSARY } from '../data/academyGlossaryAndCases';
 import {
   EMPTY_ACADEMY_PROGRESS,
@@ -28,7 +29,7 @@ import {
 import { AcademyPracticeLab } from '../components/academy/AcademyPracticeLab';
 
 const STORAGE_KEY = 'nepse_academy_progress_v1';
-const ALL_TRACKS = [...ACADEMY_TRACKS_YEAR_1_2, ...ACADEMY_TRACKS_YEAR_3_4];
+const ALL_TRACKS = [...ACADEMY_TRACKS_YEAR_1_2, ...ACADEMY_TRACKS_YEAR_3_4, ACADEMY_TRACK_QUANT_FORMULAS];
 const ALL_LESSONS: AcademyLesson[] = ALL_TRACKS.flatMap((t) => t.lessons);
 const ALL_EXAM_QUESTIONS: Array<AcademyQuizQuestion & { year: AcademyYear; lessonTitle: string }> =
   ALL_LESSONS.flatMap((l) =>

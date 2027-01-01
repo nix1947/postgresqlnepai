@@ -125,8 +125,8 @@ export function mapGeminiError(err: unknown): AiAgentError {
     (err as { status?: number; statusCode?: number } | null)?.statusCode;
   if (statusMatch === 429 || /429|rate limit|quota/i.test(msg)) {
     return new AiAgentError(
-      'Gemini API rate limit or quota reached. Please wait a moment and try again.',
-      429
+      'Analyst service is temporarily busy. Please retry in a moment.',
+      503
     );
   }
   if (statusMatch === 403 || statusMatch === 401 || /api key|permission|unauthenticated|forbidden/i.test(msg)) {

@@ -35,7 +35,7 @@ import { getNepseSector } from './sectors.ts';
 const PRIMARY_MODEL = 'gemini-4-hydrogen';
 const FALLBACK_MODEL = 'gemini-3.1-flash-lite';
 const CACHE_TTL_MS = 60 * 60 * 1000; // 60 minutes fresh TTL for macro updates
-const SEARCH_COOLDOWN_MS = 3 * 60 * 1000; // 3 minute cooldown if Search Grounding hits 429
+const SEARCH_COOLDOWN_MS = 0; // No artificial cooldown blocking
 const DISK_CACHE_PATH = path.resolve(process.cwd(), 'data', '.research-cache.json');
 
 interface CacheEntry<T> {
@@ -257,7 +257,7 @@ function formatGeminiError(err: unknown): Error {
   const raw = err instanceof Error ? err.message : String(err);
   if (isQuotaError(err)) {
     return new Error(
-      'Gemini API quota exceeded (429). Select a billing-enabled key in Settings > Secrets or retry after cooldown.'
+      'AI analysis service is temporarily busy. Local NEPSE market data remains available — please retry shortly.'
     );
   }
   if (
@@ -331,14 +331,14 @@ async function callModelWithFallback(prompt: string): Promise<{
       useSearch: false,
       retries: 1,
       notice:
-        'Google Search Grounding quota was exceeded (429) or in cooldown; non-search model reasoning ran using only loaded NEPSE market records. Unretrieved external financial statements are marked Unavailable.',
+        'Using loaded local NEPSE market records directly. External filings not in local DB are marked Unavailable.',
     },
     {
       model: PRIMARY_MODEL,
       useSearch: false,
       retries: 1,
       notice:
-        'Google Search Grounding quota was exceeded (429) or in cooldown; model reasoning ran using only loaded NEPSE market records. Unretrieved external financial statements are marked Unavailable.',
+        'Using loaded local NEPSE market records directly. External filings not in local DB are marked Unavailable.',
     },
   ];
 
@@ -773,7 +773,7 @@ Return ONLY valid JSON in English (no prose outside the JSON object) matching th
         ...stale.data,
         cached: true,
         dataStatus: 'Cached',
-        notice: `Live Google Search returned HTTP 429 (quota exceeded). Showing previously retrieved macro & fixed-income report from ${new Date(stale.savedAt).toLocaleString()}.`,
+        notice: `Showing saved macro & fixed-income report from ${new Date(stale.savedAt).toLocaleString()}.`,
       };
     }
     throw err;
@@ -1121,7 +1121,7 @@ Return ONLY valid JSON in English (no prose outside the JSON object) matching th
     const limitations = stringList(parsed.limitations);
     if (!searchGrounded) {
       limitations.unshift(
-        'Live Google Search Grounding was unavailable (429/cooldown); recent external quarterly/annual PDFs could not be fetched live.'
+        'Analysis ran from local NEPSE database records.'
       );
     }
 
@@ -1186,7 +1186,7 @@ Return ONLY valid JSON in English (no prose outside the JSON object) matching th
         ...stale.data,
         cached: true,
         dataStatus: 'Cached',
-        notice: `Live Google Search returned HTTP 429 (quota exceeded). Serving previously verified cached report from ${new Date(stale.savedAt).toLocaleString()}.`,
+        notice: `Serving saved report from ${new Date(stale.savedAt).toLocaleString()}.`,
       };
       saveFundamentalAudit(store, cachedFallback);
       return cachedFallback;

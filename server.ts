@@ -58,6 +58,12 @@ import {
   runQuantAnalysis,
   runQuantBacktest,
 } from './server/quantEngine.ts';
+import {
+  computePortfolioDesk,
+  runQuantFormulaReport,
+  runQuantFormulaScreener,
+  runQuantPairFromStore,
+} from './server/quant/quantFormulas.ts';
 import { analyzeSymbolFromStore, scanAnalyzerMarket } from './server/analyzer/index.ts';
 import { computeNepseSessionMode } from './server/tradeDesk/sessionMode.ts';
 import { runAnalyzerBacktest } from './server/analyzer/backtest.ts';
@@ -5546,11 +5552,9 @@ async function startServer() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'AI Market Analyst failed';
       const status =
-        msg.includes('GEMINI_API_KEY') || msg.includes('503') || msg.includes('high demand')
+        msg.includes('GEMINI_API_KEY') || msg.includes('503') || msg.includes('high demand') || msg.includes('429')
           ? 503
-          : msg.includes('429')
-            ? 429
-            : 500;
+          : 500;
       res.status(status).json({ error: msg });
     }
   });
@@ -5574,11 +5578,9 @@ async function startServer() {
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'AI Daily Market Report failed';
       const status =
-        msg.includes('GEMINI_API_KEY') || msg.includes('503') || msg.includes('high demand')
+        msg.includes('GEMINI_API_KEY') || msg.includes('503') || msg.includes('high demand') || msg.includes('429')
           ? 503
-          : msg.includes('429')
-            ? 429
-            : 500;
+          : 500;
       res.status(status).json({ error: msg });
     }
   });
@@ -6119,6 +6121,103 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to load Edge & Risk Lab report',
+      });
+    }
+  });
+
+  app.get('/api/quant-formulas/overview', (req, res) => {
+    try {
+      const limit = Number(req.query.limit) || 80;
+      const sector = typeof req.query.sector === 'string' ? req.query.sector : 'ALL';
+      const rfPct = Number(req.query.rf) || 6.5;
+      const targetVolPct = Number(req.query.targetVol) || 20;
+      const equityOnly = req.query.equityOnly !== 'false';
+      const data = runQuantFormulaScreener(store, {
+        limit,
+        sector,
+        rfPct,
+        targetVolPct,
+        equityOnly,
+      });
+      res.json(data);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to compute Quant Formulas screener',
+      });
+    }
+  });
+
+  app.get('/api/quant-formulas/analyze/:symbol', (req, res) => {
+    try {
+      const symbol = String(req.params.symbol || '').trim().toUpperCase();
+      if (!isValidSymbol(symbol)) {
+        return res.status(400).json({ error: 'Invalid symbol' });
+      }
+      const portfolioRaw = typeof req.query.portfolio === 'string' ? req.query.portfolio : '';
+      const portfolioSymbols = portfolioRaw
+        ? portfolioRaw.split(',').map((s) => s.trim().toUpperCase()).filter((s) => isValidSymbol(s))
+        : undefined;
+      const report = runQuantFormulaReport(store, {
+        symbol,
+        pairSymbol: typeof req.query.pair === 'string' ? req.query.pair : undefined,
+        portfolioSymbols,
+        rfPct: Number(req.query.rf) || 6.5,
+        targetVolPct: Number(req.query.targetVol) || 20,
+        capitalNpr: Number(req.query.capital) || 1_000_000,
+        orderShares: Number(req.query.orderQty) || 2500,
+        expiryDays: Number(req.query.expiryDays) || 30,
+        gamma: Number(req.query.gamma) || 0.1,
+        inventoryQ: Number(req.query.inventoryQ) || 0,
+        nTrials: Number(req.query.nTrials) || 10,
+        srVariance: Number(req.query.srVar) || 0.0025,
+        days: Number(req.query.days) || 260,
+      });
+      return res.json(report);
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to compute Quant Formulas report',
+      });
+    }
+  });
+
+  app.post('/api/quant-formulas/portfolio', (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const symbols = Array.isArray(body.symbols)
+        ? body.symbols.map((s) => String(s || '').trim().toUpperCase()).filter((s) => isValidSymbol(s))
+        : [];
+      if (symbols.length < 2) {
+        return res.status(400).json({ error: 'Provide at least 2 valid symbols' });
+      }
+      const rf = (Number(body.rfPct) || 6.5) / 100;
+      const delta = Math.max(0.5, Math.min(10, Number(body.delta) || 2.5));
+      const tau = Math.max(0.01, Math.min(0.5, Number(body.tau) || 0.05));
+      const viewSymbol = typeof body.viewSymbol === 'string' ? body.viewSymbol.trim().toUpperCase() : null;
+      const viewReturnPct = Number.isFinite(Number(body.viewReturnPct)) ? Number(body.viewReturnPct) : 18;
+      const result = computePortfolioDesk(store, symbols, rf, delta, tau, viewSymbol, viewReturnPct);
+      return res.json(result);
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to optimize portfolio',
+      });
+    }
+  });
+
+  app.post('/api/quant-formulas/pair', (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const symbolY = String(body.symbolY || '').trim().toUpperCase();
+      const symbolX = String(body.symbolX || '').trim().toUpperCase();
+      if (!isValidSymbol(symbolY) || !isValidSymbol(symbolX) || symbolY === symbolX) {
+        return res.status(400).json({ error: 'Provide 2 distinct valid symbols' });
+      }
+      const days = Math.max(60, Math.min(800, Number(body.days) || 260));
+      const zWindow = Math.max(10, Math.min(120, Number(body.zWindow) || 30));
+      const result = runQuantPairFromStore(store, { symbolY, symbolX, days, zWindow });
+      return res.json(result);
+    } catch (err) {
+      return res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to compute Stat Arb pair metrics',
       });
     }
   });

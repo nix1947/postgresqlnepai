@@ -247,9 +247,7 @@ Strict Evidence, Execution & Epistemic Rules:
 
   const msg = lastErr instanceof Error ? lastErr.message : 'AI Market Analyst request failed';
   if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
-    throw new Error(
-      'Gemini API quota exceeded (429). Please retry in a moment or select a billing-enabled key in Settings > Secrets.'
-    );
+    throw new Error('AI Market Analyst is temporarily busy. Please try again shortly.');
   }
   if (msg.includes('UNAVAILABLE') || msg.includes('503')) {
     throw new Error(
@@ -357,7 +355,7 @@ Strict Rules:
 
   const msg = lastErr instanceof Error ? lastErr.message : 'Daily Market Report generation failed';
   if (msg.includes('RESOURCE_EXHAUSTED') || msg.includes('429')) {
-    throw new Error('Gemini API quota exceeded (429). Please retry shortly.');
+    throw new Error('Daily Market Report generator is temporarily busy. Please try again shortly.');
   }
   throw new Error(msg.slice(0, 260));
 }

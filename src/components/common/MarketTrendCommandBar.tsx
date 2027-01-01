@@ -57,13 +57,18 @@ export const MarketTrendCommandBar: React.FC = () => {
   }, [sessionMode]);
 
   useEffect(() => {
-    void loadPulse();
+    const startTimer = window.setTimeout(() => {
+      void loadPulse();
+    }, 1200);
     const id = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void loadPulse();
       }
     }, 90_000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearTimeout(startTimer);
+      window.clearInterval(id);
+    };
   }, [loadPulse]);
 
   if (!pulse) {

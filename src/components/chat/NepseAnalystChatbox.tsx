@@ -559,17 +559,11 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
                 setUseWebSearch((v) => !v);
               }
             }}
-            title={
-              searchAutoPaused
-                ? 'Free Google Search quota limit reached — click to re-check now (auto-rechecks every 5 min)'
-                : 'Auto-uses free Google Search when available; auto-switches to Free Fast DB mode if quota hits limit'
-            }
+            title="Toggle Google Search grounding with live local DB context"
             className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
               effectiveSearchOn
                 ? 'bg-blue-600 text-white border-blue-600'
-                : searchAutoPaused
-                  ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50'
-                  : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             {probingQuota ? (
@@ -579,12 +573,10 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
             )}
             <span>
               {probingQuota
-                ? 'Checking free Search…'
+                ? 'Checking Search…'
                 : effectiveSearchOn
-                  ? 'Search: ON (Free)'
-                  : searchAutoPaused
-                    ? 'Search: Auto-OFF · Recheck'
-                    : 'Search: OFF'}
+                  ? 'Search: ON'
+                  : 'Search: Local DB'}
             </span>
           </button>
 
@@ -593,27 +585,14 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
               type="button"
               disabled={sending}
               onClick={() => void verifySymbolWithWeb(activeSymbol)}
-              title={
-                searchAutoPaused
-                  ? `Free web search paused — runs live local DB audit for ${activeSymbol.toUpperCase()}`
-                  : `Search latest annual report, early info & notices for ${activeSymbol.toUpperCase()} and verify/contradict against local DB`
-              }
+              title={`Audit ${activeSymbol.toUpperCase()} against latest local DB records and available news`}
               className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-[10px] font-semibold cursor-pointer disabled:opacity-50"
             >
               <SearchCheck className="w-3 h-3" />
-              <span>
-                {searchAutoPaused
-                  ? `Audit ${activeSymbol.toUpperCase()} (DB)`
-                  : `Verify ${activeSymbol.toUpperCase()} vs Web`}
-              </span>
+              <span>{`Audit ${activeSymbol.toUpperCase()}`}</span>
             </button>
           )}
         </div>
-        {searchAutoPaused && (
-          <div className="text-[10px] text-amber-700 dark:text-amber-300/90 leading-snug">
-            Free web quota limit reached — auto-switched to <strong>Free Fast DB mode</strong> (zero cost). Will auto-enable when free quota returns.
-          </div>
-        )}
       </div>
 
       {/* Scrollable Message Thread */}
@@ -667,8 +646,8 @@ export const NepseAnalystChatbox: React.FC<NepseAnalystChatboxProps> = ({
               )}
             </div>
             {msg.role === 'assistant' && msg.autoFallback && (
-              <div className="mt-1 px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-900/60 text-[9.5px] text-amber-800 dark:text-amber-300 max-w-[92%]">
-                Free web search auto-paused · Answered from live local DB only
+              <div className="mt-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700/60 text-[9.5px] text-slate-600 dark:text-slate-300 max-w-[92%]">
+                Answered using live local DB data
               </div>
             )}
             {msg.role === 'assistant' &&
