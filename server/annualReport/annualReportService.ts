@@ -18,6 +18,9 @@ import type {
   AnnualIncomeStatementRecord,
   AnnualMonitorStatusResponse,
   AnnualReportDocumentRecord,
+  AnnualScreenerQuery,
+  AnnualScreenerResponse,
+  AnnualScreenerRow,
   AnnualValidationCheckRecord,
   AnnualValuationAssumptions,
 } from '../../src/types/annualReportSuite.ts';
@@ -26,6 +29,10 @@ import {
   computeAnnualValuation,
   type AnnualAnalysisSeriesInput,
 } from './analysisEngine.ts';
+import {
+  evaluateCompanyForScreener,
+  filterAndSortScreenerRows,
+} from './screenerEngine.ts';
 import {
   discoverAnnualReportsForCompany,
   discoverMerolaganiAnnualReports,
@@ -657,9 +664,26 @@ export class AnnualReportSuiteService {
           ) VALUES (?, ?, ?, ?, ?, ?, 'rupees', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(symbol, fiscal_year, is_consolidated) DO UPDATE SET
             document_id = excluded.document_id,
-            total_assets = COALESCE(excluded.total_assets, annual_balance_sheet.total_assets),
-            total_liabilities = COALESCE(excluded.total_liabilities, annual_balance_sheet.total_liabilities),
-            total_equity = COALESCE(excluded.total_equity, annual_balance_sheet.total_equity),
+            is_audited = excluded.is_audited,
+            total_assets = excluded.total_assets,
+            current_assets = excluded.current_assets,
+            non_current_assets = excluded.non_current_assets,
+            cash_and_equivalents = excluded.cash_and_equivalents,
+            investments = excluded.investments,
+            loans_and_receivables = excluded.loans_and_receivables,
+            property_plant_equipment = excluded.property_plant_equipment,
+            intangible_assets = excluded.intangible_assets,
+            total_liabilities = excluded.total_liabilities,
+            borrowings = excluded.borrowings,
+            deposits = excluded.deposits,
+            current_liabilities = excluded.current_liabilities,
+            non_current_liabilities = excluded.non_current_liabilities,
+            share_capital = excluded.share_capital,
+            reserves = excluded.reserves,
+            retained_earnings = excluded.retained_earnings,
+            total_equity = excluded.total_equity,
+            raw_labels_json = excluded.raw_labels_json,
+            page_refs_json = excluded.page_refs_json,
             validation_status = excluded.validation_status,
             updated_at = excluded.updated_at`,
           [
@@ -703,9 +727,26 @@ export class AnnualReportSuiteService {
           ) VALUES (?, ?, ?, ?, ?, ?, 'rupees', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(symbol, fiscal_year, is_consolidated) DO UPDATE SET
             document_id = excluded.document_id,
-            revenue = COALESCE(excluded.revenue, annual_income_statement.revenue),
-            profit_after_tax = COALESCE(excluded.profit_after_tax, annual_income_statement.profit_after_tax),
-            eps = COALESCE(excluded.eps, annual_income_statement.eps),
+            is_audited = excluded.is_audited,
+            revenue = excluded.revenue,
+            operating_revenue = excluded.operating_revenue,
+            other_income = excluded.other_income,
+            investment_income = excluded.investment_income,
+            interest_income = excluded.interest_income,
+            net_interest_income = excluded.net_interest_income,
+            premium_income = excluded.premium_income,
+            operating_expenses = excluded.operating_expenses,
+            employee_expenses = excluded.employee_expenses,
+            finance_costs = excluded.finance_costs,
+            depreciation = excluded.depreciation,
+            impairment = excluded.impairment,
+            tax_expenses = excluded.tax_expenses,
+            ebitda = excluded.ebitda,
+            profit_before_tax = excluded.profit_before_tax,
+            profit_after_tax = excluded.profit_after_tax,
+            eps = excluded.eps,
+            raw_labels_json = excluded.raw_labels_json,
+            page_refs_json = excluded.page_refs_json,
             validation_status = excluded.validation_status,
             updated_at = excluded.updated_at`,
           [
@@ -747,8 +788,14 @@ export class AnnualReportSuiteService {
           ) VALUES (?, ?, ?, ?, ?, 'rupees', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(symbol, fiscal_year, is_consolidated) DO UPDATE SET
             document_id = excluded.document_id,
-            operating_cash_flow = COALESCE(excluded.operating_cash_flow, annual_cash_flow.operating_cash_flow),
-            closing_cash = COALESCE(excluded.closing_cash, annual_cash_flow.closing_cash),
+            operating_cash_flow = excluded.operating_cash_flow,
+            investing_cash_flow = excluded.investing_cash_flow,
+            financing_cash_flow = excluded.financing_cash_flow,
+            net_cash_change = excluded.net_cash_change,
+            opening_cash = excluded.opening_cash,
+            closing_cash = excluded.closing_cash,
+            raw_labels_json = excluded.raw_labels_json,
+            page_refs_json = excluded.page_refs_json,
             validation_status = excluded.validation_status,
             updated_at = excluded.updated_at`,
           [
@@ -1007,12 +1054,32 @@ export class AnnualReportSuiteService {
             working_capital_efficiency, not_applicable_fields_json, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(symbol, fiscal_year) DO UPDATE SET
+            sector_group = excluded.sector_group,
             roe_pct = excluded.roe_pct,
             roa_pct = excluded.roa_pct,
+            roic_pct = excluded.roic_pct,
+            gross_margin_pct = excluded.gross_margin_pct,
+            operating_margin_pct = excluded.operating_margin_pct,
             net_margin_pct = excluded.net_margin_pct,
+            roi_pct = excluded.roi_pct,
+            revenue_growth_pct = excluded.revenue_growth_pct,
+            eps_growth_pct = excluded.eps_growth_pct,
+            net_profit_growth_pct = excluded.net_profit_growth_pct,
+            book_value_growth_pct = excluded.book_value_growth_pct,
+            dividend_growth_pct = excluded.dividend_growth_pct,
             cagr_3y_profit_pct = excluded.cagr_3y_profit_pct,
             cagr_5y_profit_pct = excluded.cagr_5y_profit_pct,
             cagr_10y_profit_pct = excluded.cagr_10y_profit_pct,
+            debt_to_equity = excluded.debt_to_equity,
+            current_ratio = excluded.current_ratio,
+            quick_ratio = excluded.quick_ratio,
+            interest_coverage = excluded.interest_coverage,
+            ocf_to_net_profit = excluded.ocf_to_net_profit,
+            cash_flow_growth_pct = excluded.cash_flow_growth_pct,
+            asset_turnover = excluded.asset_turnover,
+            inventory_turnover = excluded.inventory_turnover,
+            receivables_turnover = excluded.receivables_turnover,
+            working_capital_efficiency = excluded.working_capital_efficiency,
             not_applicable_fields_json = excluded.not_applicable_fields_json,
             updated_at = excluded.updated_at`,
           [
@@ -1060,10 +1127,22 @@ export class AnnualReportSuiteService {
             intrinsic_value, margin_of_safety_pct, assumptions_json, updated_at
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(symbol, fiscal_year) DO UPDATE SET
+            sector_group = excluded.sector_group,
+            sector_method = excluded.sector_method,
             market_price = excluded.market_price,
             market_price_date = excluded.market_price_date,
+            outstanding_shares = excluded.outstanding_shares,
+            eps = excluded.eps,
+            bvps = excluded.bvps,
             pe_ratio = excluded.pe_ratio,
             pb_ratio = excluded.pb_ratio,
+            ev_to_ebitda = excluded.ev_to_ebitda,
+            dividend_yield_pct = excluded.dividend_yield_pct,
+            market_cap_npr = excluded.market_cap_npr,
+            enterprise_value_npr = excluded.enterprise_value_npr,
+            dcf_value = excluded.dcf_value,
+            ddm_value = excluded.ddm_value,
+            residual_income_value = excluded.residual_income_value,
             intrinsic_value = excluded.intrinsic_value,
             margin_of_safety_pct = excluded.margin_of_safety_pct,
             assumptions_json = excluded.assumptions_json,
@@ -1457,6 +1536,8 @@ export class AnnualReportSuiteService {
   public async runDiscoveryScan(opts: {
     limit?: number;
     symbols?: string[];
+    fiscalYear?: string;
+    fiscalYears?: string[];
     rateLimitMs?: number;
     forceReprocess?: boolean;
   } = {}): Promise<{
@@ -1468,55 +1549,78 @@ export class AnnualReportSuiteService {
     failedCount: number;
     merolaganiCandidatesFound: number;
     companyWebCandidatesFound: number;
+    targetFiscalYears: string[];
   }> {
     const start = Date.now();
     this.setState('is_running', true);
     this.syncExistingMetadataReadOnly();
-    await this.syncCompanyDirectory().catch(() => null);
 
     const cal = getNepalFiscalYearCalendarContext();
     const limit = Math.max(1, Math.min(opts.limit ?? 30, 500));
     const rateLimitMs = opts.rateLimitMs ?? 300;
     const skipIfSynced = !opts.forceReprocess;
 
-    // Fetch centralized Merolagani ?type=ANNUAL feed ONCE per scan (avoids visiting 250+ pages for index)
-    const merolaganiFeed = await discoverMerolaganiAnnualReports().catch(() => ({
-      candidates: [],
-      errors: [],
-    }));
-    const merolaganiIndex = merolaganiFeed.candidates;
+    // Normalize optional target FY filter (supports single back-date FY or multi-FY backfill)
+    const rawTargetFys = [
+      ...(Array.isArray(opts.fiscalYears) ? opts.fiscalYears : []),
+      ...(typeof opts.fiscalYear === 'string' && opts.fiscalYear.trim() && opts.fiscalYear.trim().toUpperCase() !== 'ALL'
+        ? [opts.fiscalYear.trim()]
+        : []),
+    ];
+    const targetFiscalYears = [...new Set(rawTargetFys.map((f) => normalizeFiscalYear(f)).filter(Boolean))];
+    const targetFySet = targetFiscalYears.length > 0 ? new Set(targetFiscalYears) : null;
 
-    let companies: AnnualCompanyRecord[] = [];
-    if (opts.symbols && opts.symbols.length > 0) {
-      const want = opts.symbols.map((s) => s.trim().toUpperCase()).filter(Boolean);
-      const placeholders = want.map(() => '?').join(',');
-      companies = this.db
-        .query<{
-          symbol: string;
-          company_name: string;
-          company_id: string | null;
-          security_id: string | null;
-          sector: string;
-          sub_sector: string | null;
-          official_website: string | null;
-          ir_url: string | null;
-          status: string;
-          last_discovered_at: string;
-        }>(`SELECT * FROM annual_company_registry WHERE symbol IN (${placeholders})`, want)
-        .map((r) => ({
-          symbol: r.symbol,
-          companyName: r.company_name,
-          companyId: r.company_id,
-          securityId: r.security_id,
-          sector: r.sector,
-          subSector: r.sub_sector,
-          officialWebsite: r.official_website,
-          irUrl: r.ir_url,
-          status: r.status,
-          lastDiscoveredAt: r.last_discovered_at,
-        }));
-    } else {
-      companies = this.db
+    const loadCompanies = (): AnnualCompanyRecord[] => {
+      const nowFallback = new Date().toISOString();
+      if (opts.symbols && opts.symbols.length > 0) {
+        const want = [...new Set(opts.symbols.map((s) => s.trim().toUpperCase()).filter(Boolean))];
+        const placeholders = want.map(() => '?').join(',');
+        const found = this.db
+          .query<{
+            symbol: string;
+            company_name: string;
+            company_id: string | null;
+            security_id: string | null;
+            sector: string;
+            sub_sector: string | null;
+            official_website: string | null;
+            ir_url: string | null;
+            status: string;
+            last_discovered_at: string;
+          }>(`SELECT * FROM annual_company_registry WHERE symbol IN (${placeholders})`, want)
+          .map((r) => ({
+            symbol: r.symbol,
+            companyName: r.company_name,
+            companyId: r.company_id,
+            securityId: r.security_id,
+            sector: r.sector,
+            subSector: r.sub_sector,
+            officialWebsite: r.official_website,
+            irUrl: r.ir_url,
+            status: r.status,
+            lastDiscoveredAt: r.last_discovered_at,
+          }));
+        const foundSet = new Set(found.map((c) => c.symbol.toUpperCase()));
+        for (const sym of want) {
+          if (!foundSet.has(sym)) {
+            found.push({
+              symbol: sym,
+              companyName: sym,
+              companyId: null,
+              securityId: null,
+              sector: getNepseSector(sym),
+              subSector: null,
+              officialWebsite: null,
+              irUrl: null,
+              status: 'Active',
+              lastDiscoveredAt: nowFallback,
+            });
+          }
+        }
+        return found;
+      }
+
+      const registered = this.db
         .query<{
           symbol: string;
           company_name: string;
@@ -1541,6 +1645,51 @@ export class AnnualReportSuiteService {
           status: r.status,
           lastDiscoveredAt: r.last_discovered_at,
         }));
+      const seen = new Set(registered.map((c) => c.symbol.toUpperCase()));
+      if (registered.length < limit) {
+        const docSyms = this.db.query<{ symbol: string }>(
+          'SELECT DISTINCT symbol FROM annual_report_documents ORDER BY symbol ASC'
+        );
+        for (const row of docSyms) {
+          const sym = String(row.symbol || '').trim().toUpperCase();
+          if (!sym || seen.has(sym)) continue;
+          seen.add(sym);
+          registered.push({
+            symbol: sym,
+            companyName: sym,
+            companyId: null,
+            securityId: null,
+            sector: getNepseSector(sym),
+            subSector: null,
+            officialWebsite: null,
+            irUrl: null,
+            status: 'Active',
+            lastDiscoveredAt: nowFallback,
+          });
+          if (registered.length >= limit) break;
+        }
+      }
+      return registered;
+    };
+
+    let companies = loadCompanies();
+    // Refresh NEPSE directory when running a broad scan or if any requested symbol is not yet in registry
+    const needsDirectoryRefresh =
+      !opts.symbols?.length ||
+      companies.some((c) => {
+        const exists = this.queryOne<{ symbol: string }>(
+          'SELECT symbol FROM annual_company_registry WHERE symbol = ?',
+          [c.symbol]
+        );
+        const alreadyAllSynced =
+          skipIfSynced &&
+          targetFySet !== null &&
+          targetFiscalYears.every((fy) => this.isFiscalYearSynced(c.symbol, fy));
+        return !exists && !alreadyAllSynced;
+      });
+    if (needsDirectoryRefresh) {
+      await this.syncCompanyDirectory().catch(() => null);
+      companies = loadCompanies();
     }
 
     let newlyDownloaded = 0;
@@ -1548,11 +1697,34 @@ export class AnnualReportSuiteService {
     let skippedAlreadySynced = 0;
     let pendingCount = 0;
     let failedCount = 0;
-    let merolaganiCandidatesFound = merolaganiIndex.length;
     let companyWebCandidatesFound = 0;
     const nowIso = new Date().toISOString();
 
+    const companiesToScan: AnnualCompanyRecord[] = [];
     for (const company of companies) {
+      // Fast skip: when specific target FY(s) are requested and ALL are already synced for this company, skip crawling completely
+      if (skipIfSynced && targetFySet) {
+        const missingFys = targetFiscalYears.filter((fy) => !this.isFiscalYearSynced(company.symbol, fy));
+        if (missingFys.length === 0) {
+          skippedAlreadySynced += targetFiscalYears.length;
+          continue;
+        }
+      }
+      companiesToScan.push(company);
+    }
+
+    // Fetch centralized Merolagani ?type=ANNUAL feed ONCE per scan (only if at least one company needs scanning)
+    const merolaganiFeed =
+      companiesToScan.length > 0
+        ? await discoverMerolaganiAnnualReports().catch(() => ({
+            candidates: [],
+            errors: [],
+          }))
+        : { candidates: [], errors: [] };
+    const merolaganiIndex = merolaganiFeed.candidates;
+    let merolaganiCandidatesFound = merolaganiIndex.length;
+
+    for (const company of companiesToScan) {
       try {
         const { candidates } = await discoverAnnualReportsForCompany({
           company,
@@ -1562,9 +1734,24 @@ export class AnnualReportSuiteService {
         companyWebCandidatesFound += candidates.filter((c) => c.sourceType.startsWith('company_')).length;
         merolaganiCandidatesFound += candidates.filter((c) => c.sourceType === 'merolagani_annual').length;
 
-        if (candidates.length === 0) {
+        // Filter candidates to requested target FY(s) when user selected specific back-date FY(s)
+        const scopedCandidates = targetFySet
+          ? candidates.filter((c) => c.fiscalYear && targetFySet.has(normalizeFiscalYear(c.fiscalYear)))
+          : candidates;
+
+        const pendingFysToMark = targetFySet
+          ? targetFiscalYears.filter(
+              (fy) =>
+                !this.isFiscalYearSynced(company.symbol, fy) &&
+                !scopedCandidates.some((c) => c.fiscalYear && normalizeFiscalYear(c.fiscalYear) === fy)
+            )
+          : scopedCandidates.length === 0
+            ? [cal.latestCompletedFy]
+            : [];
+
+        for (const pFy of pendingFysToMark) {
           pendingCount++;
-          const pendId = `ard_${company.symbol}_${cal.latestCompletedFy.replace(/\//g, '-')}_v1`;
+          const pendId = `ard_${company.symbol}_${pFy.replace(/\//g, '-')}_v1`;
           this.db.run(
             `INSERT INTO annual_report_documents (
               id, symbol, fiscal_year, report_type, title, source_priority, source_type,
@@ -1575,12 +1762,15 @@ export class AnnualReportSuiteService {
               last_checked_at = excluded.last_checked_at,
               error_message = CASE WHEN annual_report_documents.download_status = 'downloaded' THEN annual_report_documents.error_message ELSE 'Pending / Not Yet Available' END,
               updated_at = excluded.updated_at`,
-            [pendId, company.symbol, cal.latestCompletedFy, `${company.symbol} Annual Report ${cal.latestCompletedFy}`, nowIso, nowIso]
+            [pendId, company.symbol, pFy, `${company.symbol} Annual Report ${pFy}`, nowIso, nowIso]
           );
+        }
+
+        if (scopedCandidates.length === 0) {
           continue;
         }
 
-        for (const cand of candidates) {
+        for (const cand of scopedCandidates) {
           if (!cand.fiscalYear) {
             this.logEvent({
               symbol: company.symbol,
@@ -1591,13 +1781,14 @@ export class AnnualReportSuiteService {
             });
             continue;
           }
-          if (skipIfSynced && this.isFiscalYearSynced(company.symbol, cand.fiscalYear)) {
+          const candFy = normalizeFiscalYear(cand.fiscalYear);
+          if (skipIfSynced && this.isFiscalYearSynced(company.symbol, candFy)) {
             skippedAlreadySynced++;
             continue;
           }
           const dl = await this.downloadAndProcessCandidate({
             symbol: company.symbol,
-            fiscalYear: cand.fiscalYear,
+            fiscalYear: candFy,
             title: cand.title,
             sourceUrl: cand.sourceUrl,
             sourceType: cand.sourceType,
@@ -1638,13 +1829,15 @@ export class AnnualReportSuiteService {
       failedCount,
       merolaganiCandidatesFound,
       companyWebCandidatesFound,
+      targetFiscalYears,
       durationMs: Date.now() - start,
     });
 
+    const fyLabel = targetFiscalYears.length > 0 ? targetFiscalYears.join(', ') : 'ALL FYs';
     this.logEvent({
       action: 'daily_scan_completed',
       status: 'success',
-      message: `Scanned ${companies.length} (Merolagani + Company Web): ${newlyDownloaded} new, ${skippedAlreadySynced} already synced (skipped), ${skippedDuplicates} duplicates, ${pendingCount} pending, ${failedCount} failed.`,
+      message: `Scanned ${companies.length} [${fyLabel}] (Merolagani + Company Web): ${newlyDownloaded} new, ${skippedAlreadySynced} already synced (skipped), ${skippedDuplicates} duplicates, ${pendingCount} pending, ${failedCount} failed.`,
       durationMs: Date.now() - start,
     });
 
@@ -1657,6 +1850,7 @@ export class AnnualReportSuiteService {
       failedCount,
       merolaganiCandidatesFound,
       companyWebCandidatesFound,
+      targetFiscalYears,
     };
   }
 
@@ -2145,6 +2339,78 @@ export class AnnualReportSuiteService {
       recentLogs,
       validationIssues,
     };
+  }
+
+  public getScreenerData(
+    query: AnnualScreenerQuery = {},
+    valuationOverrides: Partial<AnnualValuationAssumptions> = {}
+  ): AnnualScreenerResponse {
+    this.syncExistingMetadataReadOnly();
+
+    const registryRows = this.db.query<{ symbol: string; company_name: string; sector: string }>(
+      'SELECT symbol, company_name, sector FROM annual_company_registry'
+    );
+    const registryMap = new Map<string, { companyName: string; sector: string }>();
+    for (const r of registryRows) {
+      registryMap.set(String(r.symbol).toUpperCase(), {
+        companyName: String(r.company_name || r.symbol),
+        sector: String(r.sector || getNepseSector(r.symbol)),
+      });
+    }
+
+    const symSet = new Set<string>();
+    for (const t of ['annual_balance_sheet', 'annual_income_statement', 'annual_cash_flow']) {
+      try {
+        for (const r of this.db.query<{ symbol: string }>(`SELECT DISTINCT symbol FROM ${t}`)) {
+          if (r.symbol) symSet.add(String(r.symbol).toUpperCase());
+        }
+      } catch {
+        // table optional
+      }
+    }
+
+    const allRows: AnnualScreenerRow[] = [];
+    for (const symbol of [...symSet].sort()) {
+      const meta = registryMap.get(symbol);
+      const sector = meta?.sector || getNepseSector(symbol);
+      const { sectorGroup } = classifySectorGroup(symbol, undefined, sector);
+      const stmts = this.getCompanyStatements(symbol);
+      const divRows = this.db.query<{
+        fiscal_year: string;
+        bonus_pct: number | null;
+        cash_pct: number | null;
+        total_pct: number | null;
+      }>(
+        'SELECT fiscal_year, bonus_pct, cash_pct, total_pct FROM annual_dividend_history WHERE symbol = ? ORDER BY fiscal_year ASC',
+        [symbol]
+      );
+      const priceSnap = this.getLatestMarketPrice(symbol);
+      const evaluated = evaluateCompanyForScreener(
+        {
+          symbol,
+          companyName: meta?.companyName || symbol,
+          sector,
+          sectorGroup,
+          balanceSheets: stmts.balanceSheets,
+          incomeStatements: stmts.incomeStatements,
+          cashFlows: stmts.cashFlows,
+          notes: stmts.notes,
+          documents: stmts.documents,
+          dividends: divRows.map((d) => ({
+            fiscalYear: String(d.fiscal_year),
+            bonusPct: d.bonus_pct,
+            cashPct: d.cash_pct,
+            totalPct: d.total_pct,
+          })),
+          marketPrice: priceSnap.price,
+          marketPriceDate: priceSnap.date,
+        },
+        valuationOverrides
+      );
+      if (evaluated) allRows.push(evaluated);
+    }
+
+    return filterAndSortScreenerRows(allRows, query);
   }
 
   public getSafePdfPath(documentId: string): string | null {

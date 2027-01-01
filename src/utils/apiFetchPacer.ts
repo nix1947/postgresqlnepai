@@ -7,9 +7,32 @@
  * - Automatically retries transient HTTP 429 responses silently with backoff
  */
 
-const MAX_CONCURRENT = 2;
-const MIN_GAP_MS = 80;
-const MAX_429_RETRIES = 3;
+const MAX_CONCURRENT = 6;
+const MIN_GAP_MS = 40;
+const MAX_429_RETRIES = 2;
+
+const PRIORITY_PREFIXES = [
+  '/api/analyzer/',
+  '/api/symbol/',
+  '/api/live/stock/',
+  '/api/live/depth/',
+  '/api/symbols',
+];
+
+function isPriorityApiUrl(input: RequestInfo | URL): boolean {
+  try {
+    const raw =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    const u = raw.startsWith('/') ? raw : new URL(raw, window.location.origin).pathname;
+    return PRIORITY_PREFIXES.some((p) => u.startsWith(p));
+  } catch {
+    return false;
+  }
+}
 
 interface QueueTask {
   run: () => void;
@@ -75,12 +98,27 @@ export function installApiFetchPacer(): void {
       return nativeFetch(input, init);
     }
 
+    // Priority interactive chart / analyzer requests bypass the background queue
+    if (isPriorityApiUrl(input)) {
+      return (async () => {
+        for (let attempt = 0; attempt <= MAX_429_RETRIES; attempt++) {
+          const res = await nativeFetch(input, init);
+          if (res.status === 429 && attempt < MAX_429_RETRIES) {
+            await sleep(500 * 2 ** attempt + Math.floor(Math.random() * 150));
+            continue;
+          }
+          return res;
+        }
+        return nativeFetch(input, init);
+      })();
+    }
+
     return new Promise<Response>((resolve, reject) => {
       const execute = async (attempt: number) => {
         try {
           const res = await nativeFetch(input, init);
           if (res.status === 429 && attempt < MAX_429_RETRIES) {
-            const backoff = 700 * 2 ** attempt + Math.floor(Math.random() * 250);
+            const backoff = 600 * 2 ** attempt + Math.floor(Math.random() * 200);
             await sleep(backoff);
             await execute(attempt + 1);
             return;

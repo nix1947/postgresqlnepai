@@ -31,6 +31,10 @@ import {
   ANNUAL_REPORT_CRON,
   ANNUAL_REPORT_TIMEZONE,
 } from '../server/annualReport/annualScheduler.ts';
+import {
+  evaluateCompanyForScreener,
+  filterAndSortScreenerRows,
+} from '../server/annualReport/screenerEngine.ts';
 import { closeAllAppDbs, getAppDb } from '../server/db/bootstrap.ts';
 
 test('classifyAnnualDocument identifies English & Nepali annual reports and excludes quarterly', () => {
@@ -342,4 +346,152 @@ test('parseTrackerCsvRows handles quoted Excel CSV columns and sync guard ignore
     closeAllAppDbs();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('evaluateCompanyForScreener scores multi-year compounders/value and flags extraction anomalies', () => {
+  const compounder = evaluateCompanyForScreener({
+    symbol: 'COMP',
+    companyName: 'Compounder Hydro Ltd',
+    sector: 'Hydro Power',
+    sectorGroup: 'Hydropower',
+    balanceSheets: [
+      { fiscalYear: '2078/79', shareCapital: 1_000_000_000, totalEquity: 1_400_000_000, totalAssets: 2_200_000_000, borrowings: 600_000_000, currentAssets: 500_000_000, currentLiabilities: 250_000_000, cashAndEquivalents: 180_000_000 },
+      { fiscalYear: '2079/80', shareCapital: 1_000_000_000, totalEquity: 1_650_000_000, totalAssets: 2_450_000_000, borrowings: 550_000_000, currentAssets: 600_000_000, currentLiabilities: 260_000_000, cashAndEquivalents: 240_000_000 },
+      { fiscalYear: '2080/81', shareCapital: 1_000_000_000, totalEquity: 1_950_000_000, totalAssets: 2_750_000_000, borrowings: 500_000_000, currentAssets: 700_000_000, currentLiabilities: 270_000_000, cashAndEquivalents: 310_000_000 },
+    ],
+    incomeStatements: [
+      { fiscalYear: '2078/79', revenue: 600_000_000, ebitda: 360_000_000, profitBeforeTax: 260_000_000, profitAfterTax: 200_000_000, financeCosts: 40_000_000, eps: 20 },
+      { fiscalYear: '2079/80', revenue: 750_000_000, ebitda: 460_000_000, profitBeforeTax: 340_000_000, profitAfterTax: 265_000_000, financeCosts: 36_000_000, eps: 26.5 },
+      { fiscalYear: '2080/81', revenue: 940_000_000, ebitda: 590_000_000, profitBeforeTax: 440_000_000, profitAfterTax: 350_000_000, financeCosts: 30_000_000, eps: 35 },
+    ],
+    cashFlows: [
+      { fiscalYear: '2078/79', operatingCashFlow: 230_000_000 },
+      { fiscalYear: '2079/80', operatingCashFlow: 295_000_000 },
+      { fiscalYear: '2080/81', operatingCashFlow: 390_000_000 },
+    ],
+    notes: [{ fiscalYear: '2080/81', auditOpinion: 'Unmodified opinion' }],
+    documents: [{ id: 'ard_comp_8081', fiscalYear: '2080/81', downloadStatus: 'downloaded' }],
+    dividends: [
+      { fiscalYear: '2078/79', bonusPct: 10, cashPct: 5, totalPct: 15 },
+      { fiscalYear: '2079/80', bonusPct: 10, cashPct: 10, totalPct: 20 },
+      { fiscalYear: '2080/81', bonusPct: 12, cashPct: 12, totalPct: 24 },
+    ],
+    marketPrice: 280,
+    marketPriceDate: '2027-01-01',
+  });
+  assert.ok(compounder);
+  assert.equal(compounder.yearsAvailable, 3);
+  assert.ok(compounder.patCagrPct !== null && compounder.patCagrPct > 25);
+  assert.ok(compounder.revCagrPct !== null && compounder.revCagrPct > 20);
+  assert.ok(compounder.totalScore !== null && compounder.totalScore >= 75);
+  assert.ok(compounder.matchedPresets.includes('undervalued'));
+  assert.ok(compounder.matchedPresets.includes('growth'));
+  assert.ok(compounder.matchedPresets.includes('compounders'));
+  assert.ok(compounder.matchedPresets.includes('dividend'));
+  assert.ok(compounder.fScore >= 7 && compounder.fScoreMax === 8);
+
+  // Suspect PDF note-ref numbers must be flagged & excluded instead of inflating growth/margins
+  const noisy = evaluateCompanyForScreener({
+    symbol: 'NOISY',
+    companyName: 'Noisy Hydro',
+    sector: 'Hydro Power',
+    sectorGroup: 'Hydropower',
+    balanceSheets: [
+      { fiscalYear: '2080/81', shareCapital: 16, totalEquity: 6_337_107_790, totalAssets: 13_300_000_000 },
+    ],
+    incomeStatements: [
+      { fiscalYear: '2080/81', operatingRevenue: 25, profitAfterTax: 450_112_739, eps: 38 },
+    ],
+    cashFlows: [
+      { fiscalYear: '2080/81', operatingCashFlow: 1 },
+    ],
+    notes: [{ fiscalYear: '2080/81', auditOpinion: 'Present (review opinion)' }],
+    documents: [],
+    dividends: [],
+    marketPrice: null,
+    marketPriceDate: null,
+  });
+  assert.ok(noisy);
+  assert.equal(noisy.verdict, 'Data Review');
+  assert.equal(noisy.netMarginPct, null);
+  assert.equal(noisy.bvps, null);
+  assert.equal(noisy.ocfToPat, null);
+  assert.ok(noisy.dataQualityFlags.length >= 3);
+
+  const screened = filterAndSortScreenerRows([compounder, noisy], {
+    preset: 'growth',
+    sortBy: 'totalScore',
+    sortDir: 'desc',
+  });
+  assert.equal(screened.rows.length, 1);
+  assert.equal(screened.rows[0].symbol, 'COMP');
+  assert.equal(screened.summary.totalCompaniesScreened, 2);
+  assert.equal(screened.summary.multiYearCompanies, 1);
+  assert.equal(screened.summary.dataReviewCount, 1);
+});
+
+test('parseAnnualFinancialPackage skips NFRS Note columns, bracket tags, and footnote headings', () => {
+  const pages = [
+    {
+      page: 1,
+      text: [
+        'Statement of Financial Position',
+        'Fig in NPR',
+        'Particulars Notes Current Year Previous Year',
+        'Total Non Current Assets 12,725,616,930 11,330,537,271',
+        'Total Current Assets 601,018,897 547,303,380',
+        'Total Assets 13,326,635,827 11,877,840,651',
+        'Equity Share Capital 16 5,786,597,912 4,133,284,212',
+        'Other Equity 17 550,509,878 52,592,701',
+        'Total Equity 6,337,107,790 4,185,876,912',
+        'Non-Current Borrowings 18 5,213,162,093 6,250,604,976',
+        'Total Non-Current Liabilities 5,349,085,110 7,098,904,689',
+        'Current Borrowings 22 550,404,967 352,704,256',
+        'Total Current Liabilities 1,640,442,927 593,059,050',
+        'Total Liabilities 6,989,528,037 7,691,963,739',
+        'Total Equity and Liabilities 13,326,635,827 11,877,840,651',
+      ].join('\n'),
+    },
+    {
+      page: 2,
+      text: [
+        'Statement of Profit or Loss',
+        'Revenue from operations 25 1,248,646,553 446,616,023',
+        'Depreciation and Amortisation Expense 29 (334,630,704) (139,321,615)',
+        'Finance Costs 32 (493,540,635) (202,941,265)',
+        'Profit before staff bonus and tax 578,063,061 48,145,325',
+        'Staff Bonus (11,561,261) (962,906)',
+        'Profit before tax 566,501,800 47,182,418',
+        'Current Tax 33 (1,131,537) (2,943,794)',
+        'Deferred Tax 19 (115,257,523) -',
+        'Profit for the year 450,112,739 44,238,624',
+        'Earning Per Share 38',
+        'Basic Earning per share 8.02 0.90',
+      ].join('\n'),
+    },
+    {
+      page: 3,
+      text: [
+        'Statement of Cash Flows',
+        'Net Cash Flow From Operating Activities [1] 987,909,965 2,189,373,073',
+        'Total Cash Flow From Investing Activities [2] (1,376,069,540) (4,185,354,485)',
+        'Total Cash Flow From Financing Activities [3] 379,059,113 1,610,198,455',
+        'Net Increase/(Decrease) In Cash & Cash Equivalents [1+2+3] (9,100,462) (385,782,958)',
+        'Cash & Cash Equivalents At Beginning of The Year/Period 38,050,667 423,833,625',
+        'Cash & Cash Equivalents At End of The Year/Period 28,950,204 38,050,667',
+      ].join('\n'),
+    },
+  ];
+  const pkg = parseAnnualFinancialPackage(pages, 3);
+  assert.equal(pkg.balanceSheet.shareCapital, 5_786_597_912);
+  assert.equal(pkg.balanceSheet.borrowings, 5_763_567_060);
+  assert.equal(pkg.balanceSheet.currentAssets, 601_018_897);
+  assert.equal(pkg.balanceSheet.nonCurrentAssets, 12_725_616_930);
+  assert.equal(pkg.balanceSheet.currentLiabilities, 1_640_442_927);
+  assert.equal(pkg.balanceSheet.nonCurrentLiabilities, 5_349_085_110);
+  assert.equal(pkg.incomeStatement.revenue, 1_248_646_553);
+  assert.equal(pkg.incomeStatement.profitBeforeTax, 566_501_800);
+  assert.equal(pkg.incomeStatement.eps, 8.02);
+  assert.equal(pkg.cashFlow.operatingCashFlow, 987_909_965);
+  assert.equal(pkg.validations.every((v) => v.status === 'valid'), true);
 });

@@ -604,6 +604,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
   const [smcAnalysis, setSmcAnalysis] = useState<AnalyzerResponse | null>(null);
   const [smcError, setSmcError] = useState<string | null>(null);
   const [smcLoading, setSmcLoading] = useState(false);
+  const [smcRetryTick, setSmcRetryTick] = useState(0);
   const [smcPreset, setSmcPreset] = useState<FsOverlayPreset>('all');
   const [smcTf, setSmcTf] = useState<'1D' | '1W' | '1M'>('1D');
   const [smcInd, setSmcInd] = useState<TechnicalIndicatorToggles>({
@@ -1012,24 +1013,29 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
   useEffect(() => {
     if (!tvFullscreenOpen) return;
     const sym = tvActiveSymbol;
-    if (!sym || tvHistoryMap[sym]?.length) return;
+    if (!sym || Object.prototype.hasOwnProperty.call(tvHistoryMap, sym)) return;
     let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 8000);
     setTvLoading(true);
-    fetch(`/api/symbol/${encodeURIComponent(sym)}`)
+    fetch(`/api/symbol/${encodeURIComponent(sym)}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((json: { history?: PriceRow[] } | null) => {
-        if (!cancelled && json && Array.isArray(json.history) && json.history.length > 0) {
-          setTvHistoryMap((prev) => ({ ...prev, [sym]: json.history! }));
-        }
+        if (cancelled) return;
+        const hist = json && Array.isArray(json.history) ? json.history : [];
+        setTvHistoryMap((prev) => ({ ...prev, [sym]: hist }));
       })
       .catch(() => {
-        // Fallback to stockDetail.dailyBars automatically
+        if (!cancelled) setTvHistoryMap((prev) => ({ ...prev, [sym]: [] }));
       })
       .finally(() => {
+        window.clearTimeout(timer);
         if (!cancelled) setTvLoading(false);
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [tvFullscreenOpen, tvActiveSymbol, tvHistoryMap]);
 
@@ -1049,15 +1055,26 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     const shouldFetch =
       (tvFullscreenOpen && tvMode === 'smc' && Boolean(tvActiveSymbol)) ||
       (smcInlineEnabled && isAnalyzerTf && Boolean(activeSmcSymbol));
-    if (!shouldFetch) return;
+    if (!shouldFetch) {
+      setSmcLoading(false);
+      return;
+    }
     let cancelled = false;
+    let timedOut = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 8000);
     setSmcLoading(true);
     setSmcError(null);
     const params = new URLSearchParams({ tf: activeSmcTf, strategy: 'All', sessionMode: 'all' });
-    fetch(`/api/analyzer/${encodeURIComponent(activeSmcSymbol)}?${params.toString()}`)
+    fetch(`/api/analyzer/${encodeURIComponent(activeSmcSymbol)}?${params.toString()}`, {
+      signal: controller.signal,
+    })
       .then(async (res) => {
         if (!res.ok) {
-          let msg = `No SMC data for ${activeSmcSymbol} (${res.status})`;
+          let msg = `No historical ${activeSmcTf} SMC data found for ${activeSmcSymbol} (${res.status})`;
           try {
             const errJson = (await res.json()) as { error?: string };
             if (errJson?.error) msg = errJson.error;
@@ -1081,15 +1098,22 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       .catch((err: unknown) => {
         if (cancelled) return;
         setSmcAnalysis(null);
-        setSmcError(err instanceof Error ? err.message : `Failed to load SMC Analyzer for ${activeSmcSymbol}.`);
+        if (timedOut) {
+          setSmcError(`Timed out loading ${activeSmcTf} SMC Analyzer for ${activeSmcSymbol}. Click Retry.`);
+        } else {
+          setSmcError(err instanceof Error ? err.message : `Failed to load SMC Analyzer for ${activeSmcSymbol}.`);
+        }
       })
       .finally(() => {
+        window.clearTimeout(timer);
         if (!cancelled) setSmcLoading(false);
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
-  }, [tvFullscreenOpen, tvMode, tvActiveSymbol, smcInlineEnabled, isAnalyzerTf, activeSmcSymbol, activeSmcTf]);
+  }, [tvFullscreenOpen, tvMode, tvActiveSymbol, smcInlineEnabled, isAnalyzerTf, activeSmcSymbol, activeSmcTf, smcRetryTick]);
 
   // Esc key closes SMC fullscreen mode cleanly
   useEffect(() => {
@@ -4181,15 +4205,25 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                       {smcError || `No historical ${smcTf} SMC data found for ${tvActiveSymbol}.`}
                     </span>
                     <span className="text-[11px] max-w-md text-slate-500 dark:text-slate-400">
-                      SMC Analyzer needs archived daily bars. Switch to TV PRO chart or pick another stock with daily history.
+                      SMC Analyzer needs archived daily OHLCV sessions. Switch to TV PRO chart (for live/session view) or retry after syncing EOD history.
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setTvMode('tv')}
-                      className="px-3 py-1.5 rounded bg-blue-600 text-white text-xs font-sans font-semibold cursor-pointer hover:bg-blue-700"
-                    >
-                      Open TV PRO Chart
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSmcRetryTick((n) => n + 1)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 text-xs font-sans font-semibold cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Retry
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTvMode('tv')}
+                        className="px-3 py-1.5 rounded bg-blue-600 text-white text-xs font-sans font-semibold cursor-pointer hover:bg-blue-700"
+                      >
+                        Open TV PRO Chart
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <AnalyzerChart

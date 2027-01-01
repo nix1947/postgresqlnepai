@@ -1,5 +1,6 @@
 export type AnnualReportSubmenu =
   | 'dashboard'
+  | 'screener'
   | 'availability'
   | 'statements'
   | 'ratios'
@@ -333,3 +334,171 @@ export interface AnnualMonitorStatusResponse {
   }>;
   validationIssues: AnnualValidationCheckRecord[];
 }
+
+export type AnnualScreenerPresetId =
+  | 'all'
+  | 'undervalued'
+  | 'growth'
+  | 'compounders'
+  | 'garp'
+  | 'dividend'
+  | 'turnaround'
+  | 'safe_bs';
+
+export type AnnualScreenerVerdict =
+  | 'Deep Value'
+  | 'Quality Compounder'
+  | 'GARP'
+  | 'Dividend Value'
+  | 'Turnaround'
+  | 'Watch / Fair'
+  | 'Value Trap Risk'
+  | 'Data Review';
+
+export interface AnnualScreenerCheck {
+  key: string;
+  label: string;
+  passed: boolean | null;
+  detail: string;
+}
+
+export interface AnnualScreenerPillarScores {
+  valuation: number | null;
+  growth: number | null;
+  quality: number | null;
+  safety: number | null;
+}
+
+export interface AnnualScreenerYearPoint {
+  fiscalYear: string;
+  bsYear: number;
+  revenue: number | null;
+  profitAfterTax: number | null;
+  operatingCashFlow: number | null;
+  totalAssets: number | null;
+  totalEquity: number | null;
+  eps: number | null;
+  bvps: number | null;
+  roePct: number | null;
+  roaPct: number | null;
+  netMarginPct: number | null;
+  operatingMarginPct: number | null;
+  debtToEquity: number | null;
+  currentRatio: number | null;
+  dividendTotalPct: number | null;
+  cashDividendPct: number | null;
+}
+
+export interface AnnualScreenerRow {
+  symbol: string;
+  companyName: string;
+  sector: string;
+  sectorGroup: string;
+  latestFiscalYear: string;
+  yearsAvailable: number;
+  fiscalYears: string[];
+  marketPrice: number | null;
+  marketPriceDate: string | null;
+  eps: number | null;
+  bvps: number | null;
+  peRatio: number | null;
+  pbRatio: number | null;
+  justifiedPb: number | null;
+  pbVsJustifiedRatio: number | null;
+  evToEbitda: number | null;
+  dividendYieldPct: number | null;
+  latestTotalDividendPct: number | null;
+  dividendYearsCount: number;
+  intrinsicValue: number | null;
+  dcfValue: number | null;
+  ddmValue: number | null;
+  residualIncomeValue: number | null;
+  marginOfSafetyPct: number | null;
+  buyZoneLow: number | null;
+  buyZoneHigh: number | null;
+  inBuyZone: boolean;
+  revenueLatest: number | null;
+  patLatest: number | null;
+  ocfLatest: number | null;
+  roePct: number | null;
+  avgRoePct: number | null;
+  roaPct: number | null;
+  roicPct: number | null;
+  netMarginPct: number | null;
+  operatingMarginPct: number | null;
+  ocfToPat: number | null;
+  debtToEquity: number | null;
+  currentRatio: number | null;
+  interestCoverage: number | null;
+  nplPct: number | null;
+  carPct: number | null;
+  revGrowthYoyPct: number | null;
+  patGrowthYoyPct: number | null;
+  epsGrowthYoyPct: number | null;
+  revCagrPct: number | null;
+  revCagrYears: number;
+  patCagrPct: number | null;
+  patCagrYears: number;
+  patCagr3yPct: number | null;
+  patCagr5yPct: number | null;
+  epsCagrPct: number | null;
+  bvpsCagrPct: number | null;
+  profitableYears: number;
+  patReportedYears: number;
+  fScore: number;
+  fScoreMax: number;
+  checks: AnnualScreenerCheck[];
+  totalScore: number | null;
+  pillars: AnnualScreenerPillarScores;
+  dataConfidencePct: number;
+  verdict: AnnualScreenerVerdict;
+  highlights: string[];
+  auditOpinion: string | null;
+  auditFlags: string[];
+  dataQualityFlags: string[];
+  matchedPresets: AnnualScreenerPresetId[];
+  latestDocumentId: string | null;
+  history: AnnualScreenerYearPoint[];
+}
+
+export interface AnnualScreenerSummary {
+  totalCompaniesScreened: number;
+  multiYearCompanies: number;
+  undervaluedCount: number;
+  growthCount: number;
+  compounderCount: number;
+  garpCount: number;
+  dividendCount: number;
+  turnaroundCount: number;
+  safeBsCount: number;
+  inBuyZoneCount: number;
+  dataReviewCount: number;
+}
+
+export interface AnnualScreenerQuery {
+  preset?: AnnualScreenerPresetId;
+  search?: string;
+  sector?: string;
+  minYears?: number;
+  minScore?: number;
+  maxPe?: number;
+  maxPb?: number;
+  minRoe?: number;
+  minMos?: number;
+  minPatCagr?: number;
+  minRevCagr?: number;
+  maxDebtToEquity?: number;
+  minDivYield?: number;
+  minConfidence?: number;
+  hideDataReview?: boolean;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+}
+
+export interface AnnualScreenerResponse {
+  rows: AnnualScreenerRow[];
+  summary: AnnualScreenerSummary;
+  sectors: string[];
+  generatedAt: string;
+}
+

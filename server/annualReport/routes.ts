@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import fs from 'node:fs';
-import type { AnnualValuationAssumptions } from '../../src/types/annualReportSuite.ts';
+import type { AnnualScreenerPresetId, AnnualValuationAssumptions } from '../../src/types/annualReportSuite.ts';
 import type { AnnualReportSuiteService } from './annualReportService.ts';
 
 function parseNum(v: unknown): number | undefined {
@@ -116,6 +116,62 @@ export function createAnnualAnalysisRouter(service: AnnualReportSuiteService): R
     }
   });
 
+  router.get('/screener', (req, res) => {
+    try {
+      const validPresets = new Set<AnnualScreenerPresetId>([
+        'all',
+        'undervalued',
+        'growth',
+        'compounders',
+        'garp',
+        'dividend',
+        'turnaround',
+        'safe_bs',
+      ]);
+      const rawPreset = typeof req.query.preset === 'string' ? req.query.preset : 'all';
+      const preset: AnnualScreenerPresetId = validPresets.has(rawPreset as AnnualScreenerPresetId)
+        ? (rawPreset as AnnualScreenerPresetId)
+        : 'all';
+      const sortDir = req.query.sortDir === 'asc' ? 'asc' : 'desc';
+      const overrides: Partial<AnnualValuationAssumptions> = {
+        discountRatePct: parseNum(req.query.discountRatePct),
+        terminalGrowthPct: parseNum(req.query.terminalGrowthPct),
+        projectionYears: parseNum(req.query.projectionYears),
+        costOfEquityPct: parseNum(req.query.costOfEquityPct),
+        payoutRatioPct: parseNum(req.query.payoutRatioPct),
+      };
+      const cleanOverrides = Object.fromEntries(
+        Object.entries(overrides).filter(([, v]) => v !== undefined)
+      ) as Partial<AnnualValuationAssumptions>;
+
+      const data = service.getScreenerData(
+        {
+          preset,
+          search: typeof req.query.search === 'string' ? req.query.search : undefined,
+          sector: typeof req.query.sector === 'string' ? req.query.sector : 'ALL',
+          minYears: parseNum(req.query.minYears),
+          minScore: parseNum(req.query.minScore),
+          maxPe: parseNum(req.query.maxPe),
+          maxPb: parseNum(req.query.maxPb),
+          minRoe: parseNum(req.query.minRoe),
+          minMos: parseNum(req.query.minMos),
+          minPatCagr: parseNum(req.query.minPatCagr),
+          minRevCagr: parseNum(req.query.minRevCagr),
+          maxDebtToEquity: parseNum(req.query.maxDebtToEquity),
+          minDivYield: parseNum(req.query.minDivYield),
+          minConfidence: parseNum(req.query.minConfidence),
+          hideDataReview: req.query.hideDataReview === 'true' || req.query.hideDataReview === '1',
+          sortBy: typeof req.query.sortBy === 'string' ? req.query.sortBy : 'totalScore',
+          sortDir,
+        },
+        cleanOverrides
+      );
+      res.json(data);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Screener failed' });
+    }
+  });
+
   router.get('/status', (_req, res) => {
     try {
       res.json(service.getMonitorStatus());
@@ -154,12 +210,22 @@ export function createAnnualAnalysisRouter(service: AnnualReportSuiteService): R
 
   router.post('/scan', async (req, res) => {
     try {
-      const body = (req.body || {}) as { limit?: number; symbols?: string[] };
+      const body = (req.body || {}) as {
+        limit?: number;
+        symbols?: string[];
+        fiscalYear?: string;
+        fiscalYears?: string[];
+      };
       const limit = Number.isFinite(body.limit) ? Number(body.limit) : 25;
       const symbols = Array.isArray(body.symbols)
         ? body.symbols.filter((s): s is string => typeof s === 'string').slice(0, 200)
         : undefined;
-      res.json(await service.runDiscoveryScan({ limit, symbols }));
+      const fiscalYear =
+        typeof body.fiscalYear === 'string' && body.fiscalYear.trim() ? body.fiscalYear.trim() : undefined;
+      const fiscalYears = Array.isArray(body.fiscalYears)
+        ? body.fiscalYears.filter((f): f is string => typeof f === 'string' && f.trim().length > 0).slice(0, 15)
+        : undefined;
+      res.json(await service.runDiscoveryScan({ limit, symbols, fiscalYear, fiscalYears }));
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Scan failed' });
     }

@@ -12,6 +12,7 @@ import {
   FileDown,
   FileSpreadsheet,
   FileText,
+  Filter,
   Layers,
   Loader2,
   RefreshCw,
@@ -20,6 +21,7 @@ import {
   TrendingUp,
   Upload,
 } from 'lucide-react';
+import { AnnualScreenerPanel } from '../components/annual/AnnualScreenerPanel';
 import type {
   AnnualAvailabilityRow,
   AnnualBalanceSheetRecord,
@@ -48,6 +50,7 @@ const SUBMENUS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'dashboard', label: 'Annual Report Dashboard', shortLabel: 'Dashboard', icon: BarChart3 },
+  { id: 'screener', label: 'Annual Multi-Year Stock Screener', shortLabel: 'Screener', icon: Filter },
   { id: 'availability', label: 'Annual Report Availability', shortLabel: 'Availability', icon: CheckCircle2 },
   { id: 'statements', label: 'Annual Financial Statements', shortLabel: 'Statements', icon: FileSpreadsheet },
   { id: 'ratios', label: 'Annual Financial Ratios', shortLabel: 'Ratios', icon: Activity },
@@ -136,6 +139,7 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
   const [availSearch, setAvailSearch] = useState('');
   const [availSector, setAvailSector] = useState('ALL');
   const [availFy, setAvailFy] = useState('ALL');
+  const [selectedScanFy, setSelectedScanFy] = useState<string>('2081/82');
   const [monitorStatus, setMonitorStatus] = useState<AnnualMonitorStatusResponse | null>(null);
 
   // Statements / Ratios / Valuation / Sector / Historical
@@ -292,20 +296,60 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
     }
   };
 
-  const triggerScan = async (symbols?: string[]) => {
+  const STANDARD_FYS = useMemo(
+    () => [
+      '2082/83',
+      '2081/82',
+      '2080/81',
+      '2079/80',
+      '2078/79',
+      '2077/78',
+      '2076/77',
+      '2075/76',
+      '2074/75',
+      '2073/74',
+      '2072/73',
+    ],
+    []
+  );
+
+  const triggerScan = async (symbols?: string[], fyOverride?: string) => {
     setBusy(true);
     setActionMsg(null);
     setError(null);
     try {
+      const target = fyOverride ?? selectedScanFy;
+      const bodyPayload: {
+        limit: number;
+        symbols?: string[];
+        fiscalYear?: string;
+        fiscalYears?: string[];
+      } = symbols ? { symbols, limit: symbols.length } : { limit: 20 };
+
+      if (target === 'LAST_5') {
+        bodyPayload.fiscalYears = ['2082/83', '2081/82', '2080/81', '2079/80', '2078/79'];
+      } else if (target && target !== 'ALL') {
+        bodyPayload.fiscalYear = target;
+      }
+
       const r = await fetch('/api/annual-analysis/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(symbols ? { symbols, limit: symbols.length } : { limit: 20 }),
+        body: JSON.stringify(bodyPayload),
       });
       const j = await r.json();
+      const fyLabel =
+        Array.isArray(j.targetFiscalYears) && j.targetFiscalYears.length > 0
+          ? j.targetFiscalYears.join(', ')
+          : target === 'ALL'
+            ? 'ALL FYs'
+            : target;
       setActionMsg(
-        `Scan (Merolagani + Company Web): ${j.scannedCompanies ?? 0} companies · ${j.newlyDownloaded ?? 0} new · ${j.skippedAlreadySynced ?? 0} already synced (ignored) · ${j.skippedDuplicates ?? 0} dupes · ${j.pendingCount ?? 0} pending · ${j.failedCount ?? 0} failed.`
+        `Scan [${fyLabel}] (Merolagani + Company Web): ${j.scannedCompanies ?? 0} companies · ${j.newlyDownloaded ?? 0} new · ${j.skippedAlreadySynced ?? 0} already synced (skipped) · ${j.skippedDuplicates ?? 0} dupes · ${j.pendingCount ?? 0} pending · ${j.failedCount ?? 0} failed.`
       );
+      if (target && target !== 'LAST_5' && target !== 'ALL') {
+        setAvailFy(target);
+      }
       void loadStatus();
       void loadDashboard();
       if (submenu === 'availability') void loadAvailability();
@@ -386,9 +430,12 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
   }, [dashboard]);
 
   const fyList = useMemo(() => {
-    const f = new Set<string>(dashboard?.fiscalYearCoverage.map((x) => x.fiscalYear) ?? []);
+    const f = new Set<string>(STANDARD_FYS);
+    for (const x of dashboard?.fiscalYearCoverage ?? []) {
+      if (x.fiscalYear) f.add(x.fiscalYear);
+    }
     return ['ALL', ...[...f].sort().reverse()];
-  }, [dashboard]);
+  }, [dashboard, STANDARD_FYS]);
 
   return (
     <div className="space-y-3 text-slate-900 dark:text-zinc-100">
@@ -459,15 +506,29 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
               <Building2 className="w-3.5 h-3.5" />
               Sync Directory
             </button>
+            <select
+              value={selectedScanFy}
+              onChange={(e) => setSelectedScanFy(e.target.value)}
+              title="Select Fiscal Year to backfill (already-synced reports are skipped automatically)"
+              className="px-2 py-1 text-xs font-mono font-semibold rounded border border-slate-300 dark:border-zinc-700 bg-slate-50 dark:bg-zinc-900"
+            >
+              {STANDARD_FYS.map((fy) => (
+                <option key={fy} value={fy}>
+                  FY {fy}
+                </option>
+              ))}
+              <option value="LAST_5">Last 5 FYs (2078/79–2082/83)</option>
+              <option value="ALL">ALL Available FYs</option>
+            </select>
             <button
               type="button"
               disabled={busy}
               onClick={() => void triggerScan()}
-              title="Scans BOTH Merolagani (?type=ANNUAL) and official company websites; skips already-synced FYs"
+              title="Pulls selected Fiscal Year from BOTH Merolagani (?type=ANNUAL) and official company websites; skips any report already synced"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
             >
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              Sync Missing (Merolagani + Web)
+              Pull FY (Skip Existing)
             </button>
           </div>
         </div>
@@ -553,6 +614,17 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
         <div className="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
           {error}
         </div>
+      )}
+
+      {/* Multi-Year Annual Screener */}
+      {submenu === 'screener' && (
+        <AnnualScreenerPanel
+          onLoadStatements={(sym) => {
+            setSubmenu('statements');
+            void loadCompanyData(sym);
+          }}
+          onGoToAvailability={() => setSubmenu('availability')}
+        />
       )}
 
       {/* 1. Dashboard */}

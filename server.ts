@@ -134,6 +134,7 @@ import { createProPlatformRouter } from './server/routes/proPlatformRoutes.ts';
 import { AnnualReportSuiteService } from './server/annualReport/annualReportService.ts';
 import { AnnualReportDailyScheduler } from './server/annualReport/annualScheduler.ts';
 import { createAnnualAnalysisRouter } from './server/annualReport/routes.ts';
+import { ShareSansarPriceHistoryBackfillService } from './server/sharesansar/priceHistoryBackfill.ts';
 import {
   buildBarsMapFromPrices,
   buildLongTrendReportFromBars,
@@ -581,6 +582,10 @@ async function startServer() {
   const annualReportSuiteService = new AnnualReportSuiteService(appDb, store, process.cwd());
   const annualReportDailyScheduler = new AnnualReportDailyScheduler(annualReportSuiteService);
   annualReportDailyScheduler.start();
+  const shareSansarBackfillService = new ShareSansarPriceHistoryBackfillService(
+    appDb,
+    () => liveEngine.getCachedSnapshot()?.stocks.map((s) => s.symbol) ?? []
+  );
   let schedulerStatusCache: { serialized: SerializedResponseEntry } | null = null;
   let longTrendCache: { key: string; expiresAt: number; payload: LongTrendReport } | null = null;
   let marginSummaryCache: { expiresAt: number; payload: MarginSummaryReport } | null = null;
@@ -5089,6 +5094,50 @@ async function startServer() {
     const serialized = serializeResponseEntry(payload, 5_000);
     schedulerStatusCache = { serialized };
     sendSerializedEntry(req, res, serialized);
+  });
+
+  app.get('/api/scheduler/sharesansar-history/status', (_req, res) => {
+    try {
+      res.json(shareSansarBackfillService.getStatus());
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Status failed' });
+    }
+  });
+
+  app.post('/api/scheduler/sharesansar-history/start', (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        mode?: 'missing_only' | 'all' | 'symbols';
+        symbols?: string[];
+        overwriteExisting?: boolean;
+        maxPagesPerSymbol?: number;
+        delayMs?: number;
+      };
+      const mode = body.mode === 'all' || body.mode === 'symbols' || body.mode === 'missing_only'
+        ? body.mode
+        : 'missing_only';
+      const symbols = Array.isArray(body.symbols)
+        ? body.symbols.filter((s): s is string => typeof s === 'string').slice(0, 500)
+        : undefined;
+      const status = shareSansarBackfillService.startBackfill({
+        mode,
+        symbols,
+        overwriteExisting: Boolean(body.overwriteExisting),
+        maxPagesPerSymbol: Number.isFinite(body.maxPagesPerSymbol) ? Number(body.maxPagesPerSymbol) : undefined,
+        delayMs: Number.isFinite(body.delayMs) ? Number(body.delayMs) : undefined,
+      });
+      res.json(status);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to start backfill' });
+    }
+  });
+
+  app.post('/api/scheduler/sharesansar-history/stop', (_req, res) => {
+    try {
+      res.json(shareSansarBackfillService.requestStop());
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to stop backfill' });
+    }
   });
 
   app.put('/api/scheduler/config', (req, res) => {

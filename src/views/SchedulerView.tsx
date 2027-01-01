@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { DataTable, type ColumnDef } from '../components/DataTable';
 import { LocalWorkflowsHealthPanel } from '../components/scheduler/LocalWorkflowsHealthPanel';
+import { ShareSansarPriceHistoryPanel } from '../components/scheduler/ShareSansarPriceHistoryPanel';
 import type {
   CompanyIntelSummaryResponse,
   FundamentalMonitorResponse,
@@ -709,6 +710,9 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({ onDataChanged }) =
           </div>
         </div>
       </div>
+
+      {/* ShareSansar Full Price History Backfill & SQLite Migration */}
+      <ShareSansarPriceHistoryPanel onDataChanged={onDataChanged} />
 
       {/* Gemini Knowledge Base & Multi-Agency Daily Workflow Section */}
       <section className="border border-slate-200 dark:border-slate-800 rounded-lg bg-white dark:bg-slate-900 p-5 space-y-4">

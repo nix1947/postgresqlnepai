@@ -197,20 +197,21 @@ export function computeAnnualValuation(
   const gTerm = Math.max(0.01, Math.min(r - 0.015, assumptions.terminalGrowthPct / 100));
 
   const shares =
-    input.outstandingShares && input.outstandingShares > 0
+    input.outstandingShares && input.outstandingShares >= 1000
       ? input.outstandingShares
-      : input.bs?.shareCapital && input.bs.shareCapital > 0
+      : input.bs?.shareCapital && input.bs.shareCapital >= 100_000
         ? input.bs.shareCapital / 100 // standard NEPSE NPR 100 par value fallback
         : null;
 
   const eps =
-    input.is?.eps != null
+    input.is?.eps != null && Math.abs(input.is.eps) < 10_000
       ? input.is.eps
       : shares && input.is?.profitAfterTax != null
         ? input.is.profitAfterTax / shares
         : null;
 
-  const bvps = shares && input.bs?.totalEquity != null ? input.bs.totalEquity / shares : null;
+  const rawBvps = shares && input.bs?.totalEquity != null ? input.bs.totalEquity / shares : null;
+  const bvps = rawBvps !== null && Number.isFinite(rawBvps) && Math.abs(rawBvps) < 100_000 ? rawBvps : null;
   const price = input.marketPrice && input.marketPrice > 0 ? input.marketPrice : null;
   const marketCap = price && shares ? price * shares : null;
   const ev =
@@ -239,7 +240,7 @@ export function computeAnnualValuation(
 
   // DCF (per share from OCF proxy if positive and non-BFI)
   let dcfValue: number | null = null;
-  if (!isBfiOrIns && shares && input.cf?.operatingCashFlow && input.cf.operatingCashFlow > 0) {
+  if (!isBfiOrIns && shares && input.cf?.operatingCashFlow && input.cf.operatingCashFlow > 1000) {
     const fcfPerShare = (input.cf.operatingCashFlow * 0.75) / shares;
     const gHigh = Math.min(0.12, gTerm + 0.04);
     let pv = 0;
@@ -251,13 +252,15 @@ export function computeAnnualValuation(
     const tv = (cf * (1 + gTerm)) / (r - gTerm);
     const pvTv = tv / Math.pow(1 + r, assumptions.projectionYears);
     const netDebtPerShare = ((input.bs?.borrowings ?? 0) - (input.bs?.cashAndEquivalents ?? 0)) / shares;
-    dcfValue = round2(Math.max(0, pv + pvTv - netDebtPerShare));
+    const rawDcf = pv + pvTv - netDebtPerShare;
+    dcfValue = Number.isFinite(rawDcf) && rawDcf < 100_000 ? round2(Math.max(0, rawDcf)) : null;
   }
 
   // Gordon Growth DDM
   let ddmValue: number | null = null;
   if (dps && dps > 0 && ke > gTerm) {
-    ddmValue = round2((dps * (1 + gTerm)) / (ke - gTerm));
+    const rawDdm = (dps * (1 + gTerm)) / (ke - gTerm);
+    ddmValue = Number.isFinite(rawDdm) && rawDdm < 100_000 ? round2(rawDdm) : null;
   }
 
   // Residual Income Model (ideal for BFIs & Insurance)
@@ -271,7 +274,8 @@ export function computeAnnualValuation(
       const fade = 1 - (yr - 1) / (assumptions.projectionYears + 2);
       riPv += (ri1 * fade) / Math.pow(1 + ke, yr);
     }
-    residualIncomeValue = round2(Math.max(0, bvps + riPv));
+    const rawRi = bvps + riPv;
+    residualIncomeValue = Number.isFinite(rawRi) && rawRi < 100_000 ? round2(Math.max(0, rawRi)) : null;
   }
 
   const models = isBfiOrIns
