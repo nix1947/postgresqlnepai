@@ -6,7 +6,12 @@ import path from 'node:path';
 import {
   classifyAnnualDocument,
   extractFiscalYearReliable,
+  parseMerolaganiAnnualHtml,
 } from '../server/annualReport/nepseDiscovery.ts';
+import {
+  AnnualReportSuiteService,
+  parseTrackerCsvRows,
+} from '../server/annualReport/annualReportService.ts';
 import {
   detectReportingUnit,
   normalizeToRupees,
@@ -249,6 +254,90 @@ test('Migration 017 creates all 14 independent tables idempotently without touch
     assert.ok(tables.includes('quarterly_report_snapshots'));
     assert.ok(tables.includes('undervalued_sniper_watchlist'));
     assert.ok(tables.includes('annual_reports'));
+  } finally {
+    closeAllAppDbs();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('parseMerolaganiAnnualHtml parses annual PDF links and excludes quarterly/unsafe links', () => {
+  const html = `
+    <table>
+      <tr>
+        <td><a href="/CompanyDetail.aspx?symbol=API">API</a></td>
+        <td>Api Power Annual Report FY 2080/81</td>
+        <td>2024-11-15</td>
+        <td><a href="/uploads/api_annual_2080_81.pdf">Annual Report 2080/81</a></td>
+      </tr>
+      <tr>
+        <td><a href="/CompanyDetail.aspx?symbol=NABIL">NABIL</a></td>
+        <td>Nabil Bank Q1 Unaudited Financial Report 2081/82</td>
+        <td>2024-11-10</td>
+        <td><a href="/uploads/nabil_q1.pdf">Q1 Report</a></td>
+      </tr>
+      <tr>
+        <td><a href="/CompanyDetail.aspx?symbol=SCB">SCB</a></td>
+        <td>Annual Report 2081/82</td>
+        <td>2025-01-01</td>
+        <td><a href="javascript:alert(1)">Download</a></td>
+      </tr>
+    </table>
+  `;
+  const results = parseMerolaganiAnnualHtml(html, 'https://www.merolagani.com/CompanyReports.aspx?type=ANNUAL');
+  assert.equal(results.length, 1);
+  assert.equal(results[0].symbol, 'API');
+  assert.equal(results[0].fiscalYear, '2080/81');
+  assert.equal(results[0].publicationDate, '2024-11-15');
+  assert.equal(results[0].sourceType, 'merolagani_annual');
+  assert.equal(results[0].sourceUrl, 'https://www.merolagani.com/uploads/api_annual_2080_81.pdf');
+});
+
+test('parseTrackerCsvRows handles quoted Excel CSV columns and sync guard ignores already-synced FYs', async () => {
+  const csv = [
+    'SN,Company Name,Symbol,Sector,Fiscal Year,Publication Date,Document Title,Annual Report PDF URL,Source,Verification Status,Remarks',
+    '1,"Api Power Company Limited",API,Hydro Power,2080/81,2024-11-15,"Annual Report, FY 2080/81",https://www.apipower.com.np/uploads/notice/1730080833.pdf,Company website,"Link found – verify PDF contents","Verified sample"',
+  ].join('\n');
+  const parsed = parseTrackerCsvRows(csv);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].symbol, 'API');
+  assert.equal(parsed[0]['fiscal year'], '2080/81');
+  assert.equal(parsed[0]['document title'], 'Annual Report, FY 2080/81');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nepse-annual-sync-'));
+  const dbFile = path.join(tmpDir, 'test.sqlite');
+  try {
+    const db = getAppDb(dbFile);
+    const dirs = ensureAnnualReportDirectories(tmpDir);
+    const pdfPath = safeAnnualResolve(dirs.raw, 'API_2080-81.pdf');
+    fs.writeFileSync(pdfPath, '%PDF-1.4 dummy test file for sync guard');
+
+    db.run(
+      `INSERT INTO annual_report_documents (
+        id, symbol, fiscal_year, report_type, title, source_priority, source_type,
+        local_path, download_status, extraction_status, validation_status, version, last_checked_at, updated_at
+      ) VALUES ('ard_api_test', 'API', '2080/81', 'Annual Report', 'API Annual 2080/81', 3, 'company_official', ?, 'downloaded', 'extracted', 'valid', 1, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
+      [pdfPath]
+    );
+
+    const svc = new AnnualReportSuiteService(db, {} as never, tmpDir);
+    assert.equal(svc.isFiscalYearSynced('API', '2080/81'), true);
+    assert.equal(svc.isFiscalYearSynced('API', '2081/82'), false);
+
+    // syncMissingForSymbolFy must IGNORE already-synced FY without calling network
+    const res = await svc.syncMissingForSymbolFy({
+      symbol: 'API',
+      fiscalYear: '2080/81',
+      pdfUrl: 'https://www.apipower.com.np/uploads/notice/1730080833.pdf',
+    });
+    assert.equal(res.status, 'already_synced');
+    assert.equal(res.skippedAlreadySynced, 1);
+    assert.equal(res.newlyDownloaded, 0);
+
+    // CSV export emits exact headers matching user's Excel tracker script
+    const exported = svc.exportTrackerCsv();
+    assert.ok(exported.startsWith('SN,Company Name,Symbol,Sector,Fiscal Year,Publication Date,Document Title,Annual Report PDF URL,Source,Verification Status,Remarks'));
+    assert.ok(exported.includes('API'));
+    assert.ok(exported.includes('Verified'));
   } finally {
     closeAllAppDbs();
     fs.rmSync(tmpDir, { recursive: true, force: true });

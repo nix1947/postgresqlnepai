@@ -8,13 +8,21 @@ import type { AnnualCompanyRecord } from '../../src/types/annualReportSuite.ts';
 const BROWSER_UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
+export const MEROLAGANI_ANNUAL_URL = 'https://www.merolagani.com/CompanyReports.aspx?type=ANNUAL';
+
 export interface DiscoveredAnnualCandidate {
   symbol: string;
   title: string;
   fiscalYear: string | null;
   publicationDate: string | null;
   sourceUrl: string;
-  sourceType: 'nepse_disclosure' | 'nepse_file_service' | 'company_official' | 'company_ir' | 'company_archive';
+  sourceType:
+    | 'nepse_disclosure'
+    | 'nepse_file_service'
+    | 'company_official'
+    | 'company_ir'
+    | 'company_archive'
+    | 'merolagani_annual';
   sourcePriority: number; // lower = higher priority (1 highest)
   reportType: string;
   isAudited: boolean;
@@ -279,13 +287,178 @@ export async function discoverNepseCompanies(params: {
   };
 }
 
+function parsePublicationDate(text: string): string | null {
+  const mIso = (text || '').match(/\b(20\d{2})[-/](\d{1,2})[-/](\d{1,2})\b/);
+  if (mIso) {
+    return `${mIso[1]}-${String(mIso[2]).padStart(2, '0')}-${String(mIso[3]).padStart(2, '0')}`;
+  }
+  return null;
+}
+
+/**
+ * Parses Merolagani's centralized Annual Reports HTML page into annual PDF candidates.
+ * Safely excludes quarterly/interim disclosures and validates URL schemes.
+ */
+export function parseMerolaganiAnnualHtml(
+  html: string,
+  baseUrl = MEROLAGANI_ANNUAL_URL,
+  symbolFilter?: string
+): DiscoveredAnnualCandidate[] {
+  if (!html) return [];
+  const $ = cheerio.load(html);
+  const filterUpper = symbolFilter ? symbolFilter.trim().toUpperCase() : null;
+  const out: DiscoveredAnnualCandidate[] = [];
+  const seen = new Set<string>();
+
+  $('table tr').each((_idx, tr) => {
+    const row = $(tr);
+    const rowText = row.text().replace(/\s+/g, ' ').trim();
+    if (!rowText || rowText.length < 6) return;
+
+    let symbol = '';
+    const detailLink = row.find('a[href*="CompanyDetail.aspx"]').first();
+    if (detailLink.length > 0) {
+      const href = detailLink.attr('href') || '';
+      const sm = href.match(/[?&]symbol=([A-Za-z0-9._-]+)/i);
+      if (sm) symbol = sm[1].toUpperCase();
+      if (!symbol) symbol = detailLink.text().trim().toUpperCase();
+    }
+    if (!symbol && filterUpper) {
+      symbol = filterUpper;
+    }
+    if (!symbol) {
+      const cells = row.find('td');
+      if (cells.length >= 2) {
+        const maybeSym = $(cells[0]).text().trim().toUpperCase();
+        if (/^[A-Z]{2,12}$/.test(maybeSym)) symbol = maybeSym;
+      }
+    }
+    if (!symbol || !/^[A-Z0-9._-]{2,20}$/.test(symbol)) return;
+    if (filterUpper && symbol !== filterUpper) return;
+
+    const pdfAnchors = row.find('a[href]').toArray();
+    for (const a of pdfAnchors) {
+      const href = ($(a).attr('href') || '').trim();
+      if (!href || href.startsWith('#') || href.toLowerCase().startsWith('javascript:')) continue;
+      if (href.includes('CompanyDetail.aspx')) continue;
+      const isPdfLike =
+        /\.pdf(?:$|[?#])/i.test(href) ||
+        /download|report|file|document|media/i.test(href);
+      if (!isPdfLike) continue;
+
+      let absUrl: string;
+      try {
+        const u = new URL(href, baseUrl);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') continue;
+        absUrl = u.toString();
+      } catch {
+        continue;
+      }
+      if (seen.has(`${symbol}|${absUrl}`)) continue;
+
+      const label = $(a).text().replace(/\s+/g, ' ').trim();
+      const title = label && label.length > 3 && !/^download$/i.test(label) ? label : rowText.slice(0, 180);
+      const cls = classifyAnnualDocument(title, absUrl);
+      // On the ?type=ANNUAL page, allow rows labeled as annual report or explicit PDF links unless clearly quarterly
+      const isQuarterly = cls.reportType === 'Quarterly/Interim';
+      if (isQuarterly) continue;
+      if (!cls.isAnnual && !/\.pdf(?:$|[?#])/i.test(absUrl)) continue;
+
+      seen.add(`${symbol}|${absUrl}`);
+      out.push({
+        symbol,
+        title: title || `${symbol} Annual Report`,
+        fiscalYear: extractFiscalYearReliable(`${title} ${rowText} ${absUrl}`),
+        publicationDate: parsePublicationDate(rowText),
+        sourceUrl: absUrl,
+        sourceType: 'merolagani_annual',
+        sourcePriority: 6,
+        reportType: cls.isAnnual ? cls.reportType : 'Annual Report',
+        isAudited: cls.isAudited,
+        isConsolidated: cls.isConsolidated,
+      });
+    }
+  });
+
+  // Fallback scan for direct PDF links outside tables
+  if (out.length === 0) {
+    $('a[href*=".pdf"], a[href*=".PDF"]').each((_i, el) => {
+      const href = ($(el).attr('href') || '').trim();
+      const label = $(el).text().replace(/\s+/g, ' ').trim();
+      const cls = classifyAnnualDocument(label, href);
+      if (!cls.isAnnual) return;
+      const sym = filterUpper || (label.match(/\b([A-Z]{3,10})\b/)?.[1] ?? '');
+      if (!sym || (filterUpper && sym !== filterUpper)) return;
+      try {
+        const u = new URL(href, baseUrl);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+        const absUrl = u.toString();
+        if (seen.has(`${sym}|${absUrl}`)) return;
+        seen.add(`${sym}|${absUrl}`);
+        out.push({
+          symbol: sym,
+          title: label || `${sym} ${cls.reportType}`,
+          fiscalYear: extractFiscalYearReliable(`${label} ${absUrl}`),
+          publicationDate: parsePublicationDate(label),
+          sourceUrl: absUrl,
+          sourceType: 'merolagani_annual',
+          sourcePriority: 6,
+          reportType: cls.reportType,
+          isAudited: cls.isAudited,
+          isConsolidated: cls.isConsolidated,
+        });
+      } catch {
+        // skip invalid url
+      }
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Fetches Merolagani's centralized Annual Reports feed (optionally filtered by symbol).
+ */
+export async function discoverMerolaganiAnnualReports(params: {
+  symbol?: string;
+  fetchImpl?: typeof fetch;
+} = {}): Promise<{ candidates: DiscoveredAnnualCandidate[]; errors: string[] }> {
+  const candidates: DiscoveredAnnualCandidate[] = [];
+  const errors: string[] = [];
+  const sym = params.symbol ? params.symbol.trim().toUpperCase() : undefined;
+  const targetUrl = sym
+    ? `${MEROLAGANI_ANNUAL_URL}&symbol=${encodeURIComponent(sym)}`
+    : MEROLAGANI_ANNUAL_URL;
+
+  try {
+    const res = await fetchWithRetry(targetUrl, {
+      timeoutMs: 12_000,
+      retries: 1,
+      accept: 'text/html,application/xhtml+xml,*/*',
+      fetchImpl: params.fetchImpl,
+    });
+    if (!res.ok) {
+      errors.push(`Merolagani HTTP ${res.status} (${targetUrl})`);
+      return { candidates, errors };
+    }
+    const html = await res.text();
+    candidates.push(...parseMerolaganiAnnualHtml(html, targetUrl, sym));
+  } catch (err) {
+    errors.push(`Merolagani ${sym ?? 'ALL'}: ${err instanceof Error ? err.message : 'fetch failed'}`);
+  }
+  return { candidates, errors };
+}
+
 /**
  * Discovers annual report PDFs for a company across priority sources:
  * 1) NEPSE official disclosures / file download endpoints
  * 2) Company official website & investor relations archives
+ * 3) Centralized Merolagani annual reports feed (?type=ANNUAL)
  */
 export async function discoverAnnualReportsForCompany(params: {
   company: AnnualCompanyRecord;
+  merolaganiIndex?: DiscoveredAnnualCandidate[];
+  includeMerolaganiFetch?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<{ candidates: DiscoveredAnnualCandidate[]; errors: string[] }> {
   const { company } = params;
@@ -416,6 +589,23 @@ export async function discoverAnnualReportsForCompany(params: {
     } catch (err) {
       errors.push(`Website ${company.symbol}: ${err instanceof Error ? err.message : 'invalid URL'}`);
     }
+  }
+
+  // Priority 6: Centralized Merolagani annual report feed (reuses pre-fetched index or queries per symbol)
+  if (params.merolaganiIndex && params.merolaganiIndex.length > 0) {
+    for (const c of params.merolaganiIndex) {
+      if (c.symbol === company.symbol) {
+        pushCandidate(c);
+      }
+    }
+  }
+  if (params.includeMerolaganiFetch !== false && (!params.merolaganiIndex || candidates.filter((c) => c.sourceType === 'merolagani_annual').length === 0)) {
+    const ml = await discoverMerolaganiAnnualReports({
+      symbol: company.symbol,
+      fetchImpl: params.fetchImpl,
+    });
+    for (const c of ml.candidates) pushCandidate(c);
+    errors.push(...ml.errors);
   }
 
   candidates.sort((a, b) => a.sourcePriority - b.sourcePriority);

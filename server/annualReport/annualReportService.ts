@@ -28,9 +28,12 @@ import {
 } from './analysisEngine.ts';
 import {
   discoverAnnualReportsForCompany,
+  discoverMerolaganiAnnualReports,
   discoverNepseCompanies,
   fetchWithRetry,
+  MEROLAGANI_ANNUAL_URL,
 } from './nepseDiscovery.ts';
+import { validatePublicHttpUrl } from '../valuation/reportPipeline.ts';
 import {
   ensureAnnualReportDirectories,
   getAnnualExtractedPath,
@@ -54,6 +57,64 @@ function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function csvCell(value: unknown): string {
+  const s = value === null || value === undefined ? '' : String(value);
+  if (/[",\n\r]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
+export function parseTrackerCsvRows(csvText: string): Array<Record<string, string>> {
+  const rows: string[][] = [];
+  let curRow: string[] = [];
+  let curCell = '';
+  let inQuotes = false;
+  const text = (csvText || '').replace(/^\uFEFF/, '');
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          curCell += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        curCell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      curRow.push(curCell.trim());
+      curCell = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      curRow.push(curCell.trim());
+      if (curRow.some((c) => c.length > 0)) rows.push(curRow);
+      curRow = [];
+      curCell = '';
+    } else {
+      curCell += ch;
+    }
+  }
+  if (curCell.length > 0 || curRow.length > 0) {
+    curRow.push(curCell.trim());
+    if (curRow.some((c) => c.length > 0)) rows.push(curRow);
+  }
+  if (rows.length < 2) return [];
+  const headers = rows[0].map((h) => h.trim().toLowerCase());
+  return rows.slice(1).map((r) => {
+    const obj: Record<string, string> = {};
+    headers.forEach((h, idx) => {
+      obj[h] = r[idx] ?? '';
+    });
+    return obj;
+  });
 }
 
 export class AnnualReportSuiteService {
@@ -292,6 +353,25 @@ export class AnnualReportSuiteService {
    * detects SHA-256 duplicates/updates (archiving prior versions), writes metadata sidecar,
    * and triggers extraction + normalization + validation.
    */
+  /**
+   * Returns true if the given (symbol, fiscalYear) is already downloaded, parsed/extracted,
+   * and present on disk — so sync operations can safely skip/ignore it.
+   */
+  public isFiscalYearSynced(symbolRaw: string, fiscalYearRaw: string): boolean {
+    const sym = symbolRaw.trim().toUpperCase();
+    const fy = normalizeFiscalYear(fiscalYearRaw);
+    const row = this.queryOne<{ id: string; local_path: string | null }>(
+      `SELECT id, local_path FROM annual_report_documents
+       WHERE symbol = ? AND fiscal_year = ?
+         AND download_status = 'downloaded'
+         AND extraction_status = 'extracted'
+       ORDER BY version DESC LIMIT 1`,
+      [sym, fy]
+    );
+    if (!row) return false;
+    return Boolean(row.local_path && fs.existsSync(row.local_path));
+  }
+
   public async downloadAndProcessCandidate(params: {
     symbol: string;
     fiscalYear: string;
@@ -303,15 +383,35 @@ export class AnnualReportSuiteService {
     publicationDate: string | null;
     isAudited: boolean;
     isConsolidated: boolean;
+    skipIfSynced?: boolean;
     fetchImpl?: typeof fetch;
-  }): Promise<{ status: 'downloaded' | 'skipped_duplicate' | 'failed'; documentId: string; message: string }> {
+  }): Promise<{
+    status: 'downloaded' | 'skipped_duplicate' | 'already_synced' | 'failed';
+    documentId: string;
+    message: string;
+  }> {
     const start = Date.now();
     const sym = params.symbol.trim().toUpperCase();
     const fy = normalizeFiscalYear(params.fiscalYear);
     const nowIso = new Date().toISOString();
     const paths = ensureAnnualReportDirectories(this.projectRoot);
 
+    // Skip already-synced (symbol, FY) unless explicitly forced
+    if (params.skipIfSynced !== false && this.isFiscalYearSynced(sym, fy)) {
+      const existing = this.queryOne<{ id: string }>(
+        'SELECT id FROM annual_report_documents WHERE symbol = ? AND fiscal_year = ? ORDER BY version DESC LIMIT 1',
+        [sym, fy]
+      );
+      return {
+        status: 'already_synced',
+        documentId: existing?.id ?? '',
+        message: `${sym} ${fy} already synced (downloaded & extracted) — skipped.`,
+      };
+    }
+
     try {
+      // Validate URL against SSRF before downloading
+      await validatePublicHttpUrl(params.sourceUrl);
       const res = await fetchWithRetry(params.sourceUrl, {
         timeoutMs: 25_000,
         retries: 2,
@@ -381,6 +481,14 @@ export class AnnualReportSuiteService {
           null,
           2
         )
+      );
+
+      this.db.run(
+        `INSERT INTO annual_company_registry (
+          symbol, company_name, sector, status, source, last_discovered_at
+        ) VALUES (?, ?, ?, 'Active', ?, ?)
+        ON CONFLICT(symbol) DO NOTHING`,
+        [sym, sym, getNepseSector(sym), params.sourceType, nowIso]
       );
 
       this.db.run(
@@ -996,12 +1104,370 @@ export class AnnualReportSuiteService {
    * Executes a full incremental discovery/download/extraction scan across listed companies.
    * Marks unpublished companies as "Pending / Not Yet Available" and retries failed/pending reports on subsequent scans.
    */
-  public async runDiscoveryScan(opts: { limit?: number; symbols?: string[]; rateLimitMs?: number } = {}): Promise<{
+  public async syncMissingForSymbolFy(params: {
+    symbol: string;
+    fiscalYear?: string;
+    pdfUrl?: string;
+    title?: string;
+    source?: string;
+    publicationDate?: string | null;
+    fetchImpl?: typeof fetch;
+  }): Promise<{
+    status: 'already_synced' | 'downloaded' | 'skipped_duplicate' | 'pending' | 'failed';
+    symbol: string;
+    fiscalYear: string | null;
+    newlyDownloaded: number;
+    skippedAlreadySynced: number;
+    message: string;
+  }> {
+    const sym = params.symbol.trim().toUpperCase();
+    const targetFy = params.fiscalYear ? normalizeFiscalYear(params.fiscalYear) : undefined;
+
+    if (targetFy && this.isFiscalYearSynced(sym, targetFy)) {
+      return {
+        status: 'already_synced',
+        symbol: sym,
+        fiscalYear: targetFy,
+        newlyDownloaded: 0,
+        skippedAlreadySynced: 1,
+        message: `${sym} ${targetFy} is already synced — button ignored.`,
+      };
+    }
+
+    if (params.pdfUrl && targetFy) {
+      const dl = await this.downloadAndProcessCandidate({
+        symbol: sym,
+        fiscalYear: targetFy,
+        title: params.title || `${sym} Annual Report ${targetFy}`,
+        sourceUrl: params.pdfUrl,
+        sourceType: params.source || 'tracker_import',
+        sourcePriority: 3,
+        reportType: 'Annual Report',
+        publicationDate: params.publicationDate ?? null,
+        isAudited: true,
+        isConsolidated: false,
+        skipIfSynced: true,
+        fetchImpl: params.fetchImpl,
+      });
+      return {
+        status: dl.status === 'failed' ? 'failed' : dl.status,
+        symbol: sym,
+        fiscalYear: targetFy,
+        newlyDownloaded: dl.status === 'downloaded' ? 1 : 0,
+        skippedAlreadySynced: dl.status === 'already_synced' ? 1 : 0,
+        message: dl.message,
+      };
+    }
+
+    // Discover from BOTH company official website AND Merolagani centralized feed
+    const regRow = this.queryOne<{
+      symbol: string;
+      company_name: string;
+      company_id: string | null;
+      security_id: string | null;
+      sector: string;
+      sub_sector: string | null;
+      official_website: string | null;
+      ir_url: string | null;
+      status: string;
+      last_discovered_at: string;
+    }>('SELECT * FROM annual_company_registry WHERE symbol = ?', [sym]);
+
+    const company: AnnualCompanyRecord = regRow
+      ? {
+          symbol: regRow.symbol,
+          companyName: regRow.company_name,
+          companyId: regRow.company_id,
+          securityId: regRow.security_id,
+          sector: regRow.sector,
+          subSector: regRow.sub_sector,
+          officialWebsite: regRow.official_website,
+          irUrl: regRow.ir_url,
+          status: regRow.status,
+          lastDiscoveredAt: regRow.last_discovered_at,
+        }
+      : {
+          symbol: sym,
+          companyName: sym,
+          companyId: null,
+          securityId: null,
+          sector: getNepseSector(sym),
+          subSector: null,
+          officialWebsite: null,
+          irUrl: null,
+          status: 'Active',
+          lastDiscoveredAt: new Date().toISOString(),
+        };
+
+    const { candidates, errors } = await discoverAnnualReportsForCompany({
+      company,
+      includeMerolaganiFetch: true,
+      fetchImpl: params.fetchImpl,
+    });
+
+    const filtered = targetFy
+      ? candidates.filter((c) => !c.fiscalYear || normalizeFiscalYear(c.fiscalYear) === targetFy)
+      : candidates;
+
+    if (filtered.length === 0) {
+      return {
+        status: 'pending',
+        symbol: sym,
+        fiscalYear: targetFy ?? null,
+        newlyDownloaded: 0,
+        skippedAlreadySynced: 0,
+        message:
+          errors.length > 0
+            ? `No annual PDF found yet for ${sym}${targetFy ? ` ${targetFy}` : ''} (${errors[0]}).`
+            : `Pending / Not Yet Available for ${sym}${targetFy ? ` ${targetFy}` : ''}.`,
+      };
+    }
+
+    let newlyDownloaded = 0;
+    let skippedAlreadySynced = 0;
+    let lastStatus: 'already_synced' | 'downloaded' | 'skipped_duplicate' | 'pending' | 'failed' = 'pending';
+    let lastMsg = '';
+
+    for (const cand of filtered) {
+      const fy = cand.fiscalYear ? normalizeFiscalYear(cand.fiscalYear) : targetFy;
+      if (!fy) continue;
+      if (this.isFiscalYearSynced(sym, fy)) {
+        skippedAlreadySynced++;
+        lastStatus = 'already_synced';
+        lastMsg = `${sym} ${fy} already synced — skipped.`;
+        continue;
+      }
+      const dl = await this.downloadAndProcessCandidate({
+        symbol: sym,
+        fiscalYear: fy,
+        title: cand.title,
+        sourceUrl: cand.sourceUrl,
+        sourceType: cand.sourceType,
+        sourcePriority: cand.sourcePriority,
+        reportType: cand.reportType,
+        publicationDate: cand.publicationDate,
+        isAudited: cand.isAudited,
+        isConsolidated: cand.isConsolidated,
+        skipIfSynced: true,
+        fetchImpl: params.fetchImpl,
+      });
+      if (dl.status === 'downloaded') newlyDownloaded++;
+      else if (dl.status === 'already_synced') skippedAlreadySynced++;
+      lastStatus = dl.status;
+      lastMsg = dl.message;
+    }
+
+    return {
+      status: newlyDownloaded > 0 ? 'downloaded' : skippedAlreadySynced > 0 ? 'already_synced' : lastStatus,
+      symbol: sym,
+      fiscalYear: targetFy ?? null,
+      newlyDownloaded,
+      skippedAlreadySynced,
+      message:
+        newlyDownloaded > 0
+          ? `Downloaded, parsed & analyzed ${newlyDownloaded} missing FY report(s) for ${sym}${skippedAlreadySynced ? ` (${skippedAlreadySynced} already synced, skipped)` : ''}.`
+          : lastMsg || `No new PDFs downloaded for ${sym}.`,
+    };
+  }
+
+  /**
+   * Exports Annual Report Tracker CSV using the exact columns from the user's Excel tracker script.
+   */
+  public exportTrackerCsv(): string {
+    this.syncExistingMetadataReadOnly();
+    const headers = [
+      'SN',
+      'Company Name',
+      'Symbol',
+      'Sector',
+      'Fiscal Year',
+      'Publication Date',
+      'Document Title',
+      'Annual Report PDF URL',
+      'Source',
+      'Verification Status',
+      'Remarks',
+    ];
+    const rows = this.db.query<{
+      symbol: string;
+      company_name: string;
+      sector: string;
+      fiscal_year: string;
+      publication_date: string | null;
+      title: string | null;
+      source_url: string | null;
+      source_type: string | null;
+      download_status: string;
+      extraction_status: string;
+      validation_status: string;
+      error_message: string | null;
+    }>(`
+      SELECT
+        d.symbol,
+        COALESCE(c.company_name, d.symbol) AS company_name,
+        COALESCE(c.sector, 'Others') AS sector,
+        d.fiscal_year,
+        d.publication_date,
+        d.title,
+        d.source_url,
+        d.source_type,
+        d.download_status,
+        d.extraction_status,
+        d.validation_status,
+        d.error_message
+      FROM annual_report_documents d
+      LEFT JOIN annual_company_registry c ON c.symbol = d.symbol
+      ORDER BY d.symbol ASC, d.fiscal_year DESC, d.version DESC
+    `);
+
+    const lines: string[] = [headers.map(csvCell).join(',')];
+    rows.forEach((r, idx) => {
+      const synced = r.download_status === 'downloaded' && r.extraction_status === 'extracted';
+      const status = synced
+        ? 'Verified'
+        : r.source_url
+          ? 'Link found – verify PDF contents'
+          : r.download_status === 'pending'
+            ? 'Not published'
+            : 'Not checked';
+      const sourceLabel =
+        r.source_type === 'merolagani_annual'
+          ? 'Merolagani'
+          : r.source_type?.startsWith('company_')
+            ? 'Company website'
+            : r.source_type?.startsWith('nepse_')
+              ? 'NEPSE official'
+              : r.source_type || MEROLAGANI_ANNUAL_URL;
+      lines.push(
+        [
+          idx + 1,
+          r.company_name,
+          r.symbol,
+          r.sector,
+          r.fiscal_year,
+          r.publication_date || '',
+          r.title || `${r.symbol} Annual Report ${r.fiscal_year}`,
+          r.source_url || '',
+          sourceLabel,
+          status,
+          synced ? `Synced & analyzed (${r.validation_status})` : r.error_message || '',
+        ]
+          .map(csvCell)
+          .join(',')
+      );
+    });
+    return lines.join('\n');
+  }
+
+  /**
+   * Bulk-imports verified or candidate annual report PDF URLs from CSV,
+   * skips any (symbol, FY) that is already synced, and downloads/parses/extracts/analyzes missing FYs.
+   */
+  public async importTrackerCsv(
+    csvText: string,
+    opts: { fetchImpl?: typeof fetch } = {}
+  ): Promise<{
+    totalRows: number;
+    downloaded: number;
+    skippedAlreadySynced: number;
+    skippedInvalid: number;
+    failed: number;
+    results: Array<{ symbol: string; fiscalYear: string; status: string; message: string }>;
+  }> {
+    const parsed = parseTrackerCsvRows(csvText);
+    let downloaded = 0;
+    let skippedAlreadySynced = 0;
+    let skippedInvalid = 0;
+    let failed = 0;
+    const results: Array<{ symbol: string; fiscalYear: string; status: string; message: string }> = [];
+
+    for (const row of parsed.slice(0, 200)) {
+      const symbol = (row['symbol'] || '').trim().toUpperCase();
+      const rawFy = (row['fiscal year'] || row['fiscal_year'] || row['fy'] || '').trim();
+      const pdfUrl = (
+        row['annual report pdf url'] ||
+        row['pdf url'] ||
+        row['pdf_url'] ||
+        row['url'] ||
+        ''
+      ).trim();
+      const title = (row['document title'] || row['title'] || '').trim();
+      const pubDate = (row['publication date'] || row['publication_date'] || '').trim() || null;
+      const sourceLabel = (row['source'] || 'tracker_csv_import').trim();
+
+      if (!symbol || !/^[A-Z0-9._-]{1,20}$/.test(symbol) || !rawFy || !pdfUrl) {
+        skippedInvalid++;
+        results.push({
+          symbol: symbol || '?',
+          fiscalYear: rawFy || '?',
+          status: 'skipped_invalid',
+          message: 'Missing required Symbol, Fiscal Year, or PDF URL.',
+        });
+        continue;
+      }
+
+      const fy = normalizeFiscalYear(rawFy);
+      if (this.isFiscalYearSynced(symbol, fy)) {
+        skippedAlreadySynced++;
+        results.push({
+          symbol,
+          fiscalYear: fy,
+          status: 'already_synced',
+          message: 'Already downloaded, extracted & analyzed — skipped.',
+        });
+        continue;
+      }
+
+      const dl = await this.downloadAndProcessCandidate({
+        symbol,
+        fiscalYear: fy,
+        title: title || `${symbol} Annual Report ${fy}`,
+        sourceUrl: pdfUrl,
+        sourceType: /merolagani/i.test(sourceLabel)
+          ? 'merolagani_annual'
+          : /company/i.test(sourceLabel)
+            ? 'company_official'
+            : 'tracker_csv_import',
+        sourcePriority: /merolagani/i.test(sourceLabel) ? 6 : 3,
+        reportType: 'Annual Report',
+        publicationDate: pubDate,
+        isAudited: true,
+        isConsolidated: false,
+        skipIfSynced: true,
+        fetchImpl: opts.fetchImpl,
+      });
+
+      if (dl.status === 'downloaded') downloaded++;
+      else if (dl.status === 'already_synced' || dl.status === 'skipped_duplicate') skippedAlreadySynced++;
+      else failed++;
+
+      results.push({ symbol, fiscalYear: fy, status: dl.status, message: dl.message });
+    }
+
+    return {
+      totalRows: parsed.length,
+      downloaded,
+      skippedAlreadySynced,
+      skippedInvalid,
+      failed,
+      results,
+    };
+  }
+
+  public async runDiscoveryScan(opts: {
+    limit?: number;
+    symbols?: string[];
+    rateLimitMs?: number;
+    forceReprocess?: boolean;
+  } = {}): Promise<{
     scannedCompanies: number;
     newlyDownloaded: number;
     skippedDuplicates: number;
+    skippedAlreadySynced: number;
     pendingCount: number;
     failedCount: number;
+    merolaganiCandidatesFound: number;
+    companyWebCandidatesFound: number;
   }> {
     const start = Date.now();
     this.setState('is_running', true);
@@ -1011,6 +1477,15 @@ export class AnnualReportSuiteService {
     const cal = getNepalFiscalYearCalendarContext();
     const limit = Math.max(1, Math.min(opts.limit ?? 30, 500));
     const rateLimitMs = opts.rateLimitMs ?? 300;
+    const skipIfSynced = !opts.forceReprocess;
+
+    // Fetch centralized Merolagani ?type=ANNUAL feed ONCE per scan (avoids visiting 250+ pages for index)
+    const merolaganiFeed = await discoverMerolaganiAnnualReports().catch(() => ({
+      candidates: [],
+      errors: [],
+    }));
+    const merolaganiIndex = merolaganiFeed.candidates;
+
     let companies: AnnualCompanyRecord[] = [];
     if (opts.symbols && opts.symbols.length > 0) {
       const want = opts.symbols.map((s) => s.trim().toUpperCase()).filter(Boolean);
@@ -1070,13 +1545,23 @@ export class AnnualReportSuiteService {
 
     let newlyDownloaded = 0;
     let skippedDuplicates = 0;
+    let skippedAlreadySynced = 0;
     let pendingCount = 0;
     let failedCount = 0;
+    let merolaganiCandidatesFound = merolaganiIndex.length;
+    let companyWebCandidatesFound = 0;
     const nowIso = new Date().toISOString();
 
     for (const company of companies) {
       try {
-        const { candidates } = await discoverAnnualReportsForCompany({ company });
+        const { candidates } = await discoverAnnualReportsForCompany({
+          company,
+          merolaganiIndex,
+          includeMerolaganiFetch: true,
+        });
+        companyWebCandidatesFound += candidates.filter((c) => c.sourceType.startsWith('company_')).length;
+        merolaganiCandidatesFound += candidates.filter((c) => c.sourceType === 'merolagani_annual').length;
+
         if (candidates.length === 0) {
           pendingCount++;
           const pendId = `ard_${company.symbol}_${cal.latestCompletedFy.replace(/\//g, '-')}_v1`;
@@ -1106,6 +1591,10 @@ export class AnnualReportSuiteService {
             });
             continue;
           }
+          if (skipIfSynced && this.isFiscalYearSynced(company.symbol, cand.fiscalYear)) {
+            skippedAlreadySynced++;
+            continue;
+          }
           const dl = await this.downloadAndProcessCandidate({
             symbol: company.symbol,
             fiscalYear: cand.fiscalYear,
@@ -1117,9 +1606,11 @@ export class AnnualReportSuiteService {
             publicationDate: cand.publicationDate,
             isAudited: cand.isAudited,
             isConsolidated: cand.isConsolidated,
+            skipIfSynced,
           });
           if (dl.status === 'downloaded') newlyDownloaded++;
           else if (dl.status === 'skipped_duplicate') skippedDuplicates++;
+          else if (dl.status === 'already_synced') skippedAlreadySynced++;
           else failedCount++;
           if (rateLimitMs > 0) await new Promise((r) => setTimeout(r, rateLimitMs));
         }
@@ -1142,19 +1633,31 @@ export class AnnualReportSuiteService {
       scannedCompanies: companies.length,
       newlyDownloaded,
       skippedDuplicates,
+      skippedAlreadySynced,
       pendingCount,
       failedCount,
+      merolaganiCandidatesFound,
+      companyWebCandidatesFound,
       durationMs: Date.now() - start,
     });
 
     this.logEvent({
       action: 'daily_scan_completed',
       status: 'success',
-      message: `Scanned ${companies.length}: ${newlyDownloaded} new, ${skippedDuplicates} duplicates, ${pendingCount} pending, ${failedCount} failed.`,
+      message: `Scanned ${companies.length} (Merolagani + Company Web): ${newlyDownloaded} new, ${skippedAlreadySynced} already synced (skipped), ${skippedDuplicates} duplicates, ${pendingCount} pending, ${failedCount} failed.`,
       durationMs: Date.now() - start,
     });
 
-    return { scannedCompanies: companies.length, newlyDownloaded, skippedDuplicates, pendingCount, failedCount };
+    return {
+      scannedCompanies: companies.length,
+      newlyDownloaded,
+      skippedDuplicates,
+      skippedAlreadySynced,
+      pendingCount,
+      failedCount,
+      merolaganiCandidatesFound,
+      companyWebCandidatesFound,
+    };
   }
 
   public getDashboardSummary(): AnnualDashboardSummary {
@@ -1254,17 +1757,33 @@ export class AnnualReportSuiteService {
       extraction_status: string;
       validation_status: string;
       source_url: string | null;
+      source_type: string | null;
       local_path: string | null;
       is_audited: number;
       is_consolidated: number;
       error_message: string | null;
     }>('SELECT * FROM annual_report_documents ORDER BY fiscal_year DESC, version DESC');
 
+    const knownSymbols = new Set(companies.map((c) => c.symbol));
+    const allCompanies = [...companies];
+    for (const d of docs) {
+      if (!knownSymbols.has(d.symbol)) {
+        knownSymbols.add(d.symbol);
+        allCompanies.push({
+          symbol: d.symbol,
+          company_name: d.symbol,
+          sector: getNepseSector(d.symbol),
+          official_website: null,
+        });
+      }
+    }
+    allCompanies.sort((a, b) => a.symbol.localeCompare(b.symbol));
+
     const q = (filters.search || '').trim().toUpperCase();
     const secFilter = (filters.sector || 'ALL').trim();
 
     const rows: AnnualAvailabilityRow[] = [];
-    for (const c of companies) {
+    for (const c of allCompanies) {
       if (q && !c.symbol.includes(q) && !c.company_name.toUpperCase().includes(q)) continue;
       if (secFilter !== 'ALL' && c.sector !== secFilter) continue;
       const matchingDocs = docs.filter(
@@ -1283,13 +1802,20 @@ export class AnnualReportSuiteService {
           validationStatus: 'pending',
           documentId: null,
           sourceUrl: null,
+          sourceType: null,
           hasLocalPdf: false,
+          isSynced: false,
           isAudited: true,
           isConsolidated: false,
           errorMessage: 'Pending / Not Yet Available',
         });
       } else {
         for (const d of matchingDocs) {
+          const hasLocalPdf = Boolean(d.local_path && fs.existsSync(d.local_path));
+          const isSynced =
+            d.download_status === 'downloaded' &&
+            d.extraction_status === 'extracted' &&
+            hasLocalPdf;
           rows.push({
             symbol: c.symbol,
             companyName: c.company_name,
@@ -1302,7 +1828,9 @@ export class AnnualReportSuiteService {
             validationStatus: d.validation_status as AnnualAvailabilityRow['validationStatus'],
             documentId: d.id,
             sourceUrl: d.source_url,
-            hasLocalPdf: Boolean(d.local_path && fs.existsSync(d.local_path)),
+            sourceType: d.source_type,
+            hasLocalPdf,
+            isSynced,
             isAudited: Boolean(d.is_audited),
             isConsolidated: Boolean(d.is_consolidated),
             errorMessage: d.error_message,

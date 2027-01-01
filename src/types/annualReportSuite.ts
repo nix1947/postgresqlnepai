@@ -297,7 +297,9 @@ export interface AnnualAvailabilityRow {
   validationStatus: AnnualValidationStatus;
   documentId: string | null;
   sourceUrl: string | null;
+  sourceType?: string | null;
   hasLocalPdf: boolean;
+  isSynced: boolean;
   isAudited: boolean;
   isConsolidated: boolean;
   errorMessage: string | null;

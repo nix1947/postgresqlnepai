@@ -178,5 +178,59 @@ export function createAnnualAnalysisRouter(service: AnnualReportSuiteService): R
     }
   });
 
+  router.post('/sync-missing', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        symbol?: string;
+        fiscalYear?: string;
+        pdfUrl?: string;
+        title?: string;
+        source?: string;
+        publicationDate?: string | null;
+      };
+      const symbol = String(body.symbol || '').trim().toUpperCase();
+      if (!/^[A-Z0-9._-]{1,20}$/.test(symbol)) {
+        res.status(400).json({ error: 'Invalid symbol' });
+        return;
+      }
+      const result = await service.syncMissingForSymbolFy({
+        symbol,
+        fiscalYear: typeof body.fiscalYear === 'string' && body.fiscalYear.trim() ? body.fiscalYear.trim() : undefined,
+        pdfUrl: typeof body.pdfUrl === 'string' && body.pdfUrl.trim() ? body.pdfUrl.trim() : undefined,
+        title: typeof body.title === 'string' ? body.title.trim() : undefined,
+        source: typeof body.source === 'string' ? body.source.trim() : undefined,
+        publicationDate: typeof body.publicationDate === 'string' ? body.publicationDate.trim() : null,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Sync missing failed' });
+    }
+  });
+
+  router.get('/export-tracker-csv', (_req, res) => {
+    try {
+      const csv = service.exportTrackerCsv();
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="NEPSE_Equity_Annual_Reports_Tracker.csv"');
+      res.send(csv);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'CSV export failed' });
+    }
+  });
+
+  router.post('/import-tracker-csv', async (req, res) => {
+    try {
+      const body = (req.body || {}) as { csvText?: string };
+      const csvText = typeof body.csvText === 'string' ? body.csvText : '';
+      if (!csvText.trim()) {
+        res.status(400).json({ error: 'CSV content is empty' });
+        return;
+      }
+      res.json(await service.importTrackerCsv(csvText));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'CSV import failed' });
+    }
+  });
+
   return router;
 }

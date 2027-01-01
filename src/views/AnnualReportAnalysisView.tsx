@@ -7,6 +7,7 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   FileDown,
   FileSpreadsheet,
@@ -17,6 +18,7 @@ import {
   Scale,
   Search,
   TrendingUp,
+  Upload,
 } from 'lucide-react';
 import type {
   AnnualAvailabilityRow,
@@ -173,6 +175,11 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
       marginOfSafetyPct: number | null;
     }>
   >([]);
+  const [showImportPanel, setShowImportPanel] = useState(false);
+  const [csvImportText, setCsvImportText] = useState(
+    'SN,Company Name,Symbol,Sector,Fiscal Year,Publication Date,Document Title,Annual Report PDF URL,Source,Verification Status,Remarks\n1,Api Power Company Limited,API,Hydro Power,2080/81,,Annual Report / Financial Statements,https://www.apipower.com.np/uploads/notice/1730080833.pdf,Company website,Link found – verify PDF contents,Sample tracker row'
+  );
+  const [syncingRowKey, setSyncingRowKey] = useState<string | null>(null);
 
   const loadDashboard = useCallback(async () => {
     setBusy(true);
@@ -288,6 +295,7 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
   const triggerScan = async (symbols?: string[]) => {
     setBusy(true);
     setActionMsg(null);
+    setError(null);
     try {
       const r = await fetch('/api/annual-analysis/scan', {
         method: 'POST',
@@ -296,15 +304,80 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
       });
       const j = await r.json();
       setActionMsg(
-        `Scan finished: ${j.scannedCompanies ?? 0} companies checked · ${j.newlyDownloaded ?? 0} new · ${j.skippedDuplicates ?? 0} duplicates skipped · ${j.pendingCount ?? 0} pending · ${j.failedCount ?? 0} failed.`
+        `Scan (Merolagani + Company Web): ${j.scannedCompanies ?? 0} companies · ${j.newlyDownloaded ?? 0} new · ${j.skippedAlreadySynced ?? 0} already synced (ignored) · ${j.skippedDuplicates ?? 0} dupes · ${j.pendingCount ?? 0} pending · ${j.failedCount ?? 0} failed.`
       );
       void loadStatus();
       void loadDashboard();
+      if (submenu === 'availability') void loadAvailability();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Scan failed');
     } finally {
       setBusy(false);
     }
+  };
+
+  const triggerSyncMissingRow = async (row: AnnualAvailabilityRow) => {
+    if (row.isSynced) return; // Ignore already-synced FY rows
+    const key = `${row.symbol}|${row.fiscalYear}`;
+    setSyncingRowKey(key);
+    setActionMsg(null);
+    setError(null);
+    try {
+      const r = await fetch('/api/annual-analysis/sync-missing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: row.symbol,
+          fiscalYear: row.fiscalYear,
+          pdfUrl: row.sourceUrl || undefined,
+          source: row.sourceType || undefined,
+          publicationDate: row.publicationDate,
+        }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+      setActionMsg(`${row.symbol} ${row.fiscalYear}: ${j.message || j.status}`);
+      void loadAvailability();
+      void loadDashboard();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Sync missing failed');
+    } finally {
+      setSyncingRowKey(null);
+    }
+  };
+
+  const triggerImportCsv = async () => {
+    if (!csvImportText.trim()) return;
+    setBusy(true);
+    setActionMsg(null);
+    setError(null);
+    try {
+      const r = await fetch('/api/annual-analysis/import-tracker-csv', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csvText: csvImportText }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
+      setActionMsg(
+        `CSV import done: ${j.downloaded ?? 0} downloaded/parsed/analyzed · ${j.skippedAlreadySynced ?? 0} already synced (ignored) · ${j.skippedInvalid ?? 0} invalid · ${j.failed ?? 0} failed.`
+      );
+      void loadDashboard();
+      if (submenu === 'availability') void loadAvailability();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'CSV import failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCsvFileUpload = (file: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setCsvImportText(reader.result);
+    };
+    reader.readAsText(file);
   };
 
   const sectorsList = useMemo(() => {
@@ -360,6 +433,23 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
                 Load
               </button>
             </form>
+            <a
+              href="/api/annual-analysis/export-tracker-csv"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-zinc-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-zinc-800"
+              title="Export Excel-compatible CSV tracker"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export CSV
+            </a>
+            <button
+              type="button"
+              onClick={() => setShowImportPanel((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 dark:border-zinc-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
+              title="Bulk import annual report PDF URLs from CSV tracker"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Import CSV
+            </button>
             <button
               type="button"
               disabled={busy}
@@ -373,13 +463,61 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
               type="button"
               disabled={busy}
               onClick={() => void triggerScan()}
+              title="Scans BOTH Merolagani (?type=ANNUAL) and official company websites; skips already-synced FYs"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
             >
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              Scan New Reports
+              Sync Missing (Merolagani + Web)
             </button>
           </div>
         </div>
+
+        {showImportPanel && (
+          <div className="mt-3 rounded-lg border border-slate-200 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-900/60 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold">
+                Bulk Import Annual Report Tracker CSV{' '}
+                <span className="font-normal text-slate-500">
+                  (matches your Excel columns; already-synced FYs are automatically ignored)
+                </span>
+              </div>
+              <label className="text-[11px] font-semibold px-2 py-1 rounded border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 cursor-pointer hover:bg-slate-100 dark:hover:bg-zinc-800">
+                Choose .csv File
+                <input
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="sr-only"
+                  onChange={(e) => handleCsvFileUpload(e.target.files?.[0] ?? null)}
+                />
+              </label>
+            </div>
+            <textarea
+              value={csvImportText}
+              onChange={(e) => setCsvImportText(e.target.value)}
+              rows={4}
+              className="w-full p-2 text-[11px] font-mono rounded border border-slate-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+              placeholder="Paste CSV rows with Symbol, Fiscal Year, Annual Report PDF URL..."
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowImportPanel(false)}
+                className="px-2.5 py-1 text-xs rounded border border-slate-300 dark:border-zinc-700 cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={busy || !csvImportText.trim()}
+                onClick={() => void triggerImportCsv()}
+                className="inline-flex items-center gap-1 px-3 py-1 text-xs font-bold rounded bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+              >
+                {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                Download, Parse & Analyze Missing FYs
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 8 Required Submenus */}
         <div className="mt-3 flex flex-wrap gap-1">
@@ -569,13 +707,31 @@ export const AnnualReportAnalysisView: React.FC<AnnualReportAnalysisViewProps> =
                       ) : (
                         <span className="text-[11px] text-amber-600">Pending / Not Yet Available</span>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => void triggerScan([r.symbol])}
-                        className="text-[10px] px-1.5 py-0.5 rounded border border-slate-300 dark:border-zinc-700 hover:bg-slate-100 dark:hover:bg-zinc-800 cursor-pointer"
-                      >
-                        Check
-                      </button>
+                      {r.isSynced ? (
+                        <button
+                          type="button"
+                          disabled
+                          title="Already downloaded, extracted & analyzed — sync ignored"
+                          className="text-[10px] px-2 py-0.5 rounded border border-emerald-300/60 dark:border-emerald-800/70 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 font-semibold cursor-not-allowed opacity-80"
+                        >
+                          Synced
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={syncingRowKey === `${r.symbol}|${r.fiscalYear}`}
+                          onClick={() => void triggerSyncMissingRow(r)}
+                          title="Download, parse, extract & analyze this missing FY from Merolagani + company web"
+                          className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold hover:bg-emerald-700 cursor-pointer disabled:opacity-50"
+                        >
+                          {syncingRowKey === `${r.symbol}|${r.fiscalYear}` ? (
+                            <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="w-2.5 h-2.5" />
+                          )}
+                          Download & Sync
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
