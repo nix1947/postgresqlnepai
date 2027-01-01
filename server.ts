@@ -131,6 +131,9 @@ import {
 } from './server/ai/nepseChatService.ts';
 import { ProPlatformService } from './server/pro/proPlatformService.ts';
 import { createProPlatformRouter } from './server/routes/proPlatformRoutes.ts';
+import { AnnualReportSuiteService } from './server/annualReport/annualReportService.ts';
+import { AnnualReportDailyScheduler } from './server/annualReport/annualScheduler.ts';
+import { createAnnualAnalysisRouter } from './server/annualReport/routes.ts';
 import {
   buildBarsMapFromPrices,
   buildLongTrendReportFromBars,
@@ -575,6 +578,9 @@ async function startServer() {
   const tradeDeskIntelRepo = new TradeDeskIntelRepository(appDb);
   const consolidatedRepo = new ConsolidatedDataRepository(appDb);
   const multiPortfolioManager = new MultiPortfolioPaperManager(appDb, liveEngine);
+  const annualReportSuiteService = new AnnualReportSuiteService(appDb, store, process.cwd());
+  const annualReportDailyScheduler = new AnnualReportDailyScheduler(annualReportSuiteService);
+  annualReportDailyScheduler.start();
   let schedulerStatusCache: { serialized: SerializedResponseEntry } | null = null;
   let longTrendCache: { key: string; expiresAt: number; payload: LongTrendReport } | null = null;
   let marginSummaryCache: { expiresAt: number; payload: MarginSummaryReport } | null = null;
@@ -3485,6 +3491,9 @@ async function startServer() {
       getLongTrendReport: getCachedLongTrendReport,
     })
   );
+
+  // ---------------------------------------------------------------- NEPSE Annual Report Analysis Suite (Isolated from Quarterly)
+  app.use('/api/annual-analysis', createAnnualAnalysisRouter(annualReportSuiteService));
 
   // ---------------------------------------------------------------- NEPSE Margin Trades Intelligence
   app.use(

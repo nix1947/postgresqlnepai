@@ -19,6 +19,7 @@ import {
   Crosshair,
   Database,
   FileBarChart2,
+  FileSpreadsheet,
   FileText,
   FileWarning,
   Gauge,
@@ -194,6 +195,9 @@ const QuantFormulasView = lazyWithRetry(() =>
 const WatchlistChartView = lazyWithRetry(() =>
   import('./views/WatchlistChartView').then((m) => ({ default: m.WatchlistChartView }))
 );
+const AnnualReportAnalysisView = lazyWithRetry(() =>
+  import('./views/AnnualReportAnalysisView').then((m) => ({ default: m.AnnualReportAnalysisView }))
+);
 
 type NavTab =
   | 'today'
@@ -211,6 +215,7 @@ type NavTab =
   | 'master-screener'
   | 'screener'
   | 'quarterly-reports'
+  | 'annual-report-analysis'
   | 'annual-reports'
   | 'strategic-outlook'
   | 'financials-vault'
@@ -302,6 +307,7 @@ const NAV_GROUPS: NavGroupConfig[] = [
     label: 'Fundamentals & Risk',
     items: [
       { id: 'quarterly-reports', label: 'Quarterly Reports', shortLabel: 'Q-Reports', icon: FileBarChart2 },
+      { id: 'annual-report-analysis', label: 'Annual Report Analysis', shortLabel: 'Annual Suite', icon: FileSpreadsheet },
       { id: 'fundamentals-hub', label: 'Fundamentals & Filings', shortLabel: 'Fundamentals', icon: Scale },
       { id: 'risk-hub', label: 'Risk & Macro Shield', shortLabel: 'Risk Shield', icon: ShieldAlert },
     ],
@@ -1803,6 +1809,12 @@ export default function App() {
               )}
               {activeTab === 'quant-formulas' && (
                 <QuantFormulasView onInspectSymbol={inspectInTerminal} />
+              )}
+              {activeTab === 'annual-report-analysis' && (
+                <AnnualReportAnalysisView
+                  defaultSymbol={annualReportSymbol || activeTicker || explorerSymbol || 'NABIL'}
+                  onInspectSymbol={inspectInTerminal}
+                />
               )}
               {activeTab === 'pro-command' && (
                 <ProCommandCenterView

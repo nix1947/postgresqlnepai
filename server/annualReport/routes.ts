@@ -1,0 +1,182 @@
+import { Router } from 'express';
+import fs from 'node:fs';
+import type { AnnualValuationAssumptions } from '../../src/types/annualReportSuite.ts';
+import type { AnnualReportSuiteService } from './annualReportService.ts';
+
+function parseNum(v: unknown): number | undefined {
+  if (typeof v !== 'string' || !v.trim()) return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+export function createAnnualAnalysisRouter(service: AnnualReportSuiteService): Router {
+  const router = Router();
+
+  router.get('/dashboard', (_req, res) => {
+    try {
+      res.json(service.getDashboardSummary());
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Dashboard failed' });
+    }
+  });
+
+  router.get('/availability', (req, res) => {
+    try {
+      const search = typeof req.query.search === 'string' ? req.query.search : '';
+      const sector = typeof req.query.sector === 'string' ? req.query.sector : 'ALL';
+      const fiscalYear = typeof req.query.fiscalYear === 'string' ? req.query.fiscalYear : 'ALL';
+      res.json({ rows: service.getAvailabilityMatrix({ search, sector, fiscalYear }) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Availability query failed' });
+    }
+  });
+
+  router.get('/statements/:symbol', (req, res) => {
+    try {
+      const symbol = String(req.params.symbol || '').trim().toUpperCase();
+      if (!/^[A-Z0-9._-]{1,20}$/.test(symbol)) {
+        res.status(400).json({ error: 'Invalid symbol' });
+        return;
+      }
+      res.json(service.getCompanyStatements(symbol));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Statements query failed' });
+    }
+  });
+
+  router.get('/ratios/:symbol', (req, res) => {
+    try {
+      const symbol = String(req.params.symbol || '').trim().toUpperCase();
+      if (!/^[A-Z0-9._-]{1,20}$/.test(symbol)) {
+        res.status(400).json({ error: 'Invalid symbol' });
+        return;
+      }
+      const { ratios } = service.recomputeAnalyticsForSymbol(symbol);
+      res.json({ symbol, ratios });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Ratios calculation failed' });
+    }
+  });
+
+  router.get('/valuation/:symbol', (req, res) => {
+    try {
+      const symbol = String(req.params.symbol || '').trim().toUpperCase();
+      if (!/^[A-Z0-9._-]{1,20}$/.test(symbol)) {
+        res.status(400).json({ error: 'Invalid symbol' });
+        return;
+      }
+      const overrides: Partial<AnnualValuationAssumptions> = {
+        discountRatePct: parseNum(req.query.discountRatePct),
+        terminalGrowthPct: parseNum(req.query.terminalGrowthPct),
+        projectionYears: parseNum(req.query.projectionYears),
+        costOfEquityPct: parseNum(req.query.costOfEquityPct),
+        payoutRatioPct: parseNum(req.query.payoutRatioPct),
+      };
+      const cleanOverrides = Object.fromEntries(
+        Object.entries(overrides).filter(([, v]) => v !== undefined)
+      ) as Partial<AnnualValuationAssumptions>;
+      const { valuations } = service.recomputeAnalyticsForSymbol(symbol, cleanOverrides);
+      res.json({ symbol, valuations });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Valuation failed' });
+    }
+  });
+
+  router.get('/sector-comparison', (req, res) => {
+    try {
+      const sector = typeof req.query.sector === 'string' ? req.query.sector : 'ALL';
+      res.json({ rows: service.getSectorComparison(sector) });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Sector comparison failed' });
+    }
+  });
+
+  router.get('/historical/:symbol', (req, res) => {
+    try {
+      const symbol = String(req.params.symbol || '').trim().toUpperCase();
+      if (!/^[A-Z0-9._-]{1,20}$/.test(symbol)) {
+        res.status(400).json({ error: 'Invalid symbol' });
+        return;
+      }
+      const stmts = service.getCompanyStatements(symbol);
+      const { ratios, valuations } = service.recomputeAnalyticsForSymbol(symbol);
+      res.json({
+        symbol,
+        sector: stmts.sector,
+        statements: {
+          balanceSheets: stmts.balanceSheets,
+          incomeStatements: stmts.incomeStatements,
+          cashFlows: stmts.cashFlows,
+        },
+        ratios,
+        valuations,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Historical trend failed' });
+    }
+  });
+
+  router.get('/status', (_req, res) => {
+    try {
+      res.json(service.getMonitorStatus());
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Status query failed' });
+    }
+  });
+
+  router.get('/pdf/:documentId', (req, res) => {
+    try {
+      const id = String(req.params.documentId || '').trim();
+      if (!/^[A-Za-z0-9_.-]{3,120}$/.test(id)) {
+        res.status(400).json({ error: 'Invalid document ID' });
+        return;
+      }
+      const pdfPath = service.getSafePdfPath(id);
+      if (!pdfPath) {
+        res.status(404).json({ error: 'Original PDF not found locally' });
+        return;
+      }
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline');
+      fs.createReadStream(pdfPath).pipe(res);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to open PDF' });
+    }
+  });
+
+  router.post('/sync-company-directory', async (_req, res) => {
+    try {
+      res.json(await service.syncCompanyDirectory());
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Company sync failed' });
+    }
+  });
+
+  router.post('/scan', async (req, res) => {
+    try {
+      const body = (req.body || {}) as { limit?: number; symbols?: string[] };
+      const limit = Number.isFinite(body.limit) ? Number(body.limit) : 25;
+      const symbols = Array.isArray(body.symbols)
+        ? body.symbols.filter((s): s is string => typeof s === 'string').slice(0, 200)
+        : undefined;
+      res.json(await service.runDiscoveryScan({ limit, symbols }));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Scan failed' });
+    }
+  });
+
+  router.post('/recompute/:symbol', (req, res) => {
+    try {
+      const symbol = String(req.params.symbol || '').trim().toUpperCase();
+      if (!/^[A-Z0-9._-]{1,20}$/.test(symbol)) {
+        res.status(400).json({ error: 'Invalid symbol' });
+        return;
+      }
+      res.json(service.recomputeAnalyticsForSymbol(symbol));
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Recompute failed' });
+    }
+  });
+
+  return router;
+}

@@ -16,6 +16,7 @@ import { migration013QuarterlyReportSnapshots } from './013_quarterly_report_sna
 import { migration014QuarterlySniperAndArchetypeCols } from './014_quarterly_sniper_and_archetype_cols.ts';
 import { migration015NormalizedQuarterlyMetrics } from './015_normalized_quarterly_metrics.ts';
 import { migration016BackfillCapitalAndProfitLabels } from './016_backfill_capital_and_profit_labels.ts';
+import { migration017AnnualReportAnalysisSuite } from './017_annual_report_analysis_suite.ts';
 
 export const ALL_MIGRATIONS: MigrationDefinition[] = [
   migration001InitialSchema,
@@ -34,6 +35,7 @@ export const ALL_MIGRATIONS: MigrationDefinition[] = [
   migration014QuarterlySniperAndArchetypeCols,
   migration015NormalizedQuarterlyMetrics,
   migration016BackfillCapitalAndProfitLabels,
+  migration017AnnualReportAnalysisSuite,
 ];
 
 export function runMigrations(db: SqliteDatabase): {
