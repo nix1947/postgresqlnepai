@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AreaSeries,
+  BarSeries,
   CandlestickSeries,
   ColorType,
   CrosshairMode,
@@ -8,6 +9,7 @@ import {
   LineSeries,
   LineStyle,
   createChart,
+  type BarData,
   type CandlestickData,
   type HistogramData,
   type IChartApi,
@@ -49,6 +51,18 @@ import {
 import { computeWatchlistIndicators } from '../../utils/watchlistIndicators';
 import { AnalyzerChart } from '../analyzer/AnalyzerChart';
 import { TradingViewChart, type ChartLevel } from '../TradingViewChart';
+import {
+  LIVE_CHART_STYLE_OPTIONS,
+  LIVE_TIMEFRAME_OPTIONS,
+  isCandleTimeframe,
+  isIntradayTimeframe,
+  resampleDailyBars,
+  resampleIntradayTicks,
+  toHeikinAshiCandles,
+  type LiveChartStyle,
+  type LiveChartTimeframe,
+  type OhlcvCandle,
+} from '../../utils/liveChartResample';
 import type { LiveThemeTokens } from './liveTheme';
 
 interface LiveBloombergTerminalProps {
@@ -93,9 +107,30 @@ interface BreakoutTrendRead {
 }
 
 type DockTab = 'intel' | 'setups' | 'paper' | 'alerts' | 'tape';
-type ChartMode = 'intraday' | 'daily' | 'nepse';
+type ChartMode = LiveChartTimeframe;
 type OscMode = 'adx' | 'rsi' | 'off';
 type FsOverlayPreset = 'clean' | 'pa' | 'smc' | 'all';
+
+const CHART_STYLE_STORAGE_KEY = 'nepse_live_chart_style_v1';
+
+function readStoredChartStyle(): LiveChartStyle {
+  try {
+    const raw = window.localStorage.getItem(CHART_STYLE_STORAGE_KEY);
+    if (
+      raw === 'candles' ||
+      raw === 'hollow' ||
+      raw === 'heikin' ||
+      raw === 'bars' ||
+      raw === 'area' ||
+      raw === 'line'
+    ) {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'candles';
+}
 
 const FS_CLEAN_OVERLAYS: OverlayToggleState = {
   swings: false,
@@ -512,13 +547,28 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
   const [mfSignals, setMfSignals] = useState<Record<string, StockMutualFundSignal>>({});
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Center pane state (default to 1D Technical Analysis view with EMA, SL/TP, ADX enabled)
-  const [chartMode, setChartMode] = useState<ChartMode>('daily');
+  // Center pane state (supports LIVE, 5m, 15m, 1h, 1D, 1W, 1M, NEPSE + 6 candle/chart styles)
+  const [chartMode, setChartMode] = useState<ChartMode>('1D');
+  const [chartStyle, setChartStyleState] = useState<LiveChartStyle>(readStoredChartStyle);
+  const setChartStyle = useCallback((next: LiveChartStyle) => {
+    setChartStyleState(next);
+    try {
+      window.localStorage.setItem(CHART_STYLE_STORAGE_KEY, next);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [showEmaOverlay, setShowEmaOverlay] = useState(true);
   const [showSetupOverlay, setShowSetupOverlay] = useState(true);
   const [showBbOverlay, setShowBbOverlay] = useState(false);
-  const [showSrOverlay, setShowSrOverlay] = useState(false);
+  const [showSrOverlay, setShowSrOverlay] = useState(true);
   const [oscMode, setOscMode] = useState<OscMode>('adx');
+  // Inline chart symbol search state
+  const [chartSymbolQuery, setChartSymbolQuery] = useState('');
+  const [chartSymbolOpen, setChartSymbolOpen] = useState(false);
+  const [chartSymbolHi, setChartSymbolHi] = useState(0);
+  const chartSymbolWrapRef = useRef<HTMLDivElement | null>(null);
+  const chartSymbolInputRef = useRef<HTMLInputElement | null>(null);
   const [dockTab, setDockTab] = useState<DockTab>('intel');
   const [stockDetail, setStockDetail] = useState<LiveStockDeepDive | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -591,6 +641,50 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     [setupsData?.setups, activeStock?.symbol]
   );
 
+  const chartSymbolMatches = useMemo(() => {
+    const q = chartSymbolQuery.trim().toUpperCase();
+    const list = snapshot.stocks;
+    if (!q) {
+      return [...list].sort((a, b) => b.turnover - a.turnover).slice(0, 10);
+    }
+    const scored: Array<{ stock: LiveStockQuantum; rank: number }> = [];
+    for (const s of list) {
+      const sym = s.symbol.toUpperCase();
+      const name = (s.companyName || '').toUpperCase();
+      const sec = (s.sector || '').toUpperCase();
+      if (sym === q) scored.push({ stock: s, rank: 0 });
+      else if (sym.startsWith(q)) scored.push({ stock: s, rank: 1 });
+      else if (sym.includes(q)) scored.push({ stock: s, rank: 2 });
+      else if (name.includes(q) || sec.includes(q)) scored.push({ stock: s, rank: 3 });
+    }
+    scored.sort((a, b) => a.rank - b.rank || b.stock.turnover - a.stock.turnover);
+    return scored.slice(0, 10).map((x) => x.stock);
+  }, [chartSymbolQuery, snapshot.stocks]);
+
+  useEffect(() => {
+    if (!chartSymbolOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (chartSymbolWrapRef.current && !chartSymbolWrapRef.current.contains(e.target as Node)) {
+        setChartSymbolOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onOutside);
+    return () => window.removeEventListener('mousedown', onOutside);
+  }, [chartSymbolOpen]);
+
+  const handleSelectChartSymbol = useCallback(
+    (sym: string) => {
+      const clean = sym.trim().toUpperCase();
+      if (!clean) return;
+      onSelectSymbol(clean);
+      setChartSymbolQuery('');
+      setChartSymbolOpen(false);
+      setChartSymbolHi(0);
+      chartSymbolInputRef.current?.blur();
+    },
+    [onSelectSymbol]
+  );
+
   // Sync quick ticket defaults whenever active symbol changes
   useEffect(() => {
     if (!activeStock) return;
@@ -603,22 +697,25 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     setTicketMsg(null);
   }, [activeStock?.symbol, matchedSetup?.id]);
 
-  // Memoized clean TA indicators computed directly from real dailyBars
+  // Active OHLCV candle series resampled for 5m / 15m / 1h / 1D / 1W / 1M
+  const activeOhlcvBars = useMemo<OhlcvCandle[]>(() => {
+    if (chartMode === '5m') return resampleIntradayTicks(stockDetail?.intradaySeries ?? [], 5);
+    if (chartMode === '15m') return resampleIntradayTicks(stockDetail?.intradaySeries ?? [], 15);
+    if (chartMode === '1h') return resampleIntradayTicks(stockDetail?.intradaySeries ?? [], 60);
+    if (chartMode === '1W') return resampleDailyBars(stockDetail?.dailyBars ?? [], '1W');
+    if (chartMode === '1M') return resampleDailyBars(stockDetail?.dailyBars ?? [], '1M');
+    return resampleDailyBars(stockDetail?.dailyBars ?? [], '1D');
+  }, [chartMode, stockDetail?.dailyBars, stockDetail?.intradaySeries]);
+
+  // Memoized clean TA indicators computed directly from the active timeframe's OHLCV bars
   const taData = useMemo(() => {
-    const rawBars = stockDetail?.dailyBars ?? [];
-    const candles: CandlestickData[] = [];
-    const seen = new Set<string>();
-    for (const bar of rawBars) {
-      if (!bar.date || seen.has(bar.date)) continue;
-      seen.add(bar.date);
-      candles.push({
-        time: bar.date as Time,
-        open: bar.open,
-        high: bar.high,
-        low: bar.low,
-        close: bar.close,
-      });
-    }
+    const candles: CandlestickData[] = activeOhlcvBars.map((bar) => ({
+      time: bar.time,
+      open: bar.open,
+      high: bar.high,
+      low: bar.low,
+      close: bar.close,
+    }));
     const ema20 = computeEmaSeries(candles, 20);
     const ema50 = computeEmaSeries(candles, 50);
     const bb = computeBollingerBands(candles, 20, 2);
@@ -639,8 +736,18 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     const atrPct = atr !== null && lastClose > 0 ? (atr / lastClose) * 100 : null;
 
     const swingSlice = candles.slice(-20);
-    const r20 = swingSlice.length >= 5 ? Math.max(...swingSlice.map((c) => c.high)) : null;
-    const s20 = swingSlice.length >= 5 ? Math.min(...swingSlice.map((c) => c.low)) : null;
+    const r20 =
+      swingSlice.length >= 5
+        ? Math.max(...swingSlice.map((c) => c.high))
+        : activeStock?.high && activeStock.high > 0
+          ? activeStock.high
+          : null;
+    const s20 =
+      swingSlice.length >= 5
+        ? Math.min(...swingSlice.map((c) => c.low))
+        : activeStock?.low && activeStock.low > 0
+          ? activeStock.low
+          : null;
 
     const adxRegime =
       lastAdx === null
@@ -678,25 +785,33 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       r20,
       s20,
     };
-  }, [stockDetail?.dailyBars, activeStock?.ltp]);
+  }, [activeOhlcvBars, activeStock?.ltp, activeStock?.high, activeStock?.low]);
 
-  // Effective Stop Loss / Target lines (setup levels when available, else dynamic Paper Ticket levels)
+  // Effective Entry / Stop Loss / T1 / T2 lines (setup levels when available, else dynamic Ticket / R-multiple levels)
   const effectiveLevels = useMemo(() => {
     const entry = Number(orderEntry) || matchedSetup?.entryZone?.ideal || activeStock?.ltp || 0;
     const sl = matchedSetup?.stopLoss && matchedSetup.stopLoss > 0
       ? matchedSetup.stopLoss
       : Number(orderStop) > 0
         ? Number(orderStop)
-        : 0;
+        : entry > 0
+          ? +(entry * 0.96).toFixed(1)
+          : 0;
+    const risk = entry > 0 && sl > 0 && entry > sl ? entry - sl : 0;
     const t1 = matchedSetup?.targets?.[0] && matchedSetup.targets[0] > 0
       ? matchedSetup.targets[0]
       : Number(orderTarget) > 0
         ? Number(orderTarget)
-        : 0;
+        : entry > 0
+          ? +(entry * 1.08).toFixed(1)
+          : 0;
     const t2 = matchedSetup?.targets?.[1] && matchedSetup.targets[1] > 0
       ? matchedSetup.targets[1]
-      : 0;
-    const risk = entry > 0 && sl > 0 && entry > sl ? entry - sl : 0;
+      : risk > 0
+        ? Math.max(+(entry + risk * 3).toFixed(1), t1 > 0 ? +(t1 + risk).toFixed(1) : 0)
+        : t1 > 0
+          ? +(t1 * 1.05).toFixed(1)
+          : 0;
     const reward = entry > 0 && t1 > 0 && t1 > entry ? t1 - entry : 0;
     const rr = risk > 0 && reward > 0 ? reward / risk : null;
     return { entry, sl, t1, t2, rr, isSetup: Boolean(matchedSetup) };
@@ -711,14 +826,27 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       if (res.ok) {
         const data = (await res.json()) as LiveStockDeepDive;
         setStockDetail(data);
-        if (
-          allowAutoFallback &&
-          chartModeRef.current === 'intraday' &&
-          (!data.intradaySeries || data.intradaySeries.length < 2) &&
-          data.dailyBars &&
-          data.dailyBars.length >= 2
-        ) {
-          setChartMode('daily');
+        if (allowAutoFallback) {
+          if (
+            (chartModeRef.current === 'intraday' ||
+              chartModeRef.current === '5m' ||
+              chartModeRef.current === '15m' ||
+              chartModeRef.current === '1h') &&
+            (!data.intradaySeries || data.intradaySeries.length < 2) &&
+            data.dailyBars &&
+            data.dailyBars.length >= 2
+          ) {
+            setChartMode('1D');
+          } else if (
+            (chartModeRef.current === '1D' ||
+              chartModeRef.current === '1W' ||
+              chartModeRef.current === '1M') &&
+            (!data.dailyBars || data.dailyBars.length === 0) &&
+            data.intradaySeries &&
+            data.intradaySeries.length >= 2
+          ) {
+            setChartMode('5m');
+          }
         }
       }
     } catch {
@@ -1036,6 +1164,9 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     if (tvShowSR && taData.s20 !== null) {
       out.push({ label: '20D Sup', value: taData.s20, color: '#16a34a' });
     }
+    if (effectiveLevels.entry > 0) {
+      out.push({ label: 'Entry', value: effectiveLevels.entry, color: '#0ea5e9' });
+    }
     if (effectiveLevels.sl > 0) {
       out.push({ label: 'SL', value: effectiveLevels.sl, color: '#ef4444' });
     }
@@ -1046,7 +1177,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       out.push({ label: 'T2', value: effectiveLevels.t2, color: '#059669' });
     }
     return out;
-  }, [tvShowSR, activeStock?.symbol, tvActiveSymbol, taData.r20, taData.s20, effectiveLevels.sl, effectiveLevels.t1, effectiveLevels.t2]);
+  }, [tvShowSR, activeStock?.symbol, tvActiveSymbol, taData.r20, taData.s20, effectiveLevels.entry, effectiveLevels.sl, effectiveLevels.t1, effectiveLevels.t2]);
 
   // Build sorted sectors for strip & heat matrix
   const nepseDayPct = snapshot.summary.nepseIndex?.perChange ?? 0;
@@ -1294,7 +1425,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       },
       timeScale: {
         borderColor: theme.chartBorder,
-        timeVisible: chartMode !== 'daily',
+        timeVisible: isIntradayTimeframe(chartMode) || chartMode === 'nepse',
         secondsVisible: false,
       },
       handleScroll: true,
@@ -1346,45 +1477,99 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           setHoverText(`NEPSE ${formatNum(point.value, 2)}`);
         }
       });
-    } else if (
-      chartMode === 'daily' &&
-      stockDetail?.dailyBars &&
-      stockDetail.dailyBars.length > 0
-    ) {
-      const candles: CandlestickData[] = [];
-      const volData: HistogramData[] = [];
-      const seenDates = new Set<string>();
-      for (const bar of stockDetail.dailyBars) {
-        if (!bar.date || seenDates.has(bar.date)) continue;
-        seenDates.add(bar.date);
-        candles.push({
-          time: bar.date as Time,
-          open: bar.open,
-          high: bar.high,
-          low: bar.low,
-          close: bar.close,
+    } else if (isCandleTimeframe(chartMode) && activeOhlcvBars.length > 0) {
+      const baseCandles: CandlestickData[] = activeOhlcvBars.map((bar) => ({
+        time: bar.time,
+        open: bar.open,
+        high: bar.high,
+        low: bar.low,
+        close: bar.close,
+      }));
+      const displayCandles =
+        chartStyle === 'heikin' ? toHeikinAshiCandles(baseCandles) : baseCandles;
+      const volData: HistogramData[] = activeOhlcvBars.map((bar) => ({
+        time: bar.time,
+        value: bar.volume,
+        color:
+          bar.close >= bar.open
+            ? theme.isDark
+              ? 'rgba(16,185,129,0.35)'
+              : 'rgba(5,150,105,0.3)'
+            : theme.isDark
+              ? 'rgba(244,63,94,0.35)'
+              : 'rgba(225,29,72,0.3)',
+      }));
+      const candleLabelByTime = new Map<string, string>();
+      for (const b of activeOhlcvBars) candleLabelByTime.set(String(b.time), b.label);
+
+      const lastUp =
+        displayCandles.length > 0 &&
+        displayCandles[displayCandles.length - 1].close >=
+          displayCandles[displayCandles.length - 1].open;
+
+      let mainSeries: ReturnType<IChartApi['addSeries']>;
+      if (chartStyle === 'bars') {
+        const barSeries = chart.addSeries(BarSeries, {
+          upColor,
+          downColor,
+          openVisible: true,
+          thinBars: false,
         });
-        volData.push({
-          time: bar.date as Time,
-          value: bar.volume,
-          color:
-            bar.close >= bar.open
-              ? theme.isDark
-                ? 'rgba(16,185,129,0.35)'
-                : 'rgba(5,150,105,0.3)'
-              : theme.isDark
-                ? 'rgba(244,63,94,0.35)'
-                : 'rgba(225,29,72,0.3)',
+        barSeries.setData(baseCandles as BarData[]);
+        mainSeries = barSeries;
+      } else if (chartStyle === 'area') {
+        const areaSeries = chart.addSeries(AreaSeries, {
+          lineColor: lastUp ? upColor : downColor,
+          topColor: lastUp ? 'rgba(16,185,129,0.24)' : 'rgba(244,63,94,0.24)',
+          bottomColor: lastUp ? 'rgba(16,185,129,0.01)' : 'rgba(244,63,94,0.01)',
+          lineWidth: 2,
         });
+        areaSeries.setData(baseCandles.map((c) => ({ time: c.time, value: c.close })));
+        mainSeries = areaSeries;
+      } else if (chartStyle === 'line') {
+        const lineSeries = chart.addSeries(LineSeries, {
+          color: lastUp ? upColor : downColor,
+          lineWidth: 2,
+        });
+        lineSeries.setData(baseCandles.map((c) => ({ time: c.time, value: c.close })));
+        mainSeries = lineSeries;
+      } else {
+        const isHollow = chartStyle === 'hollow';
+        const cSeries = chart.addSeries(CandlestickSeries, {
+          upColor: isHollow ? 'rgba(0,0,0,0)' : upColor,
+          downColor,
+          wickUpColor: upColor,
+          wickDownColor: downColor,
+          borderVisible: isHollow,
+          borderUpColor: upColor,
+          borderDownColor: downColor,
+        });
+        cSeries.setData(displayCandles);
+        mainSeries = cSeries;
       }
-      const series = chart.addSeries(CandlestickSeries, {
-        upColor,
-        downColor,
-        wickUpColor: upColor,
-        wickDownColor: downColor,
-        borderVisible: false,
-      });
-      series.setData(candles);
+
+      if (isIntradayTimeframe(chartMode)) {
+        if (activeStock?.prevClose && activeStock.prevClose > 0) {
+          mainSeries.createPriceLine({
+            price: activeStock.prevClose,
+            color: theme.isDark ? '#64748b' : '#94a3b8',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: 'Prev',
+          });
+        }
+        if (activeStock?.vwap && activeStock.vwap > 0) {
+          mainSeries.createPriceLine({
+            price: activeStock.vwap,
+            color: '#f59e0b',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'VWAP',
+          });
+        }
+      }
 
       if (showEmaOverlay) {
         if (taData.ema20.length > 0) {
@@ -1430,7 +1615,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
 
       if (showSrOverlay) {
         if (taData.r20 !== null && taData.r20 > 0) {
-          series.createPriceLine({
+          mainSeries.createPriceLine({
             price: taData.r20,
             color: '#fbbf24',
             lineWidth: 1,
@@ -1440,7 +1625,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           });
         }
         if (taData.s20 !== null && taData.s20 > 0) {
-          series.createPriceLine({
+          mainSeries.createPriceLine({
             price: taData.s20,
             color: '#94a3b8',
             lineWidth: 1,
@@ -1452,8 +1637,18 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       }
 
       if (showSetupOverlay) {
+        if (effectiveLevels.entry > 0) {
+          mainSeries.createPriceLine({
+            price: effectiveLevels.entry,
+            color: '#38bdf8',
+            lineWidth: 1,
+            lineStyle: LineStyle.Solid,
+            axisLabelVisible: true,
+            title: 'ENTRY',
+          });
+        }
         if (effectiveLevels.sl > 0) {
-          series.createPriceLine({
+          mainSeries.createPriceLine({
             price: effectiveLevels.sl,
             color: '#f43f5e',
             lineWidth: 1,
@@ -1463,7 +1658,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           });
         }
         if (effectiveLevels.t1 > 0) {
-          series.createPriceLine({
+          mainSeries.createPriceLine({
             price: effectiveLevels.t1,
             color: '#10b981',
             lineWidth: 1,
@@ -1473,7 +1668,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           });
         }
         if (effectiveLevels.t2 > 0) {
-          series.createPriceLine({
+          mainSeries.createPriceLine({
             price: effectiveLevels.t2,
             color: '#34d399',
             lineWidth: 1,
@@ -1496,14 +1691,17 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           setHoverText(null);
           return;
         }
-        const bar = param.seriesData.get(series) as CandlestickData | undefined;
-        if (bar) {
+        const rawPt = param.seriesData.get(mainSeries) as Partial<CandlestickData & { value?: number }> | undefined;
+        const lbl = candleLabelByTime.get(String(param.time)) ?? String(param.time);
+        if (rawPt && typeof rawPt.open === 'number' && typeof rawPt.close === 'number') {
           setHoverText(
-            `${String(param.time)}  O ${formatNum(bar.open, 1)}  H ${formatNum(bar.high, 1)}  L ${formatNum(bar.low, 1)}  C ${formatNum(bar.close, 1)}`
+            `${lbl}  O ${formatNum(rawPt.open, 1)}  H ${formatNum(rawPt.high ?? rawPt.close, 1)}  L ${formatNum(rawPt.low ?? rawPt.close, 1)}  C ${formatNum(rawPt.close, 1)}`
           );
+        } else if (rawPt && typeof rawPt.value === 'number') {
+          setHoverText(`${lbl}  C ${formatNum(rawPt.value, 1)}`);
         }
       });
-    } else {
+    } else if (!isCandleTimeframe(chartMode)) {
       // Live Intraday tick series
       const raw = stockDetail?.intradaySeries ?? [];
       const lineData: LineData[] = [];
@@ -1522,16 +1720,22 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
       });
 
       const isUp = (activeStock?.changePct ?? 0) >= 0;
-      const area = chart.addSeries(AreaSeries, {
-        lineColor: isUp ? upColor : downColor,
-        topColor: isUp ? 'rgba(16,185,129,0.24)' : 'rgba(244,63,94,0.24)',
-        bottomColor: isUp ? 'rgba(16,185,129,0.01)' : 'rgba(244,63,94,0.01)',
-        lineWidth: 2,
-      });
-      area.setData(lineData);
+      const tickSeries =
+        chartStyle === 'line'
+          ? chart.addSeries(LineSeries, {
+              color: isUp ? upColor : downColor,
+              lineWidth: 2,
+            })
+          : chart.addSeries(AreaSeries, {
+              lineColor: isUp ? upColor : downColor,
+              topColor: isUp ? 'rgba(16,185,129,0.24)' : 'rgba(244,63,94,0.24)',
+              bottomColor: isUp ? 'rgba(16,185,129,0.01)' : 'rgba(244,63,94,0.01)',
+              lineWidth: 2,
+            });
+      tickSeries.setData(lineData);
 
       if (activeStock?.prevClose && activeStock.prevClose > 0) {
-        area.createPriceLine({
+        tickSeries.createPriceLine({
           price: activeStock.prevClose,
           color: theme.isDark ? '#64748b' : '#94a3b8',
           lineWidth: 1,
@@ -1541,7 +1745,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
         });
       }
       if (activeStock?.vwap && activeStock.vwap > 0) {
-        area.createPriceLine({
+        tickSeries.createPriceLine({
           price: activeStock.vwap,
           color: '#f59e0b',
           lineWidth: 1,
@@ -1549,6 +1753,70 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           axisLabelVisible: true,
           title: 'VWAP',
         });
+      }
+      if (showSrOverlay) {
+        if (taData.r20 !== null && taData.r20 > 0) {
+          tickSeries.createPriceLine({
+            price: taData.r20,
+            color: '#fbbf24',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'RES',
+          });
+        }
+        if (taData.s20 !== null && taData.s20 > 0) {
+          tickSeries.createPriceLine({
+            price: taData.s20,
+            color: '#94a3b8',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'SUP',
+          });
+        }
+      }
+      if (showSetupOverlay) {
+        if (effectiveLevels.entry > 0) {
+          tickSeries.createPriceLine({
+            price: effectiveLevels.entry,
+            color: '#38bdf8',
+            lineWidth: 1,
+            lineStyle: LineStyle.Solid,
+            axisLabelVisible: true,
+            title: 'ENTRY',
+          });
+        }
+        if (effectiveLevels.sl > 0) {
+          tickSeries.createPriceLine({
+            price: effectiveLevels.sl,
+            color: '#f43f5e',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: 'SL',
+          });
+        }
+        if (effectiveLevels.t1 > 0) {
+          tickSeries.createPriceLine({
+            price: effectiveLevels.t1,
+            color: '#10b981',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: true,
+            title: 'T1',
+          });
+        }
+        if (effectiveLevels.t2 > 0) {
+          tickSeries.createPriceLine({
+            price: effectiveLevels.t2,
+            color: '#34d399',
+            lineWidth: 1,
+            lineStyle: LineStyle.Dotted,
+            axisLabelVisible: true,
+            title: 'T2',
+          });
+        }
       }
 
       const vol = chart.addSeries(HistogramSeries, {
@@ -1563,7 +1831,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           setHoverText(null);
           return;
         }
-        const pt = param.seriesData.get(area) as { value?: number } | undefined;
+        const pt = param.seriesData.get(tickSeries) as { value?: number } | undefined;
         if (pt?.value !== undefined) {
           setHoverText(`${activeStock?.symbol ?? ''} LTP Rs ${formatNum(pt.value, 1)}`);
         }
@@ -1597,6 +1865,8 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
     };
   }, [
     chartMode,
+    chartStyle,
+    activeOhlcvBars,
     stockDetail,
     snapshot.pulses,
     snapshot.summary.nepseIndex?.perChange,
@@ -1616,7 +1886,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
   // Synchronized Lower Oscillator Sub-Chart (ADX/+DI/-DI default ON, or RSI 14)
   useEffect(() => {
     const el = oscContainerRef.current;
-    if (!el || chartMode !== 'daily' || oscMode === 'off') {
+    if (!el || !isCandleTimeframe(chartMode) || oscMode === 'off' || taData.candles.length < 15) {
       if (oscChartApiRef.current) {
         oscChartApiRef.current.remove();
         oscChartApiRef.current = null;
@@ -2443,7 +2713,122 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                 </span>
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div ref={chartSymbolWrapRef} className="relative">
+                  <div
+                    className={`flex items-center gap-1 px-1.5 py-0.5 border ${theme.subSurface} ${
+                      chartSymbolOpen
+                        ? theme.isDark
+                          ? 'border-amber-500/80'
+                          : 'border-blue-600'
+                        : theme.border
+                    }`}
+                  >
+                    <Search className={`w-2.5 h-2.5 shrink-0 ${theme.mutedText}`} />
+                    <input
+                      ref={chartSymbolInputRef}
+                      type="text"
+                      value={chartSymbolQuery}
+                      onFocus={() => {
+                        setChartSymbolOpen(true);
+                        setChartSymbolHi(0);
+                      }}
+                      onChange={(e) => {
+                        setChartSymbolQuery(e.target.value);
+                        setChartSymbolOpen(true);
+                        setChartSymbolHi(0);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown') {
+                          e.preventDefault();
+                          setChartSymbolOpen(true);
+                          setChartSymbolHi((i) => Math.min(Math.max(0, chartSymbolMatches.length - 1), i + 1));
+                        } else if (e.key === 'ArrowUp') {
+                          e.preventDefault();
+                          setChartSymbolHi((i) => Math.max(0, i - 1));
+                        } else if (e.key === 'Enter') {
+                          e.preventDefault();
+                          const pick = chartSymbolMatches[chartSymbolHi] ?? chartSymbolMatches[0];
+                          if (pick) handleSelectChartSymbol(pick.symbol);
+                          else if (chartSymbolQuery.trim()) handleSelectChartSymbol(chartSymbolQuery);
+                        } else if (e.key === 'Escape') {
+                          setChartSymbolOpen(false);
+                          chartSymbolInputRef.current?.blur();
+                        }
+                      }}
+                      placeholder="Search symbol..."
+                      aria-label="Search chart symbol"
+                      className={`w-[104px] sm:w-[126px] bg-transparent outline-none text-[10px] font-mono uppercase placeholder:normal-case ${theme.headingText}`}
+                    />
+                    {chartSymbolQuery && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setChartSymbolQuery('');
+                          setChartSymbolHi(0);
+                          chartSymbolInputRef.current?.focus();
+                        }}
+                        className={`cursor-pointer ${theme.mutedText} hover:text-amber-400`}
+                        aria-label="Clear symbol search"
+                      >
+                        <X className="w-2.5 h-2.5" />
+                      </button>
+                    )}
+                  </div>
+                  {chartSymbolOpen && (
+                    <div
+                      className={`absolute right-0 top-full mt-1 z-50 w-[230px] max-h-[260px] overflow-y-auto border shadow-xl ${
+                        theme.isDark
+                          ? 'bg-[#070b12] border-slate-700'
+                          : 'bg-white border-slate-300'
+                      }`}
+                    >
+                      {chartSymbolMatches.length === 0 ? (
+                        <div className={`px-2 py-2 text-[10px] font-mono ${theme.mutedText}`}>
+                          No matching symbol
+                        </div>
+                      ) : (
+                        chartSymbolMatches.map((item, idx) => (
+                          <button
+                            key={item.symbol}
+                            type="button"
+                            onMouseEnter={() => setChartSymbolHi(idx)}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              handleSelectChartSymbol(item.symbol);
+                            }}
+                            className={`w-full px-2 py-1 flex items-center justify-between gap-2 text-left text-[10px] font-mono tabular-nums cursor-pointer border-b last:border-b-0 ${theme.border} ${
+                              idx === chartSymbolHi
+                                ? theme.isDark
+                                  ? 'bg-amber-500/20'
+                                  : 'bg-blue-50'
+                                : ''
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className={`font-bold ${theme.headingText}`}>{item.symbol}</span>
+                                <span className={`text-[9px] truncate ${theme.subtleText}`}>
+                                  {shortSectorName(item.sector)}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <div className={theme.bodyText}>{formatNum(item.ltp, 1)}</div>
+                              <div
+                                className={`text-[9px] ${
+                                  item.changePct >= 0 ? theme.positiveText : theme.negativeText
+                                }`}
+                              >
+                                {formatPct(item.changePct, true)}
+                              </div>
+                            </div>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => onInspectSymbol(activeStock.symbol)}
@@ -2530,48 +2915,63 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
           <div className={`flex-[66] min-h-[260px] lg:min-h-0 flex flex-col ${panelBg}`}>
             <div className={`shrink-0 px-2 py-1 border-b ${theme.border} ${headerStripBg} flex items-center justify-between gap-2 overflow-x-auto no-scrollbar`}>
               <div className="flex items-center gap-1 shrink-0">
-                {(
-                  [
-                    ['intraday', 'LIVE'],
-                    ['daily', '1D'],
-                    ['nepse', 'NEPSE'],
-                  ] as const
-                ).map(([id, label]) => (
+                {LIVE_TIMEFRAME_OPTIONS.map((opt) => (
                   <button
-                    key={id}
+                    key={opt.id}
                     type="button"
-                    onClick={() => setChartMode(id)}
-                    className={`px-2 py-0.5 text-[9px] font-mono font-bold border cursor-pointer ${
-                      chartMode === id
+                    onClick={() => setChartMode(opt.id)}
+                    title={opt.hint}
+                    className={`px-1.5 py-0.5 text-[9px] font-mono font-bold border cursor-pointer whitespace-nowrap ${
+                      chartMode === opt.id
                         ? theme.activeChip
                         : `${theme.subSurface} ${theme.mutedText} hover:text-amber-300`
                     }`}
                   >
-                    {label}
+                    {opt.label}
                   </button>
                 ))}
-                {chartMode === 'daily' && (
+                {chartMode !== 'nepse' && (
                   <>
                     <span className={`mx-0.5 text-[9px] ${theme.subtleText}`}>|</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowEmaOverlay((v) => !v)}
-                      title="Toggle EMA 20 (amber) & EMA 50 (cyan)"
-                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
-                        showEmaOverlay
-                          ? theme.isDark
-                            ? 'border-amber-500/70 bg-amber-500/15 text-amber-300 font-bold'
-                            : 'border-amber-500 bg-amber-50 text-amber-800 font-bold'
-                          : `${theme.subSurface} ${theme.subtleText}`
-                      }`}
+                    <select
+                      aria-label="Chart candle style"
+                      value={chartStyle}
+                      onChange={(e) => setChartStyle(e.target.value as LiveChartStyle)}
+                      title="Choose candle / chart style (Candles, Hollow, Heikin-Ashi, Bars, Area, Line)"
+                      className={`px-1.5 py-0.5 text-[9px] font-mono font-semibold border cursor-pointer outline-none ${theme.subSurface} ${theme.isDark ? 'text-slate-100 border-slate-700' : 'text-slate-900 border-slate-300'}`}
                     >
-                      EMA
-                    </button>
+                      {LIVE_CHART_STYLE_OPTIONS.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.label}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+                {chartMode !== 'nepse' && (
+                  <>
+                    <span className={`mx-0.5 text-[9px] ${theme.subtleText}`}>|</span>
+                    {isCandleTimeframe(chartMode) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowEmaOverlay((v) => !v)}
+                        title="Toggle EMA 20 (amber) & EMA 50 (cyan)"
+                        className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                          showEmaOverlay
+                            ? theme.isDark
+                              ? 'border-amber-500/70 bg-amber-500/15 text-amber-300 font-bold'
+                              : 'border-amber-500 bg-amber-50 text-amber-800 font-bold'
+                            : `${theme.subSurface} ${theme.subtleText}`
+                        }`}
+                      >
+                        EMA
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowSetupOverlay((v) => !v)}
-                      title="Toggle Stop Loss & Target lines (from Setup or Paper Ticket)"
-                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                      title="Toggle Entry, Stop Loss, T1 & T2 target lines (from Setup or Paper Ticket)"
+                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer whitespace-nowrap ${
                         showSetupOverlay
                           ? theme.isDark
                             ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300 font-bold'
@@ -2579,26 +2979,28 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                           : `${theme.subSurface} ${theme.subtleText}`
                       }`}
                     >
-                      SL/TP
+                      E/SL/T1/T2
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowBbOverlay((v) => !v)}
-                      title="Toggle Bollinger Bands (20,2)"
-                      className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
-                        showBbOverlay
-                          ? theme.isDark
-                            ? 'border-slate-400/70 bg-slate-500/20 text-slate-200 font-bold'
-                            : 'border-slate-500 bg-slate-200 text-slate-900 font-bold'
-                          : `${theme.subSurface} ${theme.subtleText}`
-                      }`}
-                    >
-                      BB
-                    </button>
+                    {isCandleTimeframe(chartMode) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowBbOverlay((v) => !v)}
+                        title="Toggle Bollinger Bands (20,2)"
+                        className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
+                          showBbOverlay
+                            ? theme.isDark
+                              ? 'border-slate-400/70 bg-slate-500/20 text-slate-200 font-bold'
+                              : 'border-slate-500 bg-slate-200 text-slate-900 font-bold'
+                            : `${theme.subSurface} ${theme.subtleText}`
+                        }`}
+                      >
+                        BB
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowSrOverlay((v) => !v)}
-                      title="Toggle 20-day Support & Resistance levels"
+                      title="Toggle Support & Resistance levels (R20/S20 or session H/L)"
                       className={`px-1.5 py-0.5 text-[9px] font-mono border cursor-pointer ${
                         showSrOverlay
                           ? theme.isDark
@@ -2609,6 +3011,10 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                     >
                       S/R
                     </button>
+                  </>
+                )}
+                {isCandleTimeframe(chartMode) && (
+                  <>
                     <span className={`mx-0.5 text-[9px] ${theme.subtleText}`}>|</span>
                     <button
                       type="button"
@@ -2649,8 +3055,8 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                   {hoverText ||
                     (chartMode === 'nepse'
                       ? `${snapshot.pulses.length} pulses`
-                      : chartMode === 'daily'
-                        ? `${taData.candles.length} bars`
+                      : isCandleTimeframe(chartMode)
+                        ? `${taData.candles.length} ${chartMode} bars`
                         : `${stockDetail?.intradaySeries?.length ?? 0} ticks`)}
                 </div>
                 <button
@@ -2675,7 +3081,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
             </div>
 
             {/* Clean Bloomberg TA Telemetry Strip (shows exact live EMA, ADX, RSI, ATR, MACD, SL/T1/RR) */}
-            {chartMode === 'daily' && taData.candles.length > 0 && (
+            {isCandleTimeframe(chartMode) && taData.candles.length > 0 && (
               <div
                 className={`shrink-0 px-2 py-0.5 border-b ${theme.border} ${
                   theme.isDark ? 'bg-[#020408]' : 'bg-slate-50'
@@ -2750,6 +3156,12 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                     </b>
                   </span>
                 )}
+                {effectiveLevels.entry > 0 && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>E </span>
+                    <b className="text-sky-400">{formatNum(effectiveLevels.entry, 1)}</b>
+                  </span>
+                )}
                 {effectiveLevels.sl > 0 && (
                   <span className="whitespace-nowrap">
                     <span className={theme.subtleText}>SL </span>
@@ -2760,6 +3172,12 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                   <span className="whitespace-nowrap">
                     <span className={theme.subtleText}>T1 </span>
                     <b className={theme.positiveText}>{formatNum(effectiveLevels.t1, 1)}</b>
+                  </span>
+                )}
+                {effectiveLevels.t2 > 0 && (
+                  <span className="whitespace-nowrap">
+                    <span className={theme.subtleText}>T2 </span>
+                    <b className="text-emerald-300">{formatNum(effectiveLevels.t2, 1)}</b>
                   </span>
                 )}
                 {effectiveLevels.rr !== null && (
@@ -2774,11 +3192,19 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
             )}
 
             <div ref={chartContainerRef} className="flex-1 min-h-0 w-full relative">
-              {chartMode === 'daily' && taData.candles.length === 0 && (
-                <div className={`absolute inset-0 flex items-center justify-center text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
-                  No local daily bars — switch to LIVE intraday or NEPSE tape.
-                </div>
-              )}
+              {(chartMode === '1D' || chartMode === '1W' || chartMode === '1M') &&
+                taData.candles.length === 0 && (
+                  <div className={`absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
+                    <span>No archived {chartMode} bars yet for {selectedSymbol}.</span>
+                    <span className="text-[10px] opacity-80">Switch to 5m / 15m / 1h / LIVE for real-time session candles, or sync EOD history.</span>
+                  </div>
+                )}
+              {(chartMode === '5m' || chartMode === '15m' || chartMode === '1h') &&
+                taData.candles.length === 0 && (
+                  <div className={`absolute inset-0 flex items-center justify-center text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
+                    Collecting {chartMode} candles from live ticks for {selectedSymbol}…
+                  </div>
+                )}
               {chartMode === 'intraday' && (!stockDetail?.intradaySeries || stockDetail.intradaySeries.length < 2) && (
                 <div className={`absolute inset-0 flex items-center justify-center text-[11px] font-mono pointer-events-none ${theme.mutedText}`}>
                   Collecting intraday ticks for {selectedSymbol}…
@@ -2787,7 +3213,7 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
             </div>
 
             {/* Compact Synchronized Oscillator Sub-Pane (ADX/+DI/-DI default ON or RSI 14) */}
-            {chartMode === 'daily' && oscMode !== 'off' && taData.candles.length > 0 && (
+            {isCandleTimeframe(chartMode) && oscMode !== 'off' && taData.candles.length >= 15 && (
               <div className={`shrink-0 h-[76px] border-t ${theme.border} relative`}>
                 <div className="absolute top-0.5 left-1.5 z-10 pointer-events-none flex items-center gap-2 text-[8.5px] font-mono tabular-nums">
                   {oscMode === 'adx' ? (
@@ -2815,12 +3241,12 @@ export const LiveBloombergTerminal: React.FC<LiveBloombergTerminalProps> = ({
                 <div ref={oscContainerRef} className="w-full h-full" />
                 {oscMode === 'adx' && taData.adxSeries.length === 0 && (
                   <div className={`absolute inset-0 flex items-center justify-center text-[9px] font-mono pointer-events-none ${theme.subtleText}`}>
-                    Need 28+ daily bars for ADX(14) — click RSI or toggle off.
+                    Need 28+ {chartMode} bars for ADX(14) — click RSI or toggle off.
                   </div>
                 )}
                 {oscMode === 'rsi' && taData.rsiSeries.length === 0 && (
                   <div className={`absolute inset-0 flex items-center justify-center text-[9px] font-mono pointer-events-none ${theme.subtleText}`}>
-                    Need 15+ daily bars for RSI(14).
+                    Need 15+ {chartMode} bars for RSI(14).
                   </div>
                 )}
               </div>
